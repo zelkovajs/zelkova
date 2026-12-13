@@ -1,8 +1,10 @@
 import { z } from 'zod';
 
 import { ZelkovaError } from '../../../src/contracts/index.js';
-import { DataContext, DataSource, DatabaseAdapter, Operation, configureAdapter } from '../../../src/data/index.js';
-import type { AdapterCallContext, AdapterOperation, DataAdapter, DataAdapterClient, OperationContext } from '../../../src/data/index.js';
+import { DataContext, DataSource, Operation } from '../../../src/data/index.js';
+import { DatabaseAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { DataAdapterClient, OperationContext } from '../../../src/data/index.js';
+import type { AdapterCallContext, AdapterOperation, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 /** What a test controls for one fake adapter. */
 export interface FakeSystem {

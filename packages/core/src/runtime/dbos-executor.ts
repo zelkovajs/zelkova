@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { standardOutput } from '../contracts/index.js';
 import type { OutputLine, RunId } from '../contracts/index.js';
 import type { RetentionTarget, StoreContribution } from '../store/index.js';
@@ -45,10 +47,18 @@ export interface DbosApi {
   launch(): Promise<void>;
   /** Stops the queues at once. Then it waits up to `workflowCompletionTimeoutMS` for the workflows of this process. */
   shutdown(options?: { workflowCompletionTimeoutMS?: number }): Promise<void>;
+  /** Stops the queues: DBOS starts no more workflows from them. The workflows that execute continue. */
+  deactivateEventReceivers(): Promise<void>;
   registerWorkflow(fn: DbosWorkflow, config: { name: string }): DbosWorkflow;
   registerQueue(name: string, options: { workerConcurrency: number; globalConcurrency?: number }): Promise<unknown>;
   startWorkflow(fn: DbosWorkflow, params: { workflowID: string; queueName: string }): (input: DbosRunInput) => Promise<unknown>;
   runStep<T>(fn: () => Promise<T>, config: { name: string; retriesAllowed: false }): Promise<T>;
+  /**
+   * True if the error is `DBOSWorkflowConflictError`. DBOS throws it from a call of an
+   * execution that a different execution fenced out of its workflow, for example after a
+   * recovery.
+   */
+  isConflict(error: unknown): boolean;
   sleep(ms: number): Promise<void>;
   /** Waits in the workflow for a message on the topic. Returns `null` after `timeoutSeconds` without a message. */
   recv(topic: string, timeoutSeconds: number): Promise<unknown>;
@@ -103,15 +113,17 @@ export const DBOS_ENDED_STATUSES: ReadonlySet<string> = new Set(['ERROR', 'SUCCE
 
 /** Loads the real DBOS class. The import waits until the first call, so code that never uses DBOS never loads it. */
 export async function loadDbos(): Promise<DbosApi> {
-  const { DBOS } = await import('@dbos-inc/dbos-sdk');
+  const { DBOS, DBOSWorkflowConflictError } = await import('@dbos-inc/dbos-sdk');
   return {
     setConfig: (config) => DBOS.setConfig(config),
     launch: () => DBOS.launch(),
     shutdown: (options) => DBOS.shutdown(options),
+    deactivateEventReceivers: () => DBOS.deactivateEventReceivers(),
     registerWorkflow: (fn, config) => DBOS.registerWorkflow(fn, config),
     registerQueue: (name, options) => DBOS.registerQueue(name, options),
     startWorkflow: (fn, params) => DBOS.startWorkflow(fn, params),
     runStep: (fn, config) => DBOS.runStep(fn, config),
+    isConflict: (error) => error instanceof DBOSWorkflowConflictError,
     sleep: (ms) => DBOS.sleep(ms),
     recv: (topic, timeoutSeconds) => DBOS.recv(topic, timeoutSeconds),
     send: (workflowID, message, topic) => DBOS.send(workflowID, message, topic),
@@ -132,6 +144,123 @@ export async function loadDbos(): Promise<DbosApi> {
     recoverWorkflows: (ids) => DBOS.recoverWorkflows(ids),
     listWorkflows: (input) => DBOS.listWorkflows(input),
     listWorkflowSteps: (workflowID) => DBOS.listWorkflowSteps(workflowID),
+  };
+}
+
+/**
+ * Counts the runs of this process that execute code, for the shutdown drain of SPECS.md,
+ * section "Router and runs", part "Shutdown". A run is busy while it has a step in progress,
+ * or while it has no place at a wait, in a durable sleep or in the queue for a place of the
+ * instance limit. The code of a run can do several of these at once, for example in
+ * `Promise.all`, so each run keeps its own counts.
+ */
+interface Drain {
+  /** Runs `fn` as one run. The engine workflow calls it. */
+  run<T>(fn: () => Promise<T>): Promise<T>;
+  /** Runs `fn` inside `run` as one step of the run. */
+  step<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Runs `fn` inside `run` as a place at which the run executes no code. With `queue`, the
+   * place is the queue for a place of the instance limit. A run that leaves that queue after
+   * the drain started stops there, because the instance takes no new runs then.
+   */
+  idle<T>(fn: () => Promise<T>, queue?: boolean): Promise<T>;
+  /** Ends the run inside `run` before its code returns, for example before it gives back its place of the instance limit. */
+  leave(): void;
+  /**
+   * Resolves when no run is busy, or after `ms` real milliseconds. After that, a run that
+   * leaves an idle place or starts a step, or a workflow that DBOS starts, stops there. So
+   * no step starts while DBOS stops, and another instance resumes the run after `stopped_at`.
+   */
+  settled(ms: number): Promise<void>;
+}
+
+/** A promise that never resolves: the run stops at this point. */
+const halt = (): Promise<never> => new Promise<never>(() => {});
+
+interface DrainRun {
+  steps: number;
+  idle: number;
+  ended: boolean;
+  /** True while the run adds 1 to the busy count. */
+  counted: boolean;
+}
+
+function createDrain(): Drain {
+  let busy = 0;
+  let closing = false;
+  let ended = false;
+  const waiters: Array<() => void> = [];
+  const runs = new AsyncLocalStorage<DrainRun>();
+  /** Changes the busy count only when the run becomes busy or idle. */
+  const update = (run: DrainRun): void => {
+    const counted = !run.ended && (run.steps > 0 || run.idle === 0);
+    if (counted === run.counted) return;
+    run.counted = counted;
+    busy += counted ? 1 : -1;
+    // A waiter sets `ended` at once, before any other code of a run continues.
+    if (busy === 0) for (const waiter of waiters.splice(0)) waiter();
+  };
+  return {
+    async run(fn) {
+      if (ended) await halt();
+      const run: DrainRun = { steps: 0, idle: 0, ended: false, counted: false };
+      update(run);
+      try {
+        return await runs.run(run, fn);
+      } finally {
+        run.ended = true;
+        update(run);
+      }
+    },
+    async step(fn) {
+      if (ended) await halt();
+      const run = runs.getStore()!;
+      run.steps += 1;
+      update(run);
+      try {
+        return await fn();
+      } finally {
+        run.steps -= 1;
+        update(run);
+      }
+    },
+    async idle(fn, queue = false) {
+      const run = runs.getStore()!;
+      run.idle += 1;
+      update(run);
+      try {
+        return await fn();
+      } finally {
+        // An error also returns to the code of the run, so it stops too.
+        if (ended || (queue && closing)) await halt();
+        run.idle -= 1;
+        update(run);
+      }
+    },
+    leave() {
+      const run = runs.getStore()!;
+      run.ended = true;
+      update(run);
+    },
+    async settled(ms) {
+      closing = true;
+      if (busy === 0) {
+        ended = true;
+        return;
+      }
+      // A real timer, as DBOS uses for its own drain: a test clock does not move during close.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await new Promise<void>((resolve) => {
+        const end = (): void => {
+          ended = true;
+          resolve();
+        };
+        waiters.push(end);
+        timer = setTimeout(end, ms);
+      });
+      clearTimeout(timer);
+    },
   };
 }
 
@@ -162,21 +291,52 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
   return async (host) => {
     const dbos = options.dbos ?? (await loadDbos());
     const limiter = createInstanceLimiter(host.settings.maxRunning);
+    const drain = createDrain();
     const execution = createRunExecution({
       host,
-      limiter,
+      limiter: {
+        // A run in the queue for a place executes no code, so it does not hold up the drain.
+        async acquire() {
+          const free = await drain.idle(() => limiter.acquire(), true);
+          // The run leaves the drain before the next run gets its place. So a drain that
+          // waits only for this run ends first.
+          return () => {
+            drain.leave();
+            free();
+          };
+        },
+        running: () => limiter.running(),
+      },
       out: options.out ?? standardOutput,
       ...(options.instantiate !== undefined ? { instantiate: options.instantiate } : {}),
       ...(options.tools !== undefined ? { tools: options.tools } : {}),
       ...(options.random !== undefined ? { random: options.random } : {}),
     });
-    const durable: Durable = {
-      // DBOS's own step retries stay off. The wrapper retries by error code.
-      step: (name, fn) => dbos.runStep(fn, { name, retriesAllowed: false }),
-      sleep: (ms) => dbos.sleep(ms),
-      recv: async (topic, timeoutMs) => {
-        await dbos.recv(topic, recvTimeoutSeconds(timeoutMs));
-      },
+    /**
+     * The durable calls of one execution. SPECS.md, "Recovery without Conductor": a
+     * different execution can take the workflow, and DBOS then fences this execution out.
+     * Its next DBOS call throws `DBOSWorkflowConflictError`. That error aborts `abandoned`,
+     * so the wrapper stops at once and changes no run record (#648).
+     */
+    const durableFor = (fenced: AbortController): Durable => {
+      const fence = async <T>(call: () => Promise<T>): Promise<T> => {
+        try {
+          return await call();
+        } catch (error) {
+          if (!fenced.signal.aborted && dbos.isConflict(error)) fenced.abort(error);
+          throw error;
+        }
+      };
+      return {
+        // DBOS's own step retries stay off. The wrapper retries by error code.
+        step: (name, fn) => fence(() => drain.step(() => dbos.runStep(fn, { name, retriesAllowed: false }))),
+        sleep: (ms) => fence(() => drain.idle(() => dbos.sleep(ms))),
+        recv: (topic, timeoutMs) =>
+          fence(async () => {
+            await drain.idle(() => dbos.recv(topic, recvTimeoutSeconds(timeoutMs)));
+          }),
+        abandoned: fenced.signal,
+      };
     };
 
     const registered = new Map<string, DbosWorkflow>();
@@ -184,7 +344,20 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       const name = queueName(workflow);
       registered.set(
         name,
-        dbos.registerWorkflow(async (input) => execution.execute(input.runId, durable), { name }),
+        dbos.registerWorkflow(
+          (input) =>
+            drain.run(async () => {
+              const fenced = new AbortController();
+              await execution.execute(input.runId, durableFor(fenced));
+              // DBOS then waits for the outcome that the owner of the workflow records.
+              if (fenced.signal.aborted) throw fenced.signal.reason;
+              // The wrapper can end a cancelled run before the engine cancel of `runs.cancel`
+              // commits. DBOS would then record SUCCESS, and that cancel changes no ended
+              // workflow. So the workflow cancels itself, and it ends CANCELLED (#679).
+              if ((await host.records.read(input.runId))?.status === 'cancelled') await dbos.cancelWorkflow(input.runId);
+            }),
+          { name },
+        ),
       );
     }
 
@@ -201,9 +374,13 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
     await dbos.launch();
     try {
       for (const workflow of host.workflows.all()) {
+        // DBOS refuses a worker limit above the global limit (#678). One instance cannot run
+        // more runs of a workflow than its concurrency, so the lower limit changes nothing.
+        const { maxRunning } = host.settings;
+        const limit = workflow.concurrency;
         await dbos.registerQueue(queueName(workflow), {
-          workerConcurrency: host.settings.maxRunning,
-          ...(workflow.concurrency !== undefined ? { globalConcurrency: workflow.concurrency } : {}),
+          workerConcurrency: limit === undefined ? maxRunning : Math.min(maxRunning, limit),
+          ...(limit !== undefined ? { globalConcurrency: limit } : {}),
         });
       }
     } catch (error) {
@@ -219,8 +396,20 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
         // The run ID is the DBOS workflow ID, so a second start returns the first workflow.
         await dbos.startWorkflow(fn, { workflowID: run.runId, queueName: name })({ runId: run.runId });
       },
-      close: (closeOptions) =>
-        dbos.shutdown(closeOptions === undefined ? undefined : { workflowCompletionTimeoutMS: closeOptions.graceMs }),
+      async close(closeOptions) {
+        try {
+          if (closeOptions !== undefined) {
+            // The drain of SPECS.md, part "Shutdown": the queues stop first. Each run then
+            // continues until it waits, sleeps or ends, for up to runtime.shutdownGrace.
+            await dbos.deactivateEventReceivers();
+            await drain.settled(closeOptions.graceMs);
+          }
+        } finally {
+          // `DBOS.shutdown` with a timeout waits until each workflow ends, also a workflow at a wait.
+          // So it gets no timeout. Another instance recovers each remaining run after stopped_at.
+          await dbos.shutdown();
+        }
+      },
       async recover(instanceIds) {
         return (await dbos.recoverWorkflows(instanceIds)).length;
       },
@@ -229,6 +418,11 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
         const statuses = await dbos.listWorkflows({ workflowIDs: runIds, loadInput: false, loadOutput: false });
         const ended = new Set(statuses.filter((s) => DBOS_ENDED_STATUSES.has(s.status)).map((s) => s.workflowID));
         return runIds.filter((id) => ended.has(id));
+      },
+      async known(runIds) {
+        if (runIds.length === 0) return [];
+        const found = new Set((await dbos.listWorkflows({ workflowIDs: runIds, loadInput: false, loadOutput: false })).map((s) => s.workflowID));
+        return runIds.filter((id) => found.has(id));
       },
       running: () => limiter.running(),
       // The message holds no answer. It only wakes the run, which reads the answer from `run_waits`.

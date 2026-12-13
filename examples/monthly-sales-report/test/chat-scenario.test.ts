@@ -6,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { FileSystemAdapter, ZelkovaModule } from '@zelkovajs/core';
-import type { ModelRequest } from '@zelkovajs/core/contracts';
+import type { ModelRequest } from '@zelkovajs/adapter-kit/contracts';
 import { startTestInstance } from '@zelkovajs/core/testing';
 import type { TestInstance } from '@zelkovajs/core/testing';
 
@@ -14,12 +14,12 @@ import { appModuleOptions } from '../src/app.module.js';
 import { crmAdapter } from './support/crm-adapter.js';
 import { acceptInvite, send } from './support/http.js';
 import type { Session } from './support/http.js';
-import { MemoryChat } from './support/memory-chat.js';
+import { MemoryChat, link } from './support/memory-chat.js';
 import { ScriptedModel } from './support/scripted-model.js';
 
 // The milestone 4 scenario of WHITEPAPER.md, section Milestones: every night, and from
 // Slack. The test starts the application module of the example on a local port with
-// `startTestInstance`. A user adapter of the adapter kit connects a chat platform in
+// `startTestInstance`. A chat service adapter of the adapter kit connects a chat platform in
 // memory, not Slack. Only the model and the database server are replaced: the model by a
 // script, the servers by PGlite.
 // docs/milestones/4-every-night-and-from-slack.md runs the same scenario by hand with Slack.
@@ -48,27 +48,29 @@ beforeAll(async () => {
   crmDb = await PGlite.create();
   await crmDb.exec(await readFile(new URL('../sql/sales.sql', import.meta.url), 'utf8'));
 
-  // The application module of the example, with the embedded crm database and the scripted
-  // model. The model answers in this order: the draft of the nightly run, the chat proposal
-  // of Alice and the draft of her run.
+  // The application module of the example, with the embedded crm database and scripted
+  // models. The models answer in this order: `private` drafts the nightly run, `default`
+  // gives the chat proposal of Alice, and `private` drafts her run.
   const options = appModuleOptions(FileSystemAdapter.configure({ mount }));
   @ZelkovaModule({
     ...options,
     adapters: { ...options.adapters, 'crm-db': crmAdapter(crmDb) },
     models: {
       default: ScriptedModel.configure({
-        turns: [
-          { text: NIGHTLY },
-          { text: chatAction({ action: 'propose', workflow: 'monthly-sales-report', input: JSON.stringify({ month: '2026-11', region: 'kr' }) }) },
-          { text: DRAFT },
-        ],
+        turns: [{ text: chatAction({ action: 'propose', workflow: 'monthly-sales-report', input: JSON.stringify({ month: '2026-11', region: 'kr' }) }) }],
+        onRequest: (request) => requests.push(request),
+      }),
+      private: ScriptedModel.configure({
+        turns: [{ text: NIGHTLY }, { text: DRAFT }],
         onRequest: (request) => requests.push(request),
       }),
     },
   })
   class ScenarioModule {}
 
-  instance = await startTestInstance(ScenarioModule, { cwd: dir, consoleRoot: null });
+  // The owner signs in with a password only, so the test turns off the rule that asks
+  // an owner for a second factor.
+  instance = await startTestInstance(ScenarioModule, { cwd: dir, consoleRoot: null, env: { ZELKOVA__IDENTITY__REQUIRE_MFA_FOR_ADMINS: 'false' } });
 
   // The owner invites Alice and Bob with their roles, as on the People page.
   const invited = await instance.app.modules()!.identity.createOwner({ email: 'owner@example.com', displayName: 'Owner' });
@@ -111,26 +113,6 @@ async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
   }
 }
 
-/**
- * Links the platform user to the account of `session` with the six-digit code: the user
- * sends a message and gets a link, the person confirms the link on the web with a session,
- * and the user sends the code.
- */
-async function link(chat: MemoryChat, session: Session, thread: string, platformUser: string): Promise<void> {
-  const before = chat.count(thread);
-  chat.say(thread, platformUser, 'hello');
-  const offer = await chat.waitFor(thread, before);
-  expect(offer.link?.url).toMatch(/^http/);
-  const token = offer.link!.url.slice(offer.link!.url.lastIndexOf('/') + 1);
-
-  expect((await send(session, 'GET', `/v1/me/link-challenges/${token}`)).status).toBe(200);
-  const confirmed = await send(session, 'POST', `/v1/me/link-challenges/${token}/confirm`);
-  expect(confirmed.status).toBe(200);
-
-  chat.say(thread, platformUser, confirmed.body.code as string);
-  expect((await chat.waitFor(thread, before + 1)).text).toContain('Your chat account is now linked to your Zelkova account.');
-}
-
 describe('milestone 4 scenario: every night, and from Slack', () => {
   it('a schedule at 02:00 in Asia/Seoul starts a run as the service account', async () => {
     const created = await send(owner, 'POST', '/v1/admin/service-accounts', {
@@ -157,7 +139,7 @@ describe('milestone 4 scenario: every night, and from Slack', () => {
     const runId = fired.body.runId as string;
 
     const run = await runUntil(owner, runId, (r) => r.status === 'waiting');
-    expect(run).toMatchObject({ workflow: 'monthly-sales-report', workflowVersion: 4, trigger: 'schedule', status: 'waiting' });
+    expect(run).toMatchObject({ workflow: 'monthly-sales-report', workflowVersion: 6, trigger: 'schedule', status: 'waiting' });
     // The logger writes its entries in batches, so the test reads the log until the entry is there.
     const request = await until(async () => (await send(owner, 'GET', `/v1/admin/logs?run=${runId}&kind=request`)).body.items[0]);
     expect(request.accountId).toBe(serviceAccount);

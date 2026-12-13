@@ -17,9 +17,11 @@ export interface InstanceInfo {
 
 /** The row of this instance in the `instances` table, with its heartbeat. */
 export interface InstanceRow {
-  /** Ends the heartbeat. A write that runs completes first. */
-  stop(): Promise<void>;
-  /** Sets `stopped_at`, so another instance recovers the remaining runs at its next sweep. */
+  /**
+   * Ends the heartbeat, and sets `stopped_at`. A heartbeat write that runs completes
+   * first. Another instance then recovers the remaining runs at its next sweep. Call it
+   * only after the engine stops, because the heartbeat must continue during the drain.
+   */
   markStopped(): Promise<void>;
 }
 
@@ -110,7 +112,6 @@ export async function startInstanceRow(options: InstanceRowOptions): Promise<Ins
   };
 
   return {
-    stop,
     async markStopped() {
       await stop();
       // A stopped instance executes no run.

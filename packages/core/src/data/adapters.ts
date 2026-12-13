@@ -1,102 +1,27 @@
-import type { z } from 'zod';
+import { adapterMetaOf, isBrowserAdapter, isZodSchema } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterKind, BrowserConnectionAdapter, ConfiguredAdapter, DataAdapter, FileAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import { ZelkovaError, isValidName } from '../contracts/index.js';
-import type { Timestamp } from '../contracts/index.js';
 import type { ConnectionBinding } from '../access/index.js';
 
-import { isZodSchema } from './schema.js';
-
-// The types in this file are copied from SPECS.md, section "Tools, data contexts, and
-// adapters", part "2. Public interface", file `adapters.ts`. `FileInfo` and
-// `FileObject` come from the file `contexts.ts` of the spec. They are here, because
-// `FileAdapter` uses them and `contexts.ts` imports this file. `AdapterKind`,
-// `ConfiguredAdapter`, `AdapterClass`, `defineAdapters` and `AdapterRegistry` are
-// additions.
-
-export interface AdapterCallContext {
-  readonly signal: AbortSignal;
-  readonly idempotencyKey: string;
-}
-
-/** Common to every outbound adapter. Access management calls open and close. */
-export interface AdapterLifecycle {
-  /** Called with the secret named in the adapter's `credentials`, or null; again on every replacement, on a fresh instance. */
-  open(credential: string | null): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface AdapterOperation { input: z.ZodTypeAny; output?: z.ZodTypeAny; effect: 'read' | 'write' }
-
-export interface DataAdapter extends AdapterLifecycle {
-  operations(): Readonly<Record<string, AdapterOperation>>;
-  execute(operation: string, input: unknown, ctx: AdapterCallContext): Promise<unknown>;
-}
-
-export interface FileInfo { path: string; size: number; contentType: string | null; modifiedAt: Timestamp; etag: string | null }
-export interface FileObject extends FileInfo { body: Uint8Array }
-
-export interface FileAdapter extends AdapterLifecycle {
-  get(path: string, ctx: AdapterCallContext): Promise<FileObject | null>;
-  put(path: string, body: Uint8Array, options: { contentType?: string }, ctx: AdapterCallContext): Promise<FileInfo>;
-  list(prefix: string, options: { cursor?: string; limit: number }, ctx: AdapterCallContext): Promise<{ items: FileInfo[]; next?: string }>;
-  delete(path: string, ctx: AdapterCallContext): Promise<void>;
-}
-
-/** The kind of system that an adapter reaches: a database or a file storage. */
-export type AdapterKind = 'database' | 'storage';
-
-/** A class that `@DatabaseAdapter` or `@StorageAdapter` decorated. Its constructor takes the configuration. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- each adapter has its own configuration type.
-export type AdapterClass = new (config: any) => DataAdapter | FileAdapter;
-
-/**
- * One adapter of the application module: the class and its configuration. A config
- * with a `credentials` string gets the secret `connection.<credentials>`.
- */
-export interface ConfiguredAdapter {
-  readonly adapter: AdapterClass;
-  readonly config: unknown;
-}
-
-interface AdapterMeta {
-  kind: AdapterKind;
-  /** The value of `options.kind`, for example `postgres`. */
-  system: string;
-}
-
-const ADAPTERS = new WeakMap<object, AdapterMeta>();
-
-/** Records the kind of an adapter class, and gives the class a static `configure(config)` method. */
-function adapterDecorator(kind: AdapterKind, system: string): ClassDecorator {
-  return (target) => {
-    ADAPTERS.set(target, { kind, system });
-    Object.defineProperty(target, 'configure', {
-      configurable: true,
-      value: (config: unknown): ConfiguredAdapter => ({ adapter: target as unknown as AdapterClass, config }),
-    });
-  };
-}
-
-/**
- * Marks a class as a database adapter. The decorator records the kind and gives the
- * class a static `configure(config)` method, which returns a `ConfiguredAdapter`.
- */
-export function DatabaseAdapter(options: { kind: string }): ClassDecorator {
-  return adapterDecorator('database', options.kind);
-}
-
-/**
- * Marks a class as a storage adapter, which implements `FileAdapter`. The decorator
- * records the kind and gives the class a static `configure(config)` method.
- */
-export function StorageAdapter(options: { kind: string }): ClassDecorator {
-  return adapterDecorator('storage', options.kind);
-}
-
-/** Returns the `ConfiguredAdapter` of an adapter class and its configuration. It has the same effect as `Class.configure(config)`. */
-export function configureAdapter<C>(adapter: new (config: C) => DataAdapter | FileAdapter, config: C): ConfiguredAdapter {
-  return { adapter, config };
-}
+// `@zelkovajs/adapter-kit` owns the contracts of an adapter and the decorators, so the
+// core reads the kind that each decorator records. This file exports the contracts
+// again for the other files of the core. `AdapterDefinition`, `defineAdapters` and
+// `AdapterRegistry` are additions to SPECS.md, section "Tools, data contexts, and
+// adapters", part "2. Public interface".
+export { DatabaseAdapter, StorageAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+export type {
+  AdapterCallContext,
+  AdapterClass,
+  AdapterKind,
+  AdapterLifecycle,
+  AdapterOperation,
+  ConfiguredAdapter,
+  DataAdapter,
+  FileAdapter,
+  FileInfo,
+  FileObject,
+} from '@zelkovajs/adapter-kit/contracts';
 
 /** One adapter after the startup checks. */
 export interface AdapterDefinition {
@@ -111,9 +36,15 @@ export interface AdapterDefinition {
 export interface AdapterRegistry {
   get(name: string): AdapterDefinition | undefined;
   all(): readonly AdapterDefinition[];
-  /** One binding for each adapter. Give them to `createAccess` as `bindings`. */
-  bindings(): readonly ConnectionBinding[];
+  /**
+   * One binding for each adapter. Give them to `createAccess` as `bindings`. Each open
+   * of a browser adapter calls `bindBrowser` on the new instance, just before `open`.
+   */
+  bindings(bindBrowser?: BindBrowser): readonly ConnectionBinding[];
 }
+
+/** Gives a new browser adapter instance its port and its worker: `bind` at startup step 6. */
+export type BindBrowser = (connection: string, instance: BrowserConnectionAdapter) => void;
 
 /**
  * Runs the startup checks for the adapters of SPECS.md, section "Tools, data contexts,
@@ -124,7 +55,7 @@ export interface AdapterRegistry {
 export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapter>>): AdapterRegistry {
   const problems: string[] = [];
   const byName = new Map<string, AdapterDefinition>();
-  const bindings: ConnectionBinding[] = [];
+  const bindings: Array<(bindBrowser: BindBrowser | undefined) => ConnectionBinding> = [];
 
   for (const [name, configured] of Object.entries(adapters)) {
     if (!isValidName(name)) {
@@ -132,7 +63,7 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
       continue;
     }
     const target = configured?.adapter;
-    const meta = typeof target === 'function' ? ADAPTERS.get(target) : undefined;
+    const meta = typeof target === 'function' ? adapterMetaOf(target) : undefined;
     if (meta === undefined) {
       problems.push(`The adapter "${name}" has a class with no @DatabaseAdapter or @StorageAdapter decorator.`);
       continue;
@@ -145,7 +76,8 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
     const secret = credentials === undefined ? null : `connection.${credentials}`;
     const definition: AdapterDefinition = { name, kind: meta.kind, system: meta.system, secret };
     byName.set(name, definition);
-    bindings.push({
+    const browser = isBrowserAdapter(target);
+    bindings.push((bindBrowser) => ({
       adapter: name,
       kind: meta.system,
       secret,
@@ -153,13 +85,20 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
         const instance = new target(configured.config);
         if (meta.kind === 'database') checkOperations(name, instance as DataAdapter);
         else checkFileMethods(name, instance as FileAdapter);
+        if (browser) {
+          if (typeof (instance as Partial<BrowserConnectionAdapter>).bind !== 'function') {
+            throw new ZelkovaError('internal', `The browser adapter "${name}" has no method "bind".`, { adapter: name, method: 'bind' });
+          }
+          // The key of `browser.drivers` is the connection name, which can differ from the adapter name.
+          bindBrowser?.((configured.config as { connection: string }).connection, instance as BrowserConnectionAdapter);
+        }
         await instance.open(credential);
         return instance;
       },
       async close(instance) {
         await (instance as DataAdapter | FileAdapter).close();
       },
-    });
+    }));
   }
 
   if (problems.length > 0) {
@@ -169,7 +108,7 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
   return {
     get: (name) => byName.get(name),
     all: () => all,
-    bindings: () => bindings,
+    bindings: (bindBrowser) => bindings.map((binding) => binding(bindBrowser)),
   };
 }
 

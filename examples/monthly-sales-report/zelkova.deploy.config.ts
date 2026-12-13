@@ -12,6 +12,7 @@ export default defineConfig({
     shutdownTimeout: '60s',
     crm: { host: 'crm-db.internal', port: 5432, database: 'crm', user: 'crm_reader' },
     model: 'claude-sonnet-5-5',
+    privateModel: { baseUrl: 'http://ollama.internal:11434/v1', model: 'llama3.1' },
     // The NAS mount that holds the saved reports.
     reports: { mount: '/mnt/reports' },
   },

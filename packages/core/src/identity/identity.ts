@@ -3,17 +3,18 @@ import type { AccountId, Caller, Clock, IdGenerator } from '../contracts/index.j
 import type { Logger } from '../logger/index.js';
 import type { SystemStore } from '../store/index.js';
 
-import { createAccountReader, createOwner, createRoleReader } from './accounts.js';
+import { createAccountReader, createOwner, createRoleReader, resetFactors } from './accounts.js';
 import { createAdapterAdmin, createAdapterAuth } from './adapters.js';
 import { createIdentityAdmin } from './admin.js';
 import { createBearer } from './bearer.js';
 import type { IdentityDeps } from './deps.js';
 import { createBetterAuthEngine, suspendedError } from './engine/better-auth.js';
+import { endSessionsWithoutFactor } from './engine/factors.js';
 import { createGrants } from './grants.js';
 import { createLinks } from './links.js';
 import { createServiceAdmin } from './service-accounts.js';
 import type { ClientMetadataFetch } from './engine/port.js';
-import { AUTH_SECRET, identityContribution } from './migrations.js';
+import { AUTH_SECRET, identityContributionFor } from './migrations.js';
 import { resolveIdentitySettings } from './settings.js';
 import type { IdentitySettingsInput } from './settings.js';
 import { createSignInLimit } from './sign-in-limit.js';
@@ -22,7 +23,7 @@ import type { AdminAccess, IdentityModule } from './types.js';
 
 export interface IdentityOptions {
   /** The system store. `zelkova migrate` has created `identity.auth-secret` in it. */
-  store: Pick<SystemStore, 'db' | 'transaction' | 'secrets'>;
+  store: Pick<SystemStore, 'db' | 'transaction' | 'secrets' | 'internalKeys'>;
   /** The logger, for the admin entries of identity. */
   logger: Pick<Logger, 'writeInTx'>;
   /** The `identity` settings, with `server.publicUrl`. */
@@ -38,8 +39,8 @@ export interface IdentityOptions {
 }
 
 /**
- * Starts identity. It reads `identity.auth-secret` and gives it to Better Auth.
- * @throws {ZelkovaError} `not_found` if the secret does not exist. Run `zelkova migrate` first.
+ * Starts identity. It reads the internal key `identity.auth-secret` and gives it to Better Auth.
+ * @throws {ZelkovaError} `not_found` if the key does not exist. Run `zelkova migrate` first.
  */
 export async function createIdentity(options: IdentityOptions): Promise<IdentityModule> {
   const clock = options.clock ?? systemClock;
@@ -50,7 +51,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     ids: options.ids ?? createIdGenerator(clock),
     settings: resolveIdentitySettings(options.settings),
   };
-  const secret = await options.store.secrets.use(AUTH_SECRET);
+  const secret = await options.store.internalKeys.use(AUTH_SECRET);
   let access: AdminAccess | null = null;
   const accessOf = (): AdminAccess => {
     if (access === null) throw new ZelkovaError('internal', 'Identity has no access management. Call attachAccess first.');
@@ -118,7 +119,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     },
     roles: createRoleReader(deps),
     accounts: createAccountReader(deps),
-    links: createLinks({ deps, access: accessOf }),
+    links: createLinks({ deps, access: accessOf, secret: (name) => options.store.secrets.use(name) }),
     grants,
     admin,
     on(_event, listener) {
@@ -128,7 +129,9 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
       access = next;
     },
     createOwner: (input) => createOwner(deps, input),
+    resetFactors: (email) => resetFactors(deps, email),
+    endSessionsWithoutFactor: () => endSessionsWithoutFactor(deps),
     httpHandler: (request) => engine.handler(request),
-    store: identityContribution,
+    store: identityContributionFor(deps.settings.linkProviders),
   };
 }

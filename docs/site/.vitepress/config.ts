@@ -29,6 +29,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Add an approval', link: '/getting-started/approval' },
       { text: 'From an AI assistant', link: '/getting-started/from-an-ai-assistant' },
       { text: 'Every night, and from Slack', link: '/getting-started/every-night-and-from-slack' },
+      { text: 'Safe with real data', link: '/getting-started/safe-with-real-data' },
     ],
   },
   {
@@ -38,7 +39,10 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Workflows and runs', link: '/concepts/workflows-and-runs' },
       { text: 'Identity and roles', link: '/concepts/identity-and-roles' },
       { text: 'Secrets and connections', link: '/concepts/secrets-and-connections' },
+      { text: 'Data security', link: '/concepts/data-security' },
       { text: 'File contexts', link: '/concepts/file-contexts' },
+      { text: 'Restricted contexts', link: '/concepts/restricted-contexts' },
+      { text: 'Model budgets and usage', link: '/concepts/model-budgets' },
       { text: 'The console', link: '/concepts/console' },
       { text: 'Workflows as APIs', link: '/concepts/workflows-as-apis' },
       { text: 'Chat', link: '/concepts/chat' },
@@ -50,13 +54,20 @@ const sidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Configuration', link: '/guides/configuration' },
       { text: 'Deploy an instance', link: '/guides/deploy' },
+      { text: 'Arrangement A', link: '/guides/arrangement-a' },
+      { text: 'Arrangement B', link: '/guides/arrangement-b' },
+      { text: 'Backup and restore', link: '/guides/backup-and-restore' },
+      { text: 'Reach the office through Tailscale', link: '/guides/tailscale' },
       { text: 'The master key', link: '/guides/master-key' },
+      { text: 'Read secrets from 1Password', link: '/guides/1password' },
       { text: 'Build a custom console', link: '/guides/custom-console' },
       { text: 'Write an action tool', link: '/guides/action-tools' },
       { text: 'Offer tools to a model', link: '/guides/model-tools' },
       { text: 'Read an HTTP API', link: '/guides/http-api' },
+      { text: 'Automate a website', link: '/guides/browser-adapter' },
+      { text: 'Use an OpenAI-compatible model', link: '/guides/openai-compatible' },
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
-      { text: 'Write a user adapter', link: '/guides/user-adapter' },
+      { text: 'Write a chat service adapter', link: '/guides/chat-service-adapter' },
       { text: 'Connect Slack', link: '/guides/slack' },
       { text: 'Connect an MCP client', link: '/guides/mcp-client' },
       { text: 'Run a workflow on a schedule', link: '/guides/schedules' },
@@ -67,10 +78,11 @@ const sidebar: DefaultTheme.Sidebar = [
   {
     text: 'Reference',
     link: '/reference/',
-    // The build generates these pages from the code: docs/site/scripts/generate-reference.ts.
+    // The build generates the first two pages from the code: docs/site/scripts/generate-reference.ts.
     items: [
       { text: 'Configuration', link: '/reference/configuration' },
       { text: 'The zelkova command', link: '/reference/cli' },
+      { text: 'The zelkova-browser command', link: '/reference/zelkova-browser' },
     ],
   },
 ];

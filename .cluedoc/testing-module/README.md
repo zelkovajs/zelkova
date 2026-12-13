@@ -10,8 +10,10 @@ sources:
   - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
   - examples/custom-console/test/  # a browser test that uses the test instance
-  - examples/custom-adapter/test/  # the three conformance suites against user adapters
+  - examples/custom-adapter/test/  # the three conformance suites against the database, storage and model adapters of the example
   - examples/api-client/test/  # an HTTP client test that uses the test instance
+  - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)
+  - packages/adapter-browser/test/testing.test.ts  # acceptance test 54 of the browser connections
 ---
 
 # Testing module
@@ -67,6 +69,7 @@ A decision record states that the durable engine does not run on the embedded da
 - [Console](../console/README.md) — the browser test of the example console starts a test instance.
 - [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
 - [Identity](../identity/README.md) — the test instance gives the OAuth server an in-process transport for Client ID Metadata Documents.
+- [Browser adapter](../browser-connections/browser-adapter/README.md) — the test instance runs a browser adapter on a local worker against a fake site.
 
 ## Description
 
@@ -141,6 +144,8 @@ The scheduler takes the timer of its tick from the test clock. So `clock.advance
 
 `schedules.create` creates a schedule through the admin method of the scheduler, so the real checks apply. A test caller cannot hold a `zelkova:` permission. So the testing module creates one account with the system role admin, and that account creates each schedule. The field `runAs` is a test caller, and it becomes a real account as for `start`. The default is the default caller of the module.
 
+A test sets a model budget with `budgets.set`. The same admin account calls the admin method of the LLM provider, so the real checks and the admin log entry apply. A test caller as the target becomes its account. A budget applies only to a model with a price, and a scripted model reports zero tokens. So the option `prices` gives each model name its price, and a limit of 0 refuses the next call.
+
 After each drive, the testing module reads each run in the database, also a run that a schedule started. So `run(id)` gives a current state for such a run. The request log entry of the run holds its ID.
 
 ### Approvals of a model's tool calls
@@ -185,7 +190,11 @@ The test instance does these steps:
 3. It applies every migration to a new embedded PostgreSQL.
 4. It starts the web server. The console directory of the test takes the place of the console setting.
 
+A different process can take the free port before step 4. Then the web server stops with `EADDRINUSE`. The test instance stops the application, closes the database and starts again from step 1 on a new free port. It tries three ports. After the third `EADDRINUSE`, it gives the error to the test.
+
 The runs execute in the background on the in-memory engine, with the system clock. So a console sees each run as on a deployed instance. The environment of the instance holds only the variables that the test gives. The test invites the first person through the identity module of the started application.
+
+The master key is an `env` key with a new random value. A test can give a different key provider instead, for example the `gcp-kms` provider on a fake KMS. The milestone 5 scenario test of the example does that.
 
 ### OAuth clients of the test instance
 
@@ -206,6 +215,26 @@ flowchart LR
 - The account must exist and have a password. The test invites it and accepts the invitation first.
 
 Node's fetch does not act as a browser navigation. So the authorization endpoint answers with a JSON body that holds the next URL, and the method reads both that body and a redirect.
+
+### Browser connections of the test instance
+
+A test of a browser adapter never reaches a real website. The adapter package gives two helpers, and the test instance gives the sessions. Issue #418 added them.
+
+```mermaid
+flowchart LR
+    test["Test"] -->|"seed, expireSession, completeLogin"| ti["Test instance"]
+    ti -->|"worker URL, secret, proxy"| adapter["Browser adapter"]
+    adapter --> worker["Test worker: run-server, local Chromium"]
+    worker -->|"filter proxy"| site["Fake site on 127.0.0.1"]
+```
+
+- The fake site has a login form, an optional one-time code, a cookie session, pages and files. The test can end each session of the site. With `refreshCookie`, each logged-in reply sets a new session cookie, as some sites do.
+- The test worker runs the worker script of the package with the local Chromium, on free ports of the loopback address. Its filter proxy is on a free port too. So the test instance gives the proxy to the bind of each adapter, through an option of the application.
+- A different process can take a free port before the test worker listens on it. The worker then ends with `EADDRINUSE`, and the test worker starts again on three new free ports. It tries three times (#654).
+- The test worker has an IPC channel to the test process. If the test process ends before the close, the worker and its `run-server` stop too (#621).
+- A seed writes the owner and the session with no check on the worker. A new owner also changes the record of the scheduled session check in the same transaction (#623). An expiry writes an empty session, so the next session check fails and the run opens a re-login wait.
+- A completed login saves the session through the same path as a login of a person, but with no check on the worker. So it answers each re-login wait of the connection in its transaction, and wakes the runs.
+- The owner and the person of a login are account IDs. The test instance has no role for each permission, so a test caller cannot become such an account.
 
 ## Conclusion
 

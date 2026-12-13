@@ -21,9 +21,10 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "@zelkovajs/core": "workspace:^"
+    "@zelkovajs/adapter-kit": "workspace:^"
   },
   "devDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:*",
     "@zelkovajs/core": "workspace:*",
     "vitest": "5.1.2"
   },

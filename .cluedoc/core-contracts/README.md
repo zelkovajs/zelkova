@@ -2,6 +2,8 @@
 title: Core contracts
 sources:
   - packages/core/src/contracts/
+  - packages/adapter-kit/src/errors.ts
+  - packages/adapter-kit/src/duration.ts
   - SPECS.md  # section "Core contracts"
 ---
 
@@ -107,6 +109,8 @@ A permission has two parts: a namespace and an action, for example "crm:read". T
 
 Each error in the core carries one code from a fixed list. The code alone decides two facts: whether a step retries the error, and which HTTP status a client gets.
 
+The class `ZelkovaError` and the type `ErrorCode` come from `@zelkovajs/adapter-kit/contracts`, and `errors.ts` exports them again. So an error that an adapter throws is a `ZelkovaError` in the core too. The [adapter kit](../adapter-kit/README.md) also owns `parseDuration`. The table of rules stays in the core.
+
 | Code | Retry | HTTP status |
 | --- | --- | --- |
 | invalid input | never | 400 |
@@ -144,6 +148,8 @@ A console reads the body of each `/v1` route. A custom console cannot import the
 | POST /v1/admin/accounts | `InvitedAccount`: the `AdminAccount` and its invitation URL |
 | POST /v1/admin/accounts/{id}/invitation | `ReissuedInvitation`: the new invitation URL |
 | GET /v1/admin/roles | `RoleList`: each role is a `RoleView` with its permissions and its holders |
+| GET /v1/admin/link-blocks | `LinkBlockPage`: each item is a `LinkBlock`, a blocked chat account with the account of the removed link and the account that removed it |
+| GET /v1/admin/contexts | `ToolsDescription`: what `tools.describe()` returns, each context and each tool in name order |
 
 The contracts own these types. The runtime, identity, access management and the web server export them again under the same names. The compatibility rule of the public interfaces covers each type.
 
@@ -156,7 +162,7 @@ A console also needs some values of the API. `values.ts` holds them, and `@zelko
 | `RUN_STATUSES`, `FINISHED_STATUSES` | runtime |
 | `CANCEL_REASONS` and the type `CancelReason` | none: the runtime checks its reasons against the list |
 | `LOG_KINDS`, `LOGS_PERMISSION` | logger |
-| `ACCOUNTS_PERMISSION` | identity |
+| `ACCOUNTS_PERMISSION`, `ROLES_PERMISSION`, `ADMINS_PERMISSION` | identity |
 | `SYSTEM_ROLES`, from `member` to `owner` | access management |
 | `REQUEST_ID_HEADER` | web server |
 

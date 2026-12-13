@@ -2,10 +2,10 @@ import type { ConnectionOptions } from 'node:tls';
 
 import { z } from 'zod';
 
-import { ZelkovaError, parseDuration } from '@zelkovajs/core/contracts';
-import type { Duration } from '@zelkovajs/core/contracts';
-import { DatabaseAdapter, isZodSchema } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/core/contracts';
+import { ZelkovaError, parseDuration } from '@zelkovajs/adapter-kit/contracts';
+import type { Duration } from '@zelkovajs/adapter-kit/contracts';
+import { DatabaseAdapter, isZodSchema } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import { pgDriver } from './driver.js';
 import type { PostgresClient, PostgresDriver, PostgresPool, PostgresSettings } from './driver.js';

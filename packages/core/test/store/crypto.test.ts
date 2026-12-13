@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
 
-import { BLOB_VERSION, additionalData, decodeBlob, encodeBlob } from '../../src/store/index.js';
+import { BLOB_VERSION, LOST, additionalData, decodeBlob, encodeBlob, unlessLost } from '../../src/store/index.js';
 import type { OpenSystemStore } from '../../src/store/index.js';
 import { newHarness, openMigrated } from './support/harness.js';
 import type { Harness } from './support/harness.js';
@@ -104,5 +104,20 @@ describe('Crypto', () => {
     await store.close();
     store = await openMigrated(harness);
     expect(await store.crypto.decrypt(blob, ctx)).toBe('kept');
+  });
+
+  it('gives a lost value to unlessLost as LOST, and warns once for each value (#683)', async () => {
+    await harness.pg.query(
+      `insert into data_keys (id, wrapped_key, master_key_provider, master_key_ref, retired_at, lost_at) values ('dk_lost', '\\x00', 'env', 'lost', now(), now())`,
+    );
+    const blob = encodeBlob({ keyId: 'dk_lost', nonce: Buffer.alloc(12), ciphertext: Buffer.alloc(1), tag: Buffer.alloc(16) });
+    const ctx = { table: 'runs', column: 'result_enc', rowId: 'run_A' };
+    expect(await unlessLost(store.crypto.decrypt(blob, ctx))).toBe(LOST);
+    await expect(store.crypto.decrypt(blob, ctx)).rejects.toMatchObject({ code: 'non_retryable', details: { reason: 'data_key_lost' } });
+    await unlessLost(store.crypto.decrypt(blob, { ...ctx, rowId: 'run_B' }));
+    const warnings = harness.lines.filter((line) => line.includes('A value is lost'));
+    expect(warnings).toHaveLength(2);
+    // Each other error still goes to the caller.
+    await expect(unlessLost(store.crypto.decrypt(Buffer.from([0]), ctx))).rejects.toMatchObject({ code: 'internal' });
   });
 });

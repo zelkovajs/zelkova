@@ -5,17 +5,26 @@ project. Two or more instances can use the same database. Run each command in th
 directory of the project.
 
 ::: warning
-This version has one master key provider, `env`. That provider does not start when
-`NODE_ENV` is `production`. So this version supports a trial deployment, not a
-production deployment. [The master key](./master-key.md) explains the rule.
+The `env` master key provider does not start when `NODE_ENV` is `production`. A
+production deployment keeps the master key in Google Cloud KMS, with the provider
+`gcp-kms`. [The master key](./master-key.md) explains the rule.
+
+The `env` secret store also does not start when `NODE_ENV` is `production`. Without
+`ZELKOVA_SECRET_STORE`, a production deployment uses the `database` store.
+That store keeps each secret value in the database of the instance, encrypted with the
+data keys. To keep the values in 1Password, use the store `1password`.
+[Secrets and connections](../concepts/secrets-and-connections.md) explains the stores.
+[Read secrets from 1Password](./1password.md) shows how to set up that store.
 :::
 
 ## What you need
 
-- Node.js 24 or later.
+- Docker, to build the container image. Without the image, the server needs Node.js
+  24 or later.
 - A PostgreSQL 16 server or later, with a database for the instance.
-- A master key: 32 random bytes in Base64. [The master key](./master-key.md) shows
-  how to make one.
+- A key in Google Cloud KMS for production. [Set up Google Cloud KMS](#set-up-google-cloud-kms)
+  shows how to create one. For a trial deployment, a master key of 32 random bytes in
+  Base64 is sufficient. [The master key](./master-key.md) shows how to make one.
 
 Give the instance a direct connection to PostgreSQL. A transaction-mode pooler, such
 as the pooled endpoint of a hosted service, does not work. The instance needs the
@@ -44,8 +53,65 @@ Check the build. The command reads the built entry file, and it needs no databas
 npx zelkova check
 ```
 
-The `zelkova` command comes from `@zelkovajs/cli`, a dev dependency of the project.
-So keep the dev dependencies on the server.
+The `zelkova` command comes from `@zelkovajs/cli`, a dependency of the project. So
+the server needs no dev dependency. A project from `create-zelkova` 0.8 or earlier
+lists `@zelkovajs/cli` under `devDependencies`. Move it to `dependencies`.
+
+### Build the container image
+
+`npm create zelkova` writes a `Dockerfile` and a `.dockerignore` into the project.
+The image holds the build output and the production dependencies. It holds no build
+tool, no dev dependency and no shell. Build it in the directory of the project:
+
+```sh
+docker build -t my-app .
+```
+
+The build stage installs the dependencies from the lockfile of the project, with
+npm, pnpm or yarn. Then it runs the `build` script. Without a lockfile, the build
+fails. So commit the lockfile with the project.
+
+- With Yarn 2 or later, set `nodeLinker: node-modules` in `.yarnrc.yml`. The image
+  needs the `node_modules` directory.
+- With bun, write a build stage of your own. Keep the runtime stage.
+- A project from `create-zelkova` 0.8 or earlier has no `Dockerfile`. Copy the
+  `Dockerfile` and the `.dockerignore` from a new project.
+
+<<< ../../../packages/create-zelkova/template/Dockerfile{dockerfile}
+
+The runtime stage copies `package.json`, `dist/`, each `zelkova*.config.ts` file and
+the production `node_modules/`. Give the configuration file of the server a name in
+that form, for example `zelkova.deploy.config.ts`. The image does not hold a file
+with a different name. Do not put a secret in a configuration file, because the image
+holds each such file.
+
+- The process runs as the user `nonroot` (UID 65532). Root owns the files in `/app`,
+  so the process cannot change its own code.
+- `@swc/core` installs the native binary of the platform of the build. So build each
+  platform separately, for example with `docker buildx build --platform linux/arm64`.
+- The image does not set `ZELKOVA_INSTANCE_ID` or `NODE_ENV`. Set them for each
+  container. [Recovery of the runs of an instance](#recovery-of-the-runs-of-an-instance)
+  states how to choose the ID.
+- The image has no `HEALTHCHECK`, because it has no shell. Let your platform probe
+  [the health endpoints](#_5-the-health-endpoints) over HTTP.
+- The image keeps the `LICENSE` and `NOTICE` files of each package. It also keeps the
+  copyright file of each Debian package in `/usr/share/doc/`.
+
+The entrypoint of the image runs the `zelkova` command, and the default command is
+`start`. The image has no shell. So give a one-off command in place of `start`:
+
+```sh
+docker run --rm --env-file zelkova.env my-app migrate
+docker run -d --env-file zelkova.env -p 127.0.0.1:8080:8080 my-app
+```
+
+The file `zelkova.env` holds the variables of step 2 below, one `NAME=value` line for
+each variable, without `export`. Keep this file and the key file of a service account
+outside the directory of the project. The build reads each file in that directory
+that `.dockerignore` does not name. The same form runs `check`, `accounts create-owner`
+and `keys rewrap`. The `compose.yaml` of a new project runs
+the image on one server with PostgreSQL. [The private network](#the-private-network)
+shows the file.
 
 ## 2. Set the environment
 
@@ -53,9 +119,22 @@ Each instance needs these variables:
 
 ```sh
 export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@<host>:5432/<database>
-export ZELKOVA_MASTER_KEY=<the master key>
+export ZELKOVA_MASTER_KEY_PROVIDER=gcp-kms
+export ZELKOVA_MASTER_KEY_REF=projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>
 export ZELKOVA_CONFIG=zelkova.deploy.config.ts
 ```
+
+The instance then uses the `database` secret store. An administrator sets each secret
+value through Zelkova after the first start. To keep the values in 1Password, also set
+these variables:
+
+```sh
+export ZELKOVA_SECRET_STORE=1password
+export OP_SERVICE_ACCOUNT_TOKEN=<the token of the 1Password service account>
+```
+
+For a trial deployment without KMS, set `ZELKOVA_MASTER_KEY=<the master key>` in place
+of the two `ZELKOVA_MASTER_KEY_` variables, and do not set `NODE_ENV=production`.
 
 `ZELKOVA_DATABASE_URL` must be a URL that starts with `postgres:` or `postgresql:`.
 The instance refuses each other form, for example `host=db dbname=zelkova` or a bare
@@ -86,6 +165,46 @@ characters from the project root. If two instances run on one host from one
 directory, give each one its own `ZELKOVA_INSTANCE_ID`. An instance stops with the
 exit code 2 when a different instance holds its ID.
 
+### Set up Google Cloud KMS
+
+The provider `gcp-kms` is in the package `@zelkovajs/key-gcp-kms`. Install it in the
+project:
+
+```sh
+npm install @zelkovajs/key-gcp-kms
+```
+
+Create the key with the Google Cloud CLI. Replace `<project>` with your project ID,
+and choose a location near the instances:
+
+```sh
+gcloud services enable cloudkms.googleapis.com --project <project>
+gcloud kms keyrings create zelkova --location europe-west3 --project <project>
+gcloud kms keys create master --keyring zelkova --location europe-west3 --purpose encryption --project <project>
+```
+
+`ZELKOVA_MASTER_KEY_REF` is then
+`projects/<project>/locations/europe-west3/keyRings/zelkova/cryptoKeys/master`.
+
+The instance gets an access token from Application Default Credentials. On Cloud Run,
+GKE and Compute Engine, the service account of the instance gives the token. Elsewhere,
+set `GOOGLE_APPLICATION_CREDENTIALS` to the key file of a service account. Give that
+service account the role `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the key:
+
+```sh
+gcloud kms keys add-iam-policy-binding master --keyring zelkova --location europe-west3 \
+  --member serviceAccount:<email> --role roles/cloudkms.cryptoKeyEncrypterDecrypter --project <project>
+```
+
+Behind a proxy, also set `NODE_USE_ENV_PROXY=1`. Without it, Node.js sends the KMS calls
+past `HTTPS_PROXY`, and each call fails.
+
+Each instance calls KMS at startup, once for each data key. If KMS is not reachable,
+the instance stops within 30 seconds. A running instance calls KMS for a new data key
+and for the health check. [The master key](./master-key.md#when-the-key-service-stops)
+states what continues while KMS is down. [The master key](./master-key.md#the-gcp-kms-provider)
+states the rules for key versions.
+
 ### Recovery of the runs of an instance
 
 Each instance writes a heartbeat to the database every `runtime.heartbeat` (default
@@ -100,6 +219,11 @@ looks for the instances that stopped or that it lost:
 The sweeper then gives the unfinished runs of that instance to a live instance. The
 run continues from its last finished step. Only one sweeper recovers each instance.
 
+A lost instance can be only slow, for example after a long pause of its process. It
+then still executes a run that a live instance took. When the slow instance ends its
+current step, it stops that run and changes nothing in it. The live instance gives the
+run its final status.
+
 So an instance with a new ID recovers the runs of an old ID. Some platforms start the
 new container before they stop the old one, for example Cloud Run and a rolling
 Kubernetes deployment. On such a platform, give each container its own ID. The
@@ -109,6 +233,10 @@ code 2.
 
 If an instance restarts with the same ID, it recovers its own runs at startup. It does
 not wait for the sweeper.
+
+An instance can stop after it records a run and before the run enters the queue. Then
+the sweeper of a live instance puts the run in the queue after 30 seconds. The run
+executes once, also when two sweepers find it at the same time.
 
 Each instance has one row in the `instances` table. The sweeper deletes the row of an
 old instance one day after a different instance recovered it. So a new ID at each
@@ -124,6 +252,8 @@ Apply the migrations before you start a new version:
 ```sh
 npx zelkova migrate
 ```
+
+With the container image, run `docker run --rm --env-file zelkova.env my-app migrate`.
 
 The command prints each migration that it applied. If no migration is pending, it
 prints `The database has no pending migrations.` The command needs
@@ -149,6 +279,8 @@ options.
 npm start
 ```
 
+The container image runs `zelkova start` by default.
+
 The `start` script runs `zelkova start`. Without `--entry`, the command reads the
 `main` field of `package.json`. If that field does not exist, it reads
 `dist/main.js`, the entry file of the build. If you change the build output, give
@@ -168,8 +300,9 @@ command.
 ### Allow the models
 
 A deployed instance does not use a new model until an administrator allows it. Until
-then, each model call fails with `model_not_allowed`. Sign in as an owner or an
-administrator, and send one request for each model:
+then, each model call fails with `model_not_allowed`. Sign in to the console as an owner
+or an administrator. Then click **Allow** for each model on the Models page at
+`/admin/models`. A script can send one request for each model instead:
 
 ```sh
 curl -s -b cookies.txt -X PUT -H 'Origin: <public URL>' \
@@ -195,8 +328,9 @@ without a price costs 0, and the instance still records its tokens. Neither tabl
 holds the instructions, the input or the reply of a model.
 
 The retention job deletes a `model_calls` row 13 months after the call. It deletes a
-`model_spend` row 13 months after its last change. A later version adds budgets and
-usage reports that read these totals.
+`model_spend` row 13 months after its last change. The budget check reads the totals,
+and the usage report reads `model_calls`. [Model budgets and usage](../concepts/model-budgets.md)
+explains both.
 
 ## 5. The health endpoints
 
@@ -208,7 +342,8 @@ The instance answers two endpoints. Neither endpoint needs a sign-in:
 | `GET /readyz` | the database is healthy, no migration is pending, and the instance does not stop | the readiness check of your load balancer |
 
 The server starts at the last step of the startup. So `/readyz` answers `200` only
-after the startup completes. If a check fails, it answers `503`. The body names each
+after the startup completes. A key service that is not reachable does not make
+`/readyz` fail, because a running instance keeps its data keys in memory. If a check fails, it answers `503`. The body names each
 check:
 
 ```json
@@ -222,17 +357,23 @@ Send `SIGTERM` or `SIGINT` to the process. The instance then does these steps:
 1. `/readyz` answers `503` at once. So the load balancer stops sending requests.
 2. The server waits for the open requests. After `server.shutdownGrace` (default
    `30s`), it closes each connection that is still open.
-3. The instance stops taking runs. The runs that execute get up to
-   `runtime.shutdownGrace` (default `30s`). Then the instance stops its workflow
-   engine, and it records its stop time.
-4. The other modules of the instance stop, in the reverse order of the startup.
+3. The instance takes no more runs from its queues. Then it drains its runs. Each run
+   continues until it waits for an answer, sleeps or ends. The drain ends when each
+   run waits, sleeps or has ended, or after `runtime.shutdownGrace` (default `30s`).
+   A run that waits, sleeps or is in a queue does not hold up the drain.
+4. The instance stops its workflow engine. Then it stops its heartbeat, and it records
+   its stop time.
+5. The other modules of the instance stop, in the reverse order of the startup.
 
-After step 3, the sweeper of a different instance recovers the remaining runs at its
-next pass. A step that did not finish runs again there.
+The instance writes its heartbeat during the drain. So no other instance finds it
+lost and recovers its runs while it still executes them. After step 4, the sweeper of
+a different instance recovers the remaining runs at its next pass. A run that waits
+waits again there. A step that did not finish runs again there.
 
-A platform can stop the process before step 3 completes. Cloud Run, for example, gives
-10 seconds after `SIGTERM` by default. Then the instance records no stop time. The
-other instances recover its runs after `runtime.instanceTimeout` instead.
+A platform can stop the process before step 4 completes. Cloud Run, for example, gives
+10 seconds after `SIGTERM` by default. Then the instance records no stop time, and its
+heartbeat stops with the process. The other instances find the instance lost and
+recover its runs `runtime.instanceTimeout` after the stop.
 
 `app.shutdownTimeout` (default `45s`) limits the whole shutdown. The process exits
 with the code 0. If the shutdown fails or takes longer than the limit, the code is 1.
@@ -280,14 +421,211 @@ export OTEL_EXPORTER_OTLP_HEADERS='authorization=Bearer%20<token>'
 The exporter reads the two variables once, at startup. `zelkova config` prints
 `<secret>` in place of their values.
 
+## 8. Run a browser worker
+
+An application with a browser adapter of `@zelkovajs/adapter-browser` needs a browser
+worker. The worker is a separate container with Chromium on the official Playwright
+image. The instances connect to it over WebSocket. Without `browser.workerUrl`, an
+instance with a browser adapter stops at startup with the exit code 2.
+
+Build the image from the installed package:
+
+```sh
+docker build -t zelkova-browser-worker node_modules/@zelkovajs/adapter-browser/worker
+```
+
+Make a worker secret of 32 random bytes as hex:
+
+```sh
+openssl rand -hex 32
+```
+
+Give the same secret to the worker container and to each instance, in the variable
+`ZELKOVA_BROWSER_WORKER_SECRET`. Use the secret manager of your platform for it. The
+secret store of Zelkova cannot give it, because the worker starts without Zelkova.
+`zelkova config` prints `<secret>` in place of the value.
+
+Set `browser.workerUrl` on each instance, for example `ws://browser-worker:3000/`.
+An instance with `browser.workerUrl` and no secret stops at startup with the exit
+code 2.
+
+### The private network
+
+Put the worker on a private network with the instances. Publish no port of the worker.
+
+- A gate in the container accepts only a WebSocket connection with the worker secret.
+  Each other request gets `401` or `404`.
+- The gate chooses the browser and its launch options. A client cannot change them.
+- A filter proxy in the container passes on only the requests to the allowed origins
+  of a browser connection.
+- Chromium in the worker sends no WebRTC traffic past that proxy.
+
+A process on the Docker host can reach a container on a private network. So keep the
+secret also on a single host.
+
+`compose.yaml` of a new project shows the instance, PostgreSQL and the worker on one
+private network. Only the instance publishes a port, on `127.0.0.1`:
+
+<<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
+
+### Memory and the init process
+
+- Give the worker 2 GiB of memory and a shared memory of 1 GiB. Chromium needs the
+  shared memory. One browser context with one page took about 25 MiB in a test.
+- Start the worker with an init process: `docker run --init`, or `init: true` in
+  Compose. The init process collects the ended Chromium processes.
+- `maxContexts` of each browser connection limits the live contexts on the worker.
+
+### The version rule
+
+The worker and `@zelkovajs/adapter-browser` must use the same minor version of
+Playwright. A different minor version fails each connection with the status `428`.
+So build the image again from the package after each upgrade of the package. Then
+restart the worker.
+
+### A restart of the worker
+
+A restart of the worker ends each browser operation in progress. The operation fails
+with `source_unavailable`, and its step tries again. The instance continues, and it
+connects again at the next operation. So restart the worker at any time, for example
+with a restart policy of your platform.
+
+### The local worker of `zelkova dev`
+
+`zelkova dev` starts a local worker in Docker when three conditions are true. The
+project depends on `@zelkovajs/adapter-browser`, the application module of the entry
+has a browser adapter, and the configuration has no `browser.workerUrl`. For a module
+without a browser adapter, the command needs no Docker. The command reads the module
+at its start. So restart it after you add a browser adapter.
+The command builds the image, and it writes a new secret to
+`.zelkova/browser-worker.secret`. It publishes the worker port on `127.0.0.1` only.
+At its end, it stops the worker. Without Docker, the command stops and tells you to
+install Docker.
+
 ## Upgrade to a new version
 
 The migrations of a version stay compatible with the version before it. So the old
 instances can run on the new schema for a short time. Upgrade in this order:
 
 1. Build the new version.
-2. Run `npx zelkova migrate` once.
-3. Restart the instances one at a time with the new build.
+2. Run `npx zelkova migrate` once, while the old instances run. With the container
+   image, run `migrate` of the new image as a one-off container.
+3. Replace the instances one at a time with the new build. Before the next
+   replacement, wait until `/readyz` of the new instance answers `200`.
+
+### The runs during a rolling upgrade
+
+The runs continue while the instances restart, also the runs that wait for an
+approval.
+
+- `zelkova migrate` cancels each unfinished run of a workflow version that the new
+  code does not have. Each other run continues.
+- A run that waits for a person keeps its wait. The answer of the person resumes the
+  run on a live instance.
+- At the stop of an instance, a different instance recovers its unfinished runs. An
+  instance that restarts with the same ID recovers its own runs at its start.
+  [Recovery of the runs of an instance](#recovery-of-the-runs-of-an-instance) states
+  both cases.
+- During the upgrade, an old instance can still accept a run at the old version. The
+  sweeper of a new instance then cancels that run with the reason `upgrade`.
+
+[Change a workflow](../concepts/workflows-and-runs.md#change-a-workflow) states when a
+change needs a new workflow version.
+
+### A rollback
+
+A rollback replaces the new instances with the old build. Then run `zelkova migrate`
+of the old build once.
+
+A run of a newer workflow version waits in a queue that no old instance reads. The
+command of the old build cancels each such run with the reason `upgrade`. It accepts
+the applied migrations that the old build does not know. The old build runs on the
+new schema, because each migration stays compatible with the version before it.
+
+### One instance
+
+With one instance, a replacement means a short stop. If the new instance has the ID of
+the old instance, it recovers each unfinished run at its start. A Compose file with a
+fixed `ZELKOVA_INSTANCE_ID` gives it that ID.
+[Arrangement B](./arrangement-b.md#upgrade-to-a-new-version) shows the commands.
+
+### Upgrade from version 0.8: the secret store
+
+Version 0.8 keeps each secret value encrypted in its own database, in the table
+`secrets`. The `database` secret store of later versions reads these values as they
+are. So with the `database` store, the upgrade copies no value:
+
+1. Remove the setting `store.secretCacheTtl` from each configuration file. Later
+   versions refuse it.
+2. Run `npx zelkova migrate` once. The migration adds the tables `secret_refs` and
+   `internal_keys`. It gives each secret of version 0.8 a reference, its own name.
+3. Restart the instances with the new build. Do not set `ZELKOVA_SECRET_STORE`. Each
+   new instance reads the values of version 0.8 at its start.
+4. After the last old instance stops, run `npx zelkova migrate` again. An old
+   instance can add a new secret during the restart, and this run gives it a
+   reference.
+
+With a store outside Zelkova, Zelkova only reads the store. So Zelkova cannot copy a
+value to that store. You copy each value:
+
+1. Before the upgrade, put each credential in the secret store. Take each value from
+   its source, or issue a new credential there. `GET /v1/admin/secrets` of version
+   0.8 lists the names.
+2. If you have no copy of a value, run `npx zelkova secrets export --out <file>`. The
+   command writes the stored values to a new file with the mode `0600`. Copy each
+   value to the secret store. Then delete the file.
+3. Remove the setting `store.secretCacheTtl` from each configuration file. Later
+   versions refuse it.
+4. Run `npx zelkova migrate` once. The migration adds the tables `secret_refs` and
+   `internal_keys`. It copies the two internal keys of version 0.8 with their values,
+   so each session stays valid. It also gives each secret its name as its reference.
+   The 1Password store refuses that reference, so the adapter of the secret stays
+   unavailable until step 6.
+5. Restart the instances with the new build, `ZELKOVA_SECRET_STORE=1password` and
+   `OP_SERVICE_ACCOUNT_TOKEN`.
+6. Set the reference of each secret with `PUT /v1/admin/secrets/<name>` and the body
+   `{ "kind": "...", "ref": "op://..." }`. An instance of version 0.8 refuses this
+   body, so wait until the last old instance stops.
+7. Run `npx zelkova secrets purge`. The command deletes each credential from the
+   table `secrets`. It refuses while a credential has no 1Password reference.
+
+Between steps 5 and 6, each adapter and each model that needs a secret is
+unavailable. Each operation and each model call then fails with `source_unavailable`,
+and its step tries again. So plan a short window for the upgrade, and do step 6
+immediately after the restart.
+
+A backup from before step 7 still holds the credentials. Rotate each credential that
+such a backup can expose.
+
+To move later from the `database` store to 1Password, do steps 1, 2 and 5 to 7. Do
+not run `zelkova migrate`. To move from 1Password to the `database` store, restart the
+instances without `ZELKOVA_SECRET_STORE`. Then set the value of each secret on the
+Secrets page of the console, or with `PUT /v1/admin/secrets/<name>` and the body
+`{ "kind": "...", "value": "..." }`. Until
+then, each adapter whose secret has no value is unavailable.
+
+### Upgrade from version 0.8 or earlier: the second factor
+
+Later versions require a passkey or an authenticator app (TOTP) for each owner and
+administrator. The setting `identity.requireMfaForAdmins` turns this rule on, and its
+default is `true`. [A second factor for administrators](../concepts/identity-and-roles.md#a-second-factor-for-administrators)
+states the rule.
+
+At each start, an instance with the rule on ends each session of an owner or an
+administrator with no factor. So after the upgrade, such a person signs in again and
+adds a factor at `/enroll`. The admin log records an `account.end-sessions` entry for
+each person.
+
+To keep these sessions, do these steps before the upgrade:
+
+1. Upgrade with `identity.requireMfaForAdmins` set to `false`.
+2. Tell each owner and administrator to add a passkey or an authenticator app on
+   **My account**.
+3. Set `identity.requireMfaForAdmins` to `true`, and restart the instances.
+
+In a rolling restart, an instance of the old version can still start a session with
+a password only. The next start of an instance ends that session. If an old instance
+ran after the last start, restart one instance again.
 
 ### Upgrade from version 0.6 or earlier
 
@@ -311,3 +649,7 @@ fails. So do step 3 immediately after the first instance starts.
 
 - [Configuration](./configuration.md) explains each layer of the configuration.
 - [The master key](./master-key.md) explains the master key and its rotation.
+- [Arrangement A](./arrangement-a.md) and [arrangement B](./arrangement-b.md) state
+  the steps of an operator who runs Zelkova for an organization.
+- [Backup and restore](./backup-and-restore.md) states the backup of the database and
+  the restore steps.

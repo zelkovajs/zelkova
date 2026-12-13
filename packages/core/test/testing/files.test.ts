@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { StorageAdapter, Workflow, configureAdapter, fileContext, fromOperation } from '../../src/index.js';
-import type { AdapterCallContext, FileInfo, FileObject, WorkflowContext } from '../../src/index.js';
+import { Workflow, fileContext, fromOperation } from '../../src/index.js';
+import { StorageAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { WorkflowContext } from '../../src/index.js';
+import type { AdapterCallContext, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';
 
 import { createTestingModule, fakeFileContext, storageAdapterConformance } from '../../src/testing/index.js';
 import type { TestingModule, TestingOptions } from '../../src/testing/index.js';

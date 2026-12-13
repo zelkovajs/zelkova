@@ -43,12 +43,29 @@ export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [
   },
   {
     variable: 'ZELKOVA_MASTER_KEY_PROVIDER',
-    description: 'The provider of the master key. The default is `env`, the one provider of this version. The `env` provider does not start when `NODE_ENV` is `production`.',
+    description:
+      'The provider of the master key: `env` or `gcp-kms`. The default is `env`. The `env` provider does not start when `NODE_ENV` is `production`. The `gcp-kms` provider needs the package `@zelkovajs/key-gcp-kms` in the project.',
   },
   { variable: 'ZELKOVA_MASTER_KEY', secret: 'always', description: 'The master key for the `env` provider: 32 bytes in Base64.' },
   {
     variable: 'ZELKOVA_MASTER_KEY_REF',
-    description: 'The key ID, ARN or path of the master key for a different provider. This version does not read it.',
+    description: 'The master key for the `gcp-kms` provider: the resource name of the CryptoKey, without a key version.',
+  },
+  {
+    variable: 'ZELKOVA_SECRET_STORE',
+    description:
+      'The secret store that holds the value of each secret: `database`, `env` or `1password`. The default is `database`, and `env` for `zelkova dev`. The `database` store keeps each value in the database, encrypted with the data keys. The `env` store reads the variables `ZELKOVA_SECRET__*`, and it does not start when `NODE_ENV` is `production`. The `1password` store needs the package `@zelkovajs/secrets-op` in the project.',
+  },
+  {
+    variable: 'OP_SERVICE_ACCOUNT_TOKEN',
+    secret: 'always',
+    description: 'The token of the 1Password service account, for the `1password` secret store.',
+  },
+  {
+    variable: 'ZELKOVA_BROWSER_WORKER_SECRET',
+    secret: 'always',
+    description:
+      'The secret of the browser worker: 32 random bytes as hex. The instance and the worker container need the same value. `browser.workerUrl` needs it. `zelkova dev` makes one for its local worker.',
   },
   // The OTLP exporter reads the collector headers, such as an auth token, from these variables.
   {

@@ -21,7 +21,7 @@ Two kinds of caller can use the endpoint:
 
 | Caller | Thread | Who acts |
 | --- | --- | --- |
-| A user adapter, such as a Slack bot | The thread of the adapter registration | The account that has a link to the platform user |
+| A chat service adapter, such as a Slack bot | The thread of the adapter registration | The account that has a link to the platform user |
 | A person who signed in to a web app | A thread of that account only | The person |
 
 An OAuth client and a service credential get `403` with the code `permission_denied`.
@@ -78,7 +78,7 @@ conversation expired starts a new conversation, and nothing starts.
 
 ## Questions and results in the thread
 
-A run that a user adapter started sends its questions and its result back to the
+A run that a chat service adapter started sends its questions and its result back to the
 thread. The chat session manager puts one outbox item in the outbox of the adapter for
 each event of the run:
 
@@ -116,7 +116,7 @@ person as the approver.
 
 ## The outbox
 
-A user adapter reads its outbox with one long poll for all its threads:
+A chat service adapter reads its outbox with one long poll for all its threads:
 
 | Method and path | Body or query | Response |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ post an item only once, or keep the last `id` that you posted. An item expires 7
 after Zelkova made it, also without an ack.
 
 `@zelkovajs/adapter-kit` reads the outbox, posts the items and sends the acks for you.
-[Write a user adapter](../guides/user-adapter.md) shows how.
+[Write a chat service adapter](../guides/chat-service-adapter.md) shows how.
 
 ## A chat account without a link
 

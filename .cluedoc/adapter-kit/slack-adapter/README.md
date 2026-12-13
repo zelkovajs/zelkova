@@ -34,7 +34,7 @@ flowchart LR
 
 ## Abstract
 
-`@zelkovajs/adapter-slack` is a user adapter on the adapter kit. It connects one Slack workspace to Zelkova in Socket Mode, so it needs no public URL. It answers direct messages and mentions, shows Block Kit buttons and drops a second delivery of an event.
+`@zelkovajs/adapter-slack` is a chat service adapter on the adapter kit. It connects one Slack workspace to Zelkova in Socket Mode, so it needs no public URL. It answers direct messages and mentions, shows Block Kit buttons and drops a second delivery of an event.
 
 ## Introduction
 
@@ -71,6 +71,8 @@ A retry has a new `envelope_id` but the same `event_id`. The adapter keeps each 
 `place(thread)` splits the thread at the first `:`. A thread without a colon is a direct message, and the post has no `thread_ts`. A mention always has a timestamp, so each reply in a channel goes in a thread.
 
 `sendRich` escapes `&`, `<` and `>`. It splits the text into `section` blocks of at most 3000 characters, and it does not cut an entity such as `&amp;`. The link goes into a section of its own as `<url|label>`, so the split cannot cut it. The buttons go into one `actions` block. Its `block_id` is `zelkova:<thread>`, so a press goes back to the same thread. Each button holds the action token of the kit in `value`. Slack allows 2000 characters there, and a token has at most 200.
+
+`sendNotice` sends a notice, such as the re-login notice, as a direct message. The channel of the post is the Slack user ID, so Slack posts in the direct message of the app with that user. The link is a URL button in an `actions` block with no `zelkova:` prefix. So a press opens the link and sends nothing to Zelkova.
 
 ### The email for the automatic link
 

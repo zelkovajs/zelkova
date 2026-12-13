@@ -1,11 +1,12 @@
-import type { Caller, InternalRequest, RunId, RunStatus, RunView, StartableWorkflow, StepStatus, StepView, WaitId } from '../contracts/index.js';
-import type { StoreContribution } from '../store/index.js';
+import type { AccountId, Caller, InstanceView, InternalRequest, RunId, RunStats, RunStatus, RunView, StartableWorkflow, StepStatus, StepView, WaitId } from '../contracts/index.js';
+import type { AnswerRule } from '../access/index.js';
+import type { Database, StoreContribution, Transaction } from '../store/index.js';
 
 // The core contracts own the response types of the `/v1` API. The runtime exports them again.
-export type { RunStatus, RunView, StartableWorkflow, StepStatus, StepView };
+export type { InstanceView, RunStats, RunStatus, RunView, StartableWorkflow, StepStatus, StepView };
 
 // The types in this file are copied from SPECS.md, section "Router and runs", part
-// "2. Public interface", file `index.ts`. `Runs` lacks one method: `stats` (milestone 6).
+// "2. Public interface", file `index.ts`.
 
 export interface Router {
   /** created is false when an idempotency key matched an existing run. */
@@ -50,8 +51,37 @@ export interface Runs {
    * differs from it, when the run is finished, or after `ms`; for `GET /v1/runs/{id}?status=`.
    */
   settle(caller: Caller, id: RunId, ms: number, known?: RunStatus): Promise<RunView>;
+  /**
+   * For the console's System page: the run counts by status, the age of the oldest
+   * queued run and each row of the `instances` table.
+   * @throws {ZelkovaError} `permission_denied` without `zelkova:runs-all` in a session.
+   */
+  stats(caller: Caller): Promise<RunStats>;
   /** Called after every committed status change, on every instance; for chat relays and MCP. */
   onChange(listener: (id: RunId, status: RunStatus) => void): void;
 }
 
-export interface RuntimeModule { router: Router; runs: Runs; store: StoreContribution }
+export interface RuntimeModule { router: Router; runs: Runs; store: StoreContribution;
+  relogins: Relogins }                // milestone 7
+
+/**
+ * The answer rule of a re-login wait. null: the name is not a browser connection. 'retry':
+ * a newer session exists, so no wait opens. The source locks the connection row in tx, so
+ * a save cannot pass between this call and the insert of the wait.
+ */
+export type ReloginRuleSource = (connection: string, sessionVersion: number | null, tx: Transaction<Database>) =>
+  Promise<AnswerRule | 'retry' | null>;
+
+/** Milestone 7: the browser module uses it for the re-login wait. */
+export interface Relogins {
+  /** The browser module sets it at startup. Until then, no re-login wait opens. */
+  setRuleSource(source: ReloginRuleSource): void;
+  /** Marks each open re-login wait of the connection answered by the account, in the transaction tx. */
+  answer(connection: string, by: AccountId, tx: Transaction<Database>): Promise<number>;
+  /**
+   * Wakes each waiting run whose re-login wait of the connection has an answer. The browser
+   * module calls it after the commit of `answer`. The spec names no such method, so it is an
+   * addition: the transaction of `answer` gives the runtime no signal at its commit.
+   */
+  wake(connection: string): Promise<void>;
+}

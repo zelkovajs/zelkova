@@ -62,7 +62,7 @@ A project needs runs at fixed times, for example a report each night at 02:00 in
 
 A schedule names a workflow, its input, when it fires and the account in `runAs`. `when` is a cron expression of five fields in an IANA time zone, or one time `at`. A one-off schedule disables itself after its due time.
 
-The checks on save run in `check`. The workflow must exist, and the input must pass its schema. The cron expression and the time zone must parse. `runAs` must be an active account that may start the workflow now. A failed permission check gives `permission_denied`, and the message names the account. Each admin method needs `zelkova:schedules`. Each method that changes a schedule writes an `admin` log entry in its transaction. The method `workflows` gives each workflow with its input schema for `GET /v1/admin/schedules/workflows`, also a workflow that the actor may not start.
+The checks on save run in `check`. The workflow must exist, and the input must pass its schema. The cron expression and the time zone must parse. `runAs` must be an active account that may start the workflow now. A failed permission check gives `permission_denied`, and the message names the account. Each admin method needs `zelkova:schedules`. Each method that changes a schedule writes an `admin` log entry in its transaction. If a lost data key encrypted the input, the view of the schedule has no input, and the field `lost` names the input (#683). Then a change needs a new input, else it fails with `invalid_input`. The method `workflows` gives each workflow with its input schema for `GET /v1/admin/schedules/workflows`, also a workflow that the actor may not start.
 
 ### The tick
 
@@ -93,6 +93,15 @@ The router uses its own connection. An embedded PostgreSQL has one connection, s
 | `overlap: 'parallel'` | fires |
 
 The previous run is `last_run_id`, read from the `runs` table in the claim transaction. A firing with no run ID also counts as unfinished. A due time that waits in `queued_due_at` never becomes missed.
+
+### Records of a module
+
+From milestone 7, a module can keep its own records through `ManagedSchedules`. The browser module keeps one record for the session check of each browser connection. The column `managed_by` names the module.
+
+- `put` creates or replaces the record by its name, in the transaction of the module. It checks the timetable and the input, as `create` does. It skips the name rule and the permission check of `runAs`, and it writes no admin entry.
+- A `put` that keeps the timetable keeps `next_due_at`. A `put` for an account that is not active leaves the record disabled with `account-suspended`.
+- `update`, `remove` and `fireNow` refuse such a record with `conflict` and the reason `managed`. `list` and `get` show `managedBy`.
+- The tick sends `managedBy` in the request. The router starts a built-in workflow only for that request, so `create` refuses a built-in workflow as an unknown workflow.
 
 ### Time
 

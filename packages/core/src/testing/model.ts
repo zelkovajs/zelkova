@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
 import { retryDelayMs } from '../llm/index.js';
-import type { AdapterCallContext, ModelAdapter, ModelRequest, ModelResponse } from '../llm/index.js';
+import type { AdapterCallContext, ModelAdapter, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 
 // SPECS.md, section "Testing module", part "4. Behavior", states what this suite checks.
 

@@ -1,0 +1,239 @@
+---
+title: Browser connections
+sources:
+  - packages/core/src/browser/
+  - packages/adapter-kit/src/browser.ts  # the port, the driver contract and the session filter
+  - packages/core/src/contracts/browser.ts  # the wire types of /v1/browser-connections
+  - packages/core/src/access/current.ts  # the caller of the current operation
+  - packages/core/src/server/api.ts  # the routes of /v1/browser-connections and the upload code header
+  - packages/core/src/application.ts  # the checks at step 2, the bind at step 6 and the start at step 7
+  - SPECS.md  # section "Browser connections"
+  - docs/decisions/0008-browser-worker-and-login-view.md
+---
+
+# Browser connections
+
+```mermaid
+flowchart LR
+    code["Application module: browser adapters"]
+    person["Owner or administrator"]
+    cli["Command line: upload code"]
+    subgraph module["Browser module"]
+        sync["Start: sync the rows"]
+        api["Connection records: list, read, change, log out"]
+        codes["Upload codes: hash only, 10 minutes, one use"]
+        check["Upload check: lease, then session check"]
+        port["Port: lease, read, write, mark"]
+        leases["Context leases: limit and queue"]
+        view["Login view: screencast and input"]
+    end
+    adapter["Browser adapter"]
+    access["Access management: connections:name"]
+    rows[("browser_connections: session encrypted")]
+    leaseRows[("browser_leases")]
+    codeRows[("browser_upload_codes")]
+
+    code --> sync --> rows
+    person -->|"/v1/browser-connections"| api --> rows
+    person --> codes --> codeRows
+    cli -->|"code in its own header"| check --> api
+    check -->|"driver of the adapter"| adapter
+    adapter --> port
+    port -->|"permission check"| access
+    port --> leases --> leaseRows
+    port -->|"version check"| rows
+    person -->|"WebSocket"| view --> leases
+    view -->|"save as a login"| rows
+```
+
+## Abstract
+
+The browser module keeps the record and the session of each browser connection. A browser connection is one login to a website that has no API. The module gives each browser adapter a port for the session, and it limits the live browser contexts of each connection.
+
+## Introduction
+
+A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
+
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, the command line with a one-time upload code, or the login view. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. With the scheduler, the module also runs the session check on a schedule. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port.
+
+## Related Work
+
+- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Browser adapter](./browser-adapter/README.md) — the child paper: the adapter package that calls the port.
+- [Access management](../access-management/README.md) — the check of the permission of the connection before each browser operation.
+- [System store](../system-store/README.md) — the data keys that encrypt the session, the advisory locks and the retention job.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — a browser adapter is a database adapter of a data context.
+- [Adapter kit](../adapter-kit/README.md) — the shared contracts: the port, the driver and the filter of a session.
+- [Web server](../web-server/README.md) — the routes, and the header of the upload code.
+- [Logger](../logger/README.md) — the admin entries of each change.
+- [Application](../application/README.md) — the checks at startup and the order of the modules.
+- [Workflow runs](../workflow-runs/README.md) — the re-login wait: the runtime opens it, and a saved session ends it.
+- [Console](../console/README.md) — the Connections page, the "Log in" link of a re-login wait, and the expired connections in the Inbox.
+- [Chat session manager](../chat-session-manager/README.md) — `notify` adds the re-login notice to the outbox of each linked registration.
+- [Scheduler](../scheduler/README.md) — the record of the session check of each connection, and the tick that starts its run.
+
+## Description
+
+### The record of a connection
+
+The code declares the name, the adapter, the allowed origins, the login address and the context limit of each connection. The record adds the owner, the status, the check setting, the last check and the session. A connection name has no underscore, because the permission of the connection must match the permission pattern.
+
+```
+  code (each start)               record (each change)
+  ┌──────────────────────┐        ┌──────────────────────────────┐
+  │ name, adapter        │──sync─►│ owner        status          │
+  │ allowed origins      │        │ check        last check      │
+  │ login address        │        │ session (encrypted), version │
+  └──────────────────────┘        │ in use                       │
+                                  └──────────────────────────────┘
+```
+
+At startup step 2, the module checks each browser adapter: the name, each origin, and the login address on an allowed origin. It declares one permission for each connection, so a role must grant it. At the start of step 7, the module adds a row with the status "needs-login" for each new connection. It marks each row that the code no longer declares as not in use, and it keeps the session of that row.
+
+### The status
+
+```mermaid
+stateDiagram-v2
+    [*] --> needs_login: new connection
+    needs_login --> active: a person saves a session
+    active --> expired: mark expired, same version
+    expired --> active: mark active, same version
+    expired --> active: a person saves a session
+    active --> needs_login: log out
+    expired --> needs_login: log out
+```
+
+### The version of the session
+
+Each save adds 1 to the version of the session. A write-back from a run gives the version that it read. If a different run or a login saved first, the write fails with a conflict, and the stored session stays. The port writes a conflict log entry with the connection name. A save from a person has no version check, because a login replaces each older session. A log out also adds 1, so a run that read the old session cannot mark the connection active again.
+
+### The filter of a session
+
+Before each save, the module keeps only the state of the allowed origins. It keeps a cookie if the host of an allowed origin matches the cookie domain by the rule of RFC 6265. It keeps a local storage entry if its origin is on the list. The adapter package uses the same filter.
+
+### The context leases
+
+```mermaid
+sequenceDiagram
+    participant A as Browser adapter
+    participant P as Port
+    participant L as Leases
+    participant DB as browser_leases
+    A->>P: lease(connection)
+    P->>P: check connections:name for the caller of the operation
+    loop until a context is free
+        P->>L: try
+        L->>DB: advisory lock, delete expired, count
+        alt count below the limit
+            L->>DB: insert the lease
+        else
+            L-->>L: wait for a release notice or one second
+        end
+    end
+    A->>L: release
+    L->>DB: delete, notify
+```
+
+A lease waits up to the queue timeout. While a login view of the connection is open, it waits up to the login view timeout instead. If a login view is open and no context is free, the check lease of an upload fails at once. The holder renews its lease every third of the lease life. A lease of an instance that stopped ends at its expiry time. Only one login view lease can exist for one connection.
+
+### The upload code
+
+The owner or an administrator creates an upload code in a session. The reply shows the code once, and the store keeps only its hash. The code works for one save, for one connection, for 10 minutes. The command line sends it in its own header, with no other credential. A read of its own connection does not use it up.
+
+### The check of an upload
+
+The module saves an uploaded session only after the session check of the adapter passes on the browser worker. Each upload goes through the check, with a code or in a session.
+
+```mermaid
+flowchart TD
+    up["An upload arrives"] --> used["Mark the code used"]
+    used --> lease["Take a check lease for the person"]
+    lease -->|"no free context, an open login view or no worker"| back["Make the code valid again: 503"]
+    lease --> run["Session check on the worker"]
+    run -->|"fails"| bad["Save nothing: 400 invalid_input"]
+    run -->|"passes"| save["Save the filtered state, answer the re-login waits"]
+```
+
+A failed check keeps the stored session and the status. The code stays used, so the person creates a new code. If the module gets no lease or no worker, the code becomes valid again, and the command sends the session again. An open login view that holds the last free context gives the 503 at once, so the command does not wait for the view. A connection that the code no longer declares has no session check, so its upload is invalid.
+
+### The re-login wait
+
+At startup step 7, the module gives its rule source to the runtime. When a session check fails in a step, the runtime asks the source, in the transaction of the insert of the wait. The source locks the row of the connection `for share` and gives one of these results:
+
+| Result | When |
+| --- | --- |
+| `null` | The name is not a declared connection. The error stays an ordinary error. |
+| `'retry'` | The stored version is newer than the version in the error: a person saved a session after the failed check. |
+| `{ account: <owner>, humanOnly: true }` | The connection has an owner, and the account of the owner is active. |
+| `{ permission: 'zelkova:adapters', humanOnly: true }` | The connection has no owner, or the owner is suspended. The `wait` entry holds `noOwner: true`. |
+
+Each save of a session from a person calls `relogins.answer` in its transaction. So the save and the answers of the open re-login waits of the connection commit together. After the commit, the module calls `relogins.wake`, and the runtime wakes each run. A write-back of a run never answers a wait.
+
+### The re-login notice
+
+At startup step 7, the application gives `chat.notify` to the module. Only the change of a connection from `active` to `expired` sends the notice:
+
+1. `markExpired` changes the row only if the status is `active` and the version matches. It sets `expired_at`.
+2. If the row changed and the connection has an owner, the module calls `notify` for the owner.
+3. The text is "Log in to <connection> again.", and the link is the login view.
+4. The key is `relogin:<connection>:<expired_at>`, so one expiry gives one notice, also for many waiting runs.
+
+A failed `notify` writes a `warn` line, and the operation goes on. A suspended owner gets no item, because `notify` skips an account that is not active. A connection with the status `needs-login` gets no notice, because its row never changes to `expired`. The notice holds no session data.
+
+### The login view
+
+`login-view.ts` runs one login view (#417). The server route opens it for the owner or `zelkova:adapters`, in a session, from an allowed origin.
+
+```mermaid
+sequenceDiagram
+    participant C as Console
+    participant M as Browser module
+    participant D as Driver of the adapter
+    C->>M: openLoginView(viewport)
+    M->>M: lease "login-view", start entry
+    M->>D: openLoginView(session, viewport)
+    M->>D: Page.startScreencast
+    loop each frame
+        D-->>M: frame
+        M->>D: Page.screencastFrameAck
+        M-->>C: JPEG
+    end
+    C->>M: input event
+    M->>D: Input.* call, in order
+    M->>D: loggedIn(), after a navigation and every 5 seconds
+    D-->>M: filtered state
+    M->>M: save as a login, end entry "saved"
+    M-->>C: saved
+```
+
+- The lease allows one view for each connection. A different person gets `busy` with the display name of the holder. A new view of the same person on this instance replaces the old one, for example after a reload of the page.
+- The view ends at a saved session, a cancel, a closed WebSocket, `browser.loginViewTimeout` or an error. At each end, it closes the context, writes the end entry with the result and releases the lease.
+- A new frame listener gets the last frame at once, because a still page sends no new frame.
+- `close` of the module closes each open view before it releases the leases.
+- No entry holds a frame, a key or the session.
+
+### The session check on a schedule
+
+The check setting of a connection is a cron expression and a time zone. For a connection with a check setting, an owner and `in_use`, the module keeps one record `browser:<connection>` through the [scheduler](../scheduler/README.md). The record runs the built-in workflow `zelkova.browser.check-session` as the owner, with `missed: 'skip'` and `overlap: 'skip'`. `setCheck` and `setOwner` change the record in their transaction. At startup step 7, `useSchedules` makes each record agree with its row.
+
+A suspension of the owner pauses the record, and a reactivation does not turn it on again. The view of the connection then shows `check.paused: true`. The module reads it from the `schedules` row of the record, so the view needs no column of its own (#607). A save of the check setting or of the owner, or a start, turns the record on again while the owner is active.
+
+```
+ tick ── router.submit(managedBy: 'browser') ── run as the owner
+                                                   |
+ step "check": lease 'check' → read → BrowserDriver.check(state)
+     state passes ─→ last_check ok → write back → markActive
+     state fails  ─→ last_check failed → markExpired → credential_rejected
+                                                   |
+                                     the runtime opens a re-login wait
+```
+
+The step needs no `connections:<name>`, because it runs only the session check. With no session, the check fails with no context. A `conflict` of the write-back keeps the newer session and its status. An error of the driver leaves the status and the last check, and the step retries. The router lists the built-in workflow to nobody, and starts it only from its record.
+
+### The secrecy of the session
+
+The session appears in no log entry, no reply and no error. A reply gives only the time and the account of the last save. An error of a bad state names only the paths of the problems, not the values.
+
+## Conclusion
+
+The browser module is the store and the gate of each website login. Read [Access management](../access-management/README.md) for the permission check, and the section "Browser connections" of the specification for the parts that later issues add.

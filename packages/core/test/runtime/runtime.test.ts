@@ -5,7 +5,7 @@ import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { RunId } from '../../src/contracts/index.js';
 
 import { rejection } from '../access/support/fakes.js';
-import { IDEMPOTENCY_SECRET, LIST_LIMIT_MAX, RUNTIME_MODULE, Workflow, createIdempotencySecret } from '../../src/runtime/index.js';
+import { IDEMPOTENCY_SECRET, LIST_LIMIT_MAX, Workflow, createIdempotencySecret } from '../../src/runtime/index.js';
 import type { RunStatus, WorkflowContext } from '../../src/runtime/index.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
@@ -245,14 +245,11 @@ describe('router.submit', () => {
 
   it('creates runtime.idempotency-key on the first migrate, and keeps it at the next migrate', async () => {
     const h = await start();
-    const secrets = await h.store.secrets.list();
-    expect(secrets).toContainEqual(
-      expect.objectContaining({ name: IDEMPOTENCY_SECRET, kind: 'internal', usedBy: [RUNTIME_MODULE] }),
-    );
-    const value = await h.store.secrets.use(IDEMPOTENCY_SECRET);
+    expect((await h.store.secrets.list()).map((secret) => secret.name)).not.toContain(IDEMPOTENCY_SECRET);
+    const value = await h.store.internalKeys.use(IDEMPOTENCY_SECRET);
     expect(Buffer.from(value, 'base64').length).toBe(32);
     await createIdempotencySecret(h.store);
-    expect(await h.store.secrets.use(IDEMPOTENCY_SECRET)).toBe(value);
+    expect(await h.store.internalKeys.use(IDEMPOTENCY_SECRET)).toBe(value);
   });
 
   it('keeps the run queued and returns it if the executor does not take it', async () => {
@@ -358,11 +355,15 @@ describe('the run record', () => {
     const { run } = await scoped(h, () =>
       h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
     );
-    expect(await h.runtime.records.transition({ id: run.id, from: 'running', to: 'succeeded', retentionMs: 1 })).toBe(false);
+    const change = { id: run.id, workflow: 'monthly-sales-report', from: 'running', to: 'succeeded', retentionMs: 1 } as const;
+    expect(await h.runtime.records.transition(change)).toBe(false);
     expect((await h.runtime.records.read(run.id))?.status).toBe('queued');
     await h.logger.flush();
-    const { rows } = await h.pg.query<{ kind: string; meta: unknown }>(`select kind, meta from logs where kind = 'conflict'`);
-    expect(rows).toEqual([{ kind: 'conflict', meta: { from: 'running', to: 'succeeded' } }]);
+    const { rows } = await h.pg.query<{ kind: string; workflow: string | null; meta: unknown }>(
+      `select kind, workflow, meta from logs where kind = 'conflict'`,
+    );
+    // Outside the run scope, the caller gives the workflow, so the workflow filter finds the entry.
+    expect(rows).toEqual([{ kind: 'conflict', workflow: 'monthly-sales-report', meta: { from: 'running', to: 'succeeded' } }]);
   });
 });
 
@@ -405,6 +406,20 @@ describe('runs.list', () => {
     expect(bob.code).toBe('permission_denied');
     const grant = await scoped(h, () => rejection(h.runtime.runs.list(grantCaller(h.carol, ['zelkova:runs-all']), { all: true })));
     expect(grant.code).toBe('permission_denied');
+  });
+
+  it('issue 708: only the lists with all or account give the account of each run', async () => {
+    const h = await start();
+    const alice = sessionCaller(h.alice);
+    const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));
+    expect(run.accountId).toBeUndefined();
+    const carol = sessionCaller(h.carol);
+    expect((await scoped(h, () => h.runtime.runs.list(carol, { all: true }))).items.map((r) => r.accountId)).toEqual([h.alice]);
+    expect((await scoped(h, () => h.runtime.runs.list(carol, { account: h.alice }))).items.map((r) => r.accountId)).toEqual([h.alice]);
+    // The own list and a read of one run leave the field out, also for an administrator.
+    expect((await scoped(h, () => h.runtime.runs.list(alice, {}))).items.map((r) => 'accountId' in r)).toEqual([false]);
+    expect('accountId' in (await scoped(h, () => h.runtime.runs.get(alice, run.id)))).toBe(false);
+    expect('accountId' in (await scoped(h, () => h.runtime.runs.get(carol, run.id)))).toBe(false);
   });
 
   it('issue 47: gives up to LIST_LIMIT_MAX (200) runs on one page, the /v1 maximum', async () => {

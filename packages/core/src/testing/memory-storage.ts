@@ -1,6 +1,6 @@
 import { ZelkovaError } from '../contracts/index.js';
-import { StorageAdapter } from '../data/index.js';
-import type { AdapterCallContext, FileAdapter, FileInfo, FileObject } from '../data/index.js';
+import { StorageAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, FileAdapter, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';
 
 /** One file of a `MemoryFiles` store. */
 interface StoredFile {

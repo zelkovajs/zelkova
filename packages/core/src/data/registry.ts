@@ -34,6 +34,8 @@ export interface ContextDefinition {
   /** The kind of each adapter of `adapters`. A database adapter gets a `DataAdapterClient`, and a storage adapter a `FileAdapterClient`. */
   kinds: ReadonlyMap<string, AdapterKind>;
   operations: ReadonlyMap<string, OperationDefinition>;
+  /** The models of `restricted.models`, sorted and without repeats, or `null` for a context that is not restricted. */
+  restrictedModels: readonly string[] | null;
   target: ContextClass;
 }
 
@@ -55,6 +57,8 @@ export interface DefineContextsOptions {
    * `@DataSource` in one of them fails startup.
    */
   others?: readonly object[];
+  /** The models that the LLM provider registers. Each model of `restricted.models` must be one of them. */
+  models?: readonly string[];
 }
 
 /**
@@ -83,9 +87,7 @@ export function defineContexts(classes: readonly ContextClass[], options: Define
     } else if (byName.has(meta.name)) {
       problems.push(`Two contexts have the name "${meta.name}".`);
     }
-    if (typeof meta.options === 'object' && meta.options !== null && 'restricted' in meta.options) {
-      problems.push(`${label} sets "restricted". Restricted contexts arrive in milestone 5 of Zelkova.`);
-    }
+    const restrictedModels = restrictionOf(label, meta.options, options.models ?? [], problems);
 
     // The routes of a file context. Its route checks replace the adapter checks of @DataSource.
     const file = fileContextOf(target);
@@ -168,7 +170,7 @@ export function defineContexts(classes: readonly ContextClass[], options: Define
     }
 
     if (problems.length > before) continue;
-    byName.set(meta.name, { name: meta.name, adapters, parameters, kinds, operations, target });
+    byName.set(meta.name, { name: meta.name, adapters, parameters, kinds, operations, restrictedModels, target });
   }
 
   // The placement rule: a @DataSource outside a @DataContext constructor fails startup.
@@ -207,6 +209,24 @@ export function defineContexts(classes: readonly ContextClass[], options: Define
     },
     declared: () => ({ all: () => declared }),
   };
+}
+
+/**
+ * The models of the `restricted` option, sorted and without repeats, or `null` without
+ * the option. Each model must be registered. A problem goes into `problems`.
+ */
+function restrictionOf(label: string, options: unknown, models: readonly string[], problems: string[]): readonly string[] | null {
+  const restricted = typeof options === 'object' && options !== null ? (options as { restricted?: unknown }).restricted : undefined;
+  if (restricted === undefined) return null;
+  const list = typeof restricted === 'object' && restricted !== null ? (restricted as { models?: unknown }).models : undefined;
+  if (!Array.isArray(list) || !list.every((model) => typeof model === 'string')) {
+    problems.push(`${label} sets "restricted" without a list of model names in "models".`);
+    return null;
+  }
+  for (const model of list) {
+    if (!models.includes(model)) problems.push(`${label} approves the model "${model}", which the LLM provider does not register.`);
+  }
+  return [...new Set(list)].sort();
 }
 
 /** The startup checks of a file context: each route names a storage adapter, and `writeTo` is the adapter of a route. */

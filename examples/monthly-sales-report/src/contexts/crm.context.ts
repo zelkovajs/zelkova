@@ -5,9 +5,13 @@ import type { PostgresWriteResult } from '@zelkovajs/adapter-postgres';
 import { CustomerEmail, ReminderRequest, SalesQuery } from '../queries/crm.js';
 import type { Customer, CustomerTotal, InvoiceReminder, ReminderRow } from '../queries/crm.js';
 
-/** The CRM data. The context reaches the database only through the `crm-db` adapter. */
+/**
+ * The CRM data. The context reaches the database only through the `crm-db` adapter.
+ * The data is restricted: after a run calls an operation of this context, the run can
+ * use only the self-hosted model `private`.
+ */
 // #region context
-@DataContext('crm')
+@DataContext('crm', { restricted: { models: ['private'] } })
 export class CrmContext {
   constructor(@DataSource('crm-db') private readonly db: DataAdapterClient) {}
 

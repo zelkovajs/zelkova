@@ -14,7 +14,9 @@ const PASSWORD = 'correct horse battery';
 let instance: TestInstance | undefined;
 
 beforeAll(async () => {
-  instance = await startTestInstance(AppModule, { consoleRoot: null });
+  // The owner Ada signs in with a password only, so the test turns off the rule that
+  // asks an owner for a second factor.
+  instance = await startTestInstance(AppModule, { consoleRoot: null, env: { ZELKOVA__IDENTITY__REQUIRE_MFA_FOR_ADMINS: 'false' } });
   // Ada is the owner and a requester. She invites Bob as an approver.
   const { inviteUrl } = await instance.app.modules()!.identity.createOwner({
     email: 'ada@example.com',

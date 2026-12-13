@@ -3,12 +3,14 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
 import { AnswerForm } from '../answer-form.js';
-import { ApiError, CANCEL_REASONS, defaultSleep, isFinished } from '../api.js';
+import { ADAPTERS_PERMISSION, ApiError, CANCEL_REASONS, defaultSleep, isFinished } from '../api.js';
 import type { CancelReason, LogPage, RunStatus, RunView, StepList, StepView } from '../api.js';
 import {
   LIST_REFRESH_MS,
   api,
   handleUnauthenticated,
+  loginViewPath,
+  meQuery,
   runCancelPath,
   runLogsPath,
   runPath,
@@ -97,6 +99,29 @@ function cancelReasonText(reason: string): string {
     : reason;
 }
 
+/**
+ * The models that the run can use after it read a restricted data context. SPECS.md,
+ * section "Console", part 4. An empty list states that the run can use no model.
+ */
+function RestrictedModels({ models }: { models: readonly string[] }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{t('run.restrictedModels')}</dt>
+      <dd data-run-restriction={models.join(',')}>
+        {models.length === 0 ? (
+          <Badge variant="destructive">{t('run.noModel')}</Badge>
+        ) : (
+          models.map((model) => (
+            <Badge key={model} variant="secondary" className="mr-1 font-mono">
+              {model}
+            </Badge>
+          ))
+        )}
+      </dd>
+    </>
+  );
+}
+
 const STEP_VARIANTS: Record<StepView['status'], BadgeVariant> = {
   completed: 'default',
   retrying: 'secondary',
@@ -144,7 +169,9 @@ function RunSteps({ steps }: { steps: ReturnType<typeof useRunSteps> }) {
                 <TableCell>{formatTime(step.startedAt)}</TableCell>
                 <TableCell>{formatTime(step.finishedAt) ?? t('run.notSet')}</TableCell>
                 <TableCell className="max-w-md whitespace-normal">
-                  {step.result !== undefined ? (
+                  {step.lost?.includes('result') === true ? (
+                    <span data-lost="result">{t('run.lostValue')}</span>
+                  ) : step.result !== undefined ? (
                     <ValueText value={step.result} label={t('run.step.result', { name: step.name })} />
                   ) : step.errorCode !== undefined ? (
                     <code className="font-mono">{step.errorCode}</code>
@@ -239,7 +266,8 @@ function AnswerNoticeAlert({ notice, hidden }: { notice: AnswerNotice; hidden: b
 
 /**
  * The open wait of the run: the question as Markdown, and the answer form if
- * `mayAnswer` is true. The question can hold text from a model or from the data of an
+ * `mayAnswer` is true. A re-login wait shows a "Log in" link to the login view in
+ * place of the form. The question can hold text from a model or from the data of an
  * organization. So the render removes raw HTML and script, and keeps only a safe link.
  */
 function OpenWait({
@@ -252,13 +280,31 @@ function OpenWait({
   onConflict(): void;
 }) {
   const { wait } = view;
+  // The rule of a re-login wait names one account. Each person with zelkova:adapters can also log in and end it.
+  const permissions = useQuery(meQuery).data?.access.permissions ?? [];
+  const mayLogIn = wait.mayAnswer || permissions.includes(ADAPTERS_PERMISSION);
   return (
     <section aria-labelledby="run-question">
       <SectionTitle id="run-question">{t('answer.question')}</SectionTitle>
-      <div className="markdown mb-4 break-words whitespace-pre-wrap" data-wait-question>
-        {renderQuestion(wait.question)}
-      </div>
-      {wait.mayAnswer ? (
+      {view.lost?.includes('wait.question') === true ? (
+        <p className="mb-4" data-lost="wait.question">
+          {t('run.lostValue')}
+        </p>
+      ) : (
+        <div className="markdown mb-4 break-words whitespace-pre-wrap" data-wait-question>
+          {renderQuestion(wait.question)}
+        </div>
+      )}
+      {wait.relogin !== undefined ? (
+        // Only a saved session ends a re-login wait. The server refuses a form answer with `login_required`.
+        mayLogIn ? (
+          <Button asChild data-relogin-link>
+            <a href={loginViewPath(wait.relogin.connection)}>{t('relogin.logIn')}</a>
+          </Button>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t('relogin.notYours', { name: wait.relogin.connection })}</p>
+        )
+      ) : wait.mayAnswer ? (
         <AnswerForm key={wait.id} runId={view.id} wait={wait} onAnswered={onAnswered} onConflict={onConflict} />
       ) : (
         <p className="text-sm text-muted-foreground">{t('answer.notYours')}</p>
@@ -384,6 +430,7 @@ export function RunPage({ id }: { id: string }) {
             <dd data-cancel-reason={view.cancelReason}>{cancelReasonText(view.cancelReason)}</dd>
           </>
         )}
+        {view.restrictedModels !== null && <RestrictedModels models={view.restrictedModels} />}
       </dl>
       {mayCancel && !isFinished(view.status) && (
         <Button type="button" variant="destructive" className="mt-4" disabled={cancel.isPending} onClick={() => setConfirming(true)}>
@@ -409,13 +456,19 @@ export function RunPage({ id }: { id: string }) {
             <code className="font-mono">{view.error.code}</code>
             {view.error.step !== null && <> · {t('run.errorStep', { step: view.error.step })}</>}
           </p>
-          <ValueText value={view.error.message} label={t('run.error')} />
+          {view.lost?.includes('error.message') === true ? <p data-lost="error.message">{t('run.lostValue')}</p> : <ValueText value={view.error.message} label={t('run.error')} />}
         </section>
       )}
       {view.status === 'succeeded' && (
         <section aria-labelledby="run-result">
           <SectionTitle id="run-result">{t('run.result')}</SectionTitle>
-          {view.result === undefined ? <p>{t('run.noResult')}</p> : <ValueText value={view.result} label={t('run.result')} />}
+          {view.lost?.includes('result') === true ? (
+            <p data-lost="result">{t('run.lostValue')}</p>
+          ) : view.result === undefined ? (
+            <p>{t('run.noResult')}</p>
+          ) : (
+            <ValueText value={view.result} label={t('run.result')} />
+          )}
         </section>
       )}
       {!answererOnly && <RunSteps steps={steps} />}

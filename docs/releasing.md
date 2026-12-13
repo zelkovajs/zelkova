@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. Then it builds, typechecks, lints, tests and packs the 9 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. It checks the licences of the dependencies. Then it builds, typechecks, lints, tests and packs the 13 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
@@ -17,6 +17,28 @@ then npm publishes it. The workflow cannot publish a package without that approv
 
 The repository is private, so npm makes no provenance for the packages. If the
 repository becomes public, npm makes provenance for each trusted publish.
+
+## The dependencies between the packages
+
+A package of Zelkova can need a different package of the same release. This table
+shows each such dependency.
+
+| Package | Needs at run time |
+| --- | --- |
+| `@zelkovajs/adapter-kit` | No other Zelkova package |
+| `@zelkovajs/core` | `@zelkovajs/adapter-kit` |
+| `@zelkovajs/cli` | `@zelkovajs/core` |
+| `@zelkovajs/adapter-postgres`, `adapter-http`, `adapter-gdrive`, `adapter-browser`, `model-anthropic`, `model-openai`, `key-gcp-kms`, `secrets-op` | `@zelkovajs/adapter-kit`, as a peer dependency |
+| `@zelkovajs/adapter-slack` | `@zelkovajs/adapter-kit` |
+| `create-zelkova` | No other Zelkova package. It writes the versions into a new project. |
+
+So npm must have the adapter kit before each other package of the release. Approve
+`@zelkovajs/adapter-kit` first, then `@zelkovajs/core`, then the other packages. Until
+npm has the kit, `npm install` of the core of that release fails. `npm publish` does
+not check the dependencies, so the order of a first publish has no effect.
+
+From `0.9.0`, the four adapter packages do not depend on `@zelkovajs/core`. Issue
+#472 moved their contracts into the adapter kit.
 
 ## What you need
 
@@ -104,16 +126,12 @@ organization `zelkovajs`. Step 5 gives the organization write access.
 user chose the steps of the next section for it. So its first version is `0.6.0`, and
 the release `v0.6.0` skips it in the `Stage on npm` job.
 
-`@zelkovajs/adapter-kit` (issue #397) is new after `v0.7.0`. It has no `@zelkovajs/*`
-dependency at run time, so these steps can publish it before the next release. If
-nobody publishes it first, the next release skips it in the `Stage on npm` job. Then
-use the steps of the next section.
-
-`@zelkovajs/adapter-slack` (issue #398) is new after `v0.7.0` too. At run time, it
-depends on `@zelkovajs/adapter-kit` of the same version. So publish it with these
-steps only after `@zelkovajs/adapter-kit` of that version is on npm. Otherwise, use
-the steps of the next section for both packages. In step 7, publish the adapter kit
-first.
+`@zelkovajs/adapter-kit` (issue #397) and `@zelkovajs/adapter-slack` (issue #398) are
+new after `v0.7.0`. Nobody published them before the release `v0.8.0`. So the
+`Stage on npm` job of `v0.8.0` skipped both packages. After the job, a maintainer
+published the first version `0.8.0` of each package by hand, the adapter kit first.
+Then the maintainer added a trusted publisher to each package. From the next release,
+the `Stage on npm` job stages both packages.
 
 ## A new package that needs the same release of the core
 
@@ -135,7 +153,7 @@ agent cannot do them.
 2. Wait for the `Pack` and `Stage on npm` jobs to pass. In the summary of
    `Stage on npm`, find the skipped package.
 3. Approve the staged versions of the release on npmjs.com, with
-   `@zelkovajs/core` first. The section "A later release" states how.
+   `@zelkovajs/adapter-kit` first and `@zelkovajs/core` second. The section "A later release" states how.
 4. Check that npm has the new core: `npm view @zelkovajs/core version`.
 5. Download the tarballs of the `Pack` job of the tag into an empty folder:
 
@@ -151,6 +169,28 @@ agent cannot do them.
 9. Before the tag push of the next release, add the trusted publisher of the new
    package. Step 1 of "Set up the trusted publishers" states how. Do it for that
    package only.
+
+`@zelkovajs/key-gcp-kms` (issue #486) is also such a package. It is new after `v0.8.0`.
+The core of `0.8.0` does not know the provider `gcp-kms`, and the adapter kit of `0.8.0`
+has no `KeyProvider`. So publish its first version with these steps at the next
+release. In step 7, publish `./tarballs/zelkovajs-key-gcp-kms-<version>.tgz`.
+
+`@zelkovajs/model-openai` (issue #488) is also such a package. It is new after `v0.8.0`.
+It imports `@zelkovajs/adapter-kit/contracts`, and the adapter kit of `0.8.0` has no
+such entry point. So publish its first version with these steps at the next release.
+In step 7, publish `./tarballs/zelkovajs-model-openai-<version>.tgz` too.
+
+`@zelkovajs/secrets-op` (issue #500) is also such a package. It is new after
+`v0.8.0`. It imports `SecretStoreModule` of `@zelkovajs/adapter-kit/contracts`, and the
+adapter kit of `0.8.0` does not have it. So publish its first version with these steps
+at the next release. In step 7, publish
+`./tarballs/zelkovajs-secrets-op-<version>.tgz` too.
+
+`@zelkovajs/adapter-browser` (issue #410) is also such a package. It is new after
+`v0.8.0`. It imports `filterStorageState` of `@zelkovajs/adapter-kit/contracts`, and
+the adapter kit of `0.8.0` does not have it. So publish its first version with these
+steps at the next release. In step 7, publish
+`./tarballs/zelkovajs-adapter-browser-<version>.tgz` too.
 
 Approve the core before step 7. The new package depends on the same version of the
 core. If you publish it first, `npm install` of the new package fails until npm has
@@ -180,6 +220,12 @@ trusted publisher. The npm page states the deadline:
 
 So add the trusted publishers only when a release is ready. Before the deadline, push
 the tag of a release, or run the failed `Stage on npm` job again.
+
+Each trusted publisher names the repository and the workflow file:
+`zelkovajs/zelkova` and `release.yml`. If the name of the repository or of the
+workflow file changes, change the trusted publisher of each package on npm. Do it
+before the tag push of the next release. Otherwise, the `Stage on npm` job fails with
+`E401` for each package. The section "`E401` from `Stage on npm`" states the fix.
 
 1. Add a trusted publisher to each package. The loop reads the name of each package
    from its tarball, so it includes `create-zelkova`. Each call can stage only, not
@@ -225,6 +271,22 @@ deprecated. Run the loop in a terminal, because npm asks for 2FA:
 A release does not stage these packages, so their trusted publishers have no use.
 Delete each one on npmjs.com, in the "Trusted Publisher" section of the package.
 
+## The licence check
+
+The script `scripts/check-licences` checks the licence of each dependency against an
+allow-list. SPECS.md, section "Deployment", states the allow-list and the rules. The
+pre-push hook runs the script first in `CHECK_CMD`. The `Pack` job runs it before
+`pnpm build`.
+
+Run it by hand after `pnpm install`:
+
+    node scripts/check-licences
+
+If a package fails, the script prints its name, its version and its licence. It then
+exits with code 1. If the licence field of the package is not an SPDX ID, read the
+licence file of the package. If that file holds a licence of the allow-list, add an
+entry to the exception list of the script. Otherwise, remove the dependency.
+
 ## Before the release pull request
 
 The root `README.md` and the documentation website must describe the code of the
@@ -260,15 +322,69 @@ one. In that group, write one item for each change:
 To find each change, read the diff since the last tag. The server holds `/v1`.
 Identity holds `/auth` and the page paths of the identity contract.
 `packages/core/src/exports/contracts.ts` states the modules of
-`@zelkovajs/core/contracts`:
+`@zelkovajs/core/contracts`. `packages/adapter-kit/src/contracts.ts` states the modules
+of `@zelkovajs/adapter-kit/contracts`:
 
     git diff <last-tag>..origin/staging -- packages/core/src/server \
-      packages/core/src/identity \
+      packages/core/src/identity packages/core/src/index.ts \
       packages/core/src/exports/contracts.ts packages/core/src/contracts \
-      packages/core/src/data packages/core/src/llm
+      packages/core/src/data packages/core/src/llm packages/adapter-kit/src
 
 If the release holds no breaking change, leave out the group. A patch release never
 holds one.
+
+### The secret store of milestone 7 (#499, #713)
+
+The release after `v0.8.0` holds a breaking change: Zelkova reads each secret value
+through a secret store adapter. The default store is `database`. It keeps each value
+in the database, as `v0.8.0` did. Start its notes with these items under "Breaking
+changes":
+
+- `PUT /v1/admin/secrets/{name}`: with the default `database` store, the body is
+  `{ "kind", "value" }`, as in `v0.8.0`, and a body with `ref` gets
+  `400 invalid_input`. With each other store, the body is `{ "kind", "ref" }`, and a
+  body with `value` gets `400 invalid_input`.
+- `GET /v1/admin/secrets`: the body is `{ items, store }`. Each item has the new
+  fields `ref`, `hasValue` and `lastRead`. `lastRead` holds `reason`, for example
+  `data_key_lost`. No item has the kind `internal`.
+- `POST /v1/admin/secrets/reload`: a new endpoint.
+- `SecretStore` and `SecretKind` of the core: `put` takes `{ ref }` or `{ value }`, the kind
+  `internal` is gone, and the methods `reload` and `onChange` are new. The internal
+  keys moved to `SystemStore.internalKeys`.
+- The setting `store.secretCacheTtl` is gone. The configuration check refuses it, so
+  an operator removes it before the upgrade. The setting `store.secretCheckInterval`
+  is new.
+- `ZELKOVA_SECRET_STORE` selects the store: `database`, `env` or `1password`. The
+  default is `database`, also in production. `zelkova dev` keeps `env` as its
+  default. The `env` store does not start when `NODE_ENV` is `production`.
+- With the `database` store, the upgrade copies no value and needs no window. With
+  the `1password` store, the upgrade needs a short window. Between the rollout and the
+  new references, each operation and each model call that needs a secret fails with
+  `source_unavailable`. The guide "Deploy an instance", section "Upgrade from version
+  0.8: the secret store", states the steps.
+
+`@zelkovajs/adapter-kit/contracts` adds `SecretStoreAdapter` and `SecretStoreModule`,
+and `@zelkovajs/adapter-kit/testing` adds `fakeSecretStore`. These go under "Added".
+
+The table `secrets`, `zelkova secrets export` and `zelkova secrets purge` stay. The
+`database` store uses the table, and the two commands move its values to a different
+store.
+
+### The chat notices of milestone 7 (#415)
+
+The outbox has a new item kind, `notice`. Put these items in the notes of the release
+that holds #415:
+
+- Under "Added": the query value `kinds=notice` of `GET /v1/adapter/outbox`, the
+  method `sendNotice` of `ConversationalAdapter`, and the types `RunOutboxItem` and
+  `NoticeOutboxItem`. The Slack adapter sends the re-login notice as a direct message.
+- Under "Breaking changes": `OutboxItem` is now the union
+  `RunOutboxItem | NoticeOutboxItem`. TypeScript code that reads `thread` or `runId`
+  of an `OutboxItem` must narrow it by `kind` first, or it does not compile. At run
+  time, an adapter that does not send `kinds=notice` gets no notice item.
+- The limit of a rolling restart: an older instance cannot decrypt a notice row. Its
+  outbox read for that adapter fails with `internal`. The kit tries the read again,
+  and a new instance answers it.
 
 ## A later release
 
@@ -276,7 +392,9 @@ holds one.
 2. Wait for the `Pack` and `Stage on npm` jobs to pass.
 3. Open the Staged Packages tab on npmjs.com, or run `npm stage list`.
 4. Read each staged version. Then approve it on npmjs.com, or with
-   `npm stage approve <stage-id>`.
+   `npm stage approve <stage-id>`. Approve `@zelkovajs/adapter-kit` first and
+   `@zelkovajs/core` second. The section "The dependencies between the packages"
+   states why.
 
 If one package of a release fails, do not approve the others. Reject each staged
 version with `npm stage reject <stage-id>`. Then fix the cause, and release a new
@@ -304,8 +422,10 @@ Look at the log of the step `Stage each package`. If it shows
 `NODE_AUTH_TOKEN: XXXXX-XXXXX-XXXXX-XXXXX`, the OIDC exchange failed. npm then sent
 the placeholder token of `setup-node`, and the registry refused it.
 
-The usual cause is a trusted publisher that is missing, wrong or expired. Do these
-steps:
+The usual cause is a missing, wrong or expired trusted publisher. A trusted
+publisher is wrong when it names a different repository or a different workflow file.
+If the job fails for each package, look first for a change to one of these names. Do
+these steps:
 
 1. Read the "Trusted Publisher" section of the package on npmjs.com. Start with the
    package that the error names.
@@ -325,3 +445,9 @@ summary lists each package as staged, skipped or failed.
 The `E401` of `v0.2.1` had this cause. The trusted publishers came after `v0.1.0`. The
 `Pack` job of `v0.2.0` failed, so no publish came before the deadline. Attempt 3 of the
 run staged all 17 packages, after the maintainer added the trusted publishers again.
+
+The `E401` of `v0.8.0` came from wrong trusted publishers. The repository moved to
+`zelkovajs/zelkova`, and commit `b458d25` (#382) changed its URLs. The trusted
+publishers on npm still named the old repository. So in attempt 1 of run 47643367531,
+the job failed with `E401` for each of the 7 packages on npm. The maintainer changed
+the trusted publisher of each package on npmjs.com. Then `gh run rerun 47643367531 --failed` staged all 7 packages.

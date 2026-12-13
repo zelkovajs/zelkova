@@ -147,7 +147,7 @@ The identity module holds:
 - **Linked identities** — the person's accounts elsewhere: a Slack user, a Discord user, a corporate sign-in. Each link records the provider, the external ID, and when and how it was verified.
 - **Client grants** — permissions given to MCP clients such as Claude, which act on an account's behalf through OAuth tokens.
 
-It also holds the registration of each user adapter. An administrator registers an adapter, such as the Slack adapter, and issues it a credential; only registered adapters may send requests on behalf of platform users, and an administrator can revoke a registration at any time.
+It also holds the registration of each chat service adapter. An administrator registers an adapter, such as the Slack adapter, and issues it a credential. Only registered adapters may send requests for platform users. An administrator can revoke a registration at any time.
 
 **Sign-in.** Zelkova manages sign-in itself. Administrators create or invite accounts (in v0 Zelkova sends no email, so an invitation is a link the administrator passes on, and a new invitation also resets a forgotten password), and credentials — passwords, passkeys, multi-factor settings, and sessions — are stored by Zelkova, not in an outside directory. Zelkova may also offer sign-in through other OAuth providers, but it keeps the resulting identity and session itself. It is also the OAuth authorization server that issues tokens to MCP clients. The implementation can build on an open-source identity library such as Better Auth instead of writing these protocols from scratch.
 
@@ -184,6 +184,8 @@ It checks each operation against the permissions of the run's caller and rejects
 Access management also checks each model turn of the LLM provider, as Model providers describes. From milestone 7, it also checks each browser operation against the permission of its browser connection.
 
 With many adapters behind it, access management also holds each adapter's connection credential: the one sign-in that adapter uses to reach its system, in whatever form the system needs — a database user, an API key, a Google service account key, or a NAS login. Connection credentials are stored by access management, never in code, and are not tied to a person. Zelkova's own permissions are therefore the only per-user check; reaching a source with each user's own access there is future work.
+
+From milestone 7, a secret store holds each connection credential. The default store keeps it in the Zelkova database, encrypted. With a store outside Zelkova, such as 1Password, Zelkova holds only a reference to it. Access management reads the value through the store, and keeps it in memory.
 
 #### Logger
 
@@ -258,7 +260,7 @@ An MCP tool call expects an answer, but a Zelkova run is asynchronous and may pa
 
 **Required client support.** Clients must advertise the Tasks extension. A workflow tool call from a client that does not is refused with an error that names the requirement.
 
-### User adapters
+### Chat service adapters
 
 A channel that speaks neither protocol reaches Zelkova through an adapter: a small service that sits between the channel and the web server. An adapter:
 
@@ -270,7 +272,7 @@ To Zelkova an adapter is an ordinary client. Adding a channel never changes the 
 
 ### End-user identity
 
-Every request must carry the real end user, not just the channel. A user adapter authenticates with its own credential and passes the platform user's ID, such as a Slack user ID, which the identity module maps to a Zelkova account. A user with no linked account is asked to link one before any workflow runs. Adapter registration and account linking are described under Identity.
+Every request must carry the real end user, not just the channel. A chat service adapter authenticates with its own credential and passes the platform user's ID, such as a Slack user ID. The identity module maps that ID to a Zelkova account. Before any workflow runs, Zelkova asks a user with no linked account to link one. The section Identity describes the adapter registrations and the account links.
 
 ## Console
 
@@ -300,9 +302,10 @@ The console has three groups of pages: pages every account uses, management page
 | People | Administrators | Accounts and service accounts: invite, create, suspend, and assign roles |
 | Roles | Administrators | Read-only view of the roles defined in code, their permissions, and who holds each |
 | Schedules | Administrators | Create, edit, pause, and reassign schedules, with their missed-run and overlap policies |
-| Adapters | Administrators | User adapter registrations, and each data, storage, and model adapter with its connection status and the name of the secret it uses |
+| Chat services | Administrators | Chat service adapter registrations: add, rotate the credential, and revoke |
+| Adapters | Administrators | Each data, storage, and model adapter with its connection status and the name of the secret it uses |
 | Login view | The owner of a browser connection, administrators | Shows a worker browser on the website of the connection, so a person can log in and renew the session (milestone 7) |
-| Secrets | Administrators | Every stored secret by name — connection credentials, model API keys, provider client secrets — with what uses it and when and by whom it was last changed. Create, replace, and delete secrets; values are write-only and never shown. Also shows which master key provider is in use |
+| Secrets | Administrators | Every stored secret by name — connection credentials, model API keys, provider client secrets — with what uses it and when and by whom it was last changed. Create, replace, and delete secrets; values are write-only and never shown. Also shows which master key provider is in use. From milestone 7: the reference of each secret in the secret store, its last read and a reload; the page never sees a value |
 | Data contexts | Administrators | Read-only view of contexts, their operations, required permissions, and model restrictions |
 | Models | Administrators | Registered models and which are allowed, budgets per account, workflow, and run, and current usage and cost |
 | Logs | Administrators | Search run, tool, and model-call logs by run, account, workflow, or time |
@@ -333,8 +336,8 @@ The browser module is a module of its own in the outbound group, beside the data
 
 - **Browser adapter.** A browser adapter is the data adapter for one website, in the package `@zelkovajs/adapter-browser`. It declares each operation as a deterministic Playwright script. No model drives the browser.
 - **Browser worker.** The browsers run in a browser worker: a separate, long-lived container on the official Playwright image, with Playwright `run-server`. The core connects to it over WebSocket with `chromium.connect`. The core image stays small, and a browser crash does not stop the instance.
-- **Browser connection.** A browser connection is the record of one website login. It holds a name, the adapter, the allowed origins, the owner account, the status, the last check time, the check setting and the session secret. The status is `needs-login`, `active` or `expired`.
-- **Session.** The session is the Playwright `storageState` of the connection: its cookies, its localStorage and, as an option, its IndexedDB. Zelkova stores it like every connection credential, encrypted with a data key under the master key.
+- **Browser connection.** A browser connection is the record of one website login. The code declares its name, its adapter and its allowed origins. The record holds the owner account, the status, the last check time, the check setting and the session. The status is `needs-login`, `active` or `expired`.
+- **Session.** The session is the Playwright `storageState` of the connection: its cookies, its localStorage and, as an option, its IndexedDB. Zelkova writes each new session itself, so the read-only secret store cannot hold it. Zelkova keeps it in its own database, encrypted with a data key under the master key.
 - **Session check.** Each browser adapter declares an `isLoggedIn(page)` function. The function is cheap and opens one page.
 
 **One session for each connection.** The organization owns each browser connection, and the connection has one shared session. The owner account gets the re-login notices. A permission, such as `connections:supplier-portal`, decides whose runs can use the connection. A session for each person is future work.
@@ -348,7 +351,7 @@ The browser module is a module of its own in the outbound group, beside the data
 
 Each operation runs in a durable step, so it runs at least once. If a tool calls a write operation that is unsafe to repeat, the tool declares `repeatSafe: false`. A retry then fails the run, as Runs describes. The adapter writes the session back with a version check (compare-and-set), so refreshed cookies persist and a parallel write does not overwrite them.
 
-**Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. The owner can answer it, even if a different account started the run. A successful login answers the question, and the step runs again.
+**Re-login wait.** If the session check fails during a run, the adapter fails with `source_unavailable` and the reason `credential_rejected`. The run does not fail. It waits for a person, like `ctx.waitForInput`. The owner gets the question "Log in to <connection> again" with a link to the login view. The owner can answer it, even if a different account started the run. A successful login answers the question, and the step runs again. Two cases fail the run instead. A step that started a tool with `repeatSafe: false` does not wait, and one step waits at most three times.
 
 **Check before a run.** The check setting of a connection, such as each morning, makes the scheduler run the session check. The setting is part of the connection record, not code, because schedules are records. If the check fails, the status changes to `expired` and the owner gets a re-login notice. The owner can then log in before the next run needs the session.
 
@@ -418,24 +421,24 @@ The web server exposes a JSON REST API under `/v1`. Zelkova generates its OpenAP
 |  | `GET /v1/runs?waiting=mine` | Runs waiting on an answer the caller may give |
 |  | `POST /v1/runs/{id}/answer` | Answer a waiting run |
 |  | `POST /v1/runs/{id}/cancel` | Cancel a run |
-| Chat | `POST /v1/threads/{thread}/messages` | A user adapter posts a message; the reply is the chat session manager's answer, question, or the started run's ID |
+| Chat | `POST /v1/threads/{thread}/messages` | A chat service adapter posts a message; the reply is the chat session manager's answer, question, or the started run's ID |
 | Self-service | `GET /v1/me` | The caller's account, roles, and permissions |
 |  | `/v1/me/links` | List, start, and remove linked channel accounts |
 |  | `/v1/me/grants` | List and revoke client grants |
 | Administration | `/v1/admin/accounts` | Create, invite, and suspend accounts, including service accounts |
 |  | `/v1/admin/accounts/{id}/roles` | Assign and remove roles |
 |  | `/v1/admin/schedules` | Create, edit, pause, and reassign schedules |
-|  | `/v1/admin/adapters` | Register and revoke user adapters |
+|  | `/v1/admin/adapters` | Register and revoke chat service adapters |
 |  | `/v1/admin/models` | Set allowed models |
 | OAuth | `/auth/oauth2/...` | Standard sign-in and token endpoints, for web sign-in and MCP clients |
 
-User adapters post messages to the chat endpoint and collect questions and results from an outbox endpoint. The table lists the main endpoints; the module specs list all of them, including secrets, budgets, usage, logs, and the read-only views the console uses. Administration is available only through this API, and only to a person signed in with a session. The MCP server exposes workflows, never administrative actions, and administrator permissions do not apply through OAuth tokens, user adapters, or service accounts. Administrative actions change who may do what, so they are the actions prompt injection would target.
+Chat service adapters post messages to the chat endpoint and collect questions and results from an outbox endpoint. The table lists the main endpoints; the module specs list all of them, including secrets, budgets, usage, logs, and the read-only views the console uses. Administration is available only through this API, and only to a person signed in with a session. The MCP server exposes workflows, never administrative actions, and administrator permissions do not apply through OAuth tokens, chat service adapters, or service accounts. Administrative actions change who may do what, so they are the actions prompt injection would target.
 
 | Caller | Credential | Acts as |
 | --- | --- | --- |
 | A person in a web app | Session from Zelkova sign-in | That person's account |
 | A program or MCP client | OAuth access token from a client grant | The granting account, narrowed by the grant |
-| A registered user adapter | The adapter's own credential, plus the platform user ID on each request | The account linked to that platform user |
+| A registered chat service adapter | The adapter's own credential, plus the platform user ID on each request | The account linked to that platform user |
 | An automation, such as CI | OAuth client credentials of a service account | That service account |
 
 ## Deployment
@@ -449,7 +452,15 @@ A Zelkova application is one container image with one process type, deployed on 
 
 ### Secrets
 
-Connection credentials, model API keys, and the client secrets of sign-in and channel-linking providers are stored in the system store, encrypted. Credentials that Zelkova issues itself, such as user adapter credentials and invitation links, are stored only as hashes. Each secret is encrypted with a data key, and data keys are encrypted with a master key held in the key store: a key service such as AWS KMS, Google Cloud KMS, or HashiCorp Vault. For development, tests, and trials, an environment variable can stand in for the key store, but it is no key store at all: whoever copies the machine has the key and the database together. Zelkova therefore refuses to start in production with the key in an environment variable. Administrators set secrets through the admin API, and secrets are write-only: once stored, no API returns them. Stored run results and logs use the same encryption. Fetching secrets from an external secret manager by reference is future work.
+Zelkova keeps connection credentials, model API keys and the client secrets of sign-in and channel-linking providers in the system store, encrypted. Zelkova keeps the credentials that it issues itself only as hashes, for example chat service adapter credentials and invitation links. A data key encrypts each secret, and a master key encrypts the data keys. The key store holds the master key: a key service such as AWS KMS, Google Cloud KMS, or HashiCorp Vault. For development, tests, and trials, an environment variable can stand in for the key store. But it is no key store at all: whoever copies the machine has the key and the database together. Zelkova therefore refuses to start in production with the key in an environment variable. Administrators set secrets through the admin API, and secrets are write-only: once stored, no API returns them. Stored run results and logs use the same encryption. Fetching secrets from an external secret manager by reference is future work.
+
+From milestone 7, a secret store holds each connection credential, model API key and client secret. An instance uses one store. The default store, `database`, keeps each value in the Zelkova database, encrypted, as before milestone 7. An administrator writes each value on the Secrets page, and no API gives it back. So a small organization needs no secret service outside Zelkova.
+
+A store outside Zelkova is the other choice, and 1Password is the first one. Then the Zelkova database holds only the name and the reference of each secret, for example `op://Zelkova/crm-db/password`. Zelkova only reads that store, and an administrator writes each value there. So a stolen copy of the database and the master key holds no connection credential, model API key or client secret. It still holds the password hashes and the TOTP secrets of the accounts, and the sessions that Zelkova writes itself.
+
+Each instance reads the secrets at startup, and keeps the last good values in memory. It checks the secret store for a change every 15 minutes, and an administrator can start a reload. A failed read keeps the old value in use. Run data and logs stay encrypted with the data keys and the master key. The keys that Zelkova makes for itself, such as the key of its sessions, stay there too. A store outside Zelkova only reads, so it cannot hold them.
+
+A store outside Zelkova needs its own credential, for example the token of a 1Password service account. That token comes from the environment, as the master key settings do. A person who reads the environment of an instance gets the token, and with it each secret of the vault. So the platform's secret manager injects the token, and the service account reads only one vault. For development and tests, environment variables can stand in for the secret store. Zelkova refuses that stand-in in production, as it refuses the environment key.
 
 ### Who runs what
 
@@ -495,6 +506,8 @@ Two things must be backed up, and kept apart from each other: the PostgreSQL dat
 Restoring the database returns Zelkova to the moment of the backup. Runs that were in progress resume from their saved steps, so steps that ran after the backup run again.
 
 Losing the master key cannot be undone. Every encrypted value becomes unreadable: stored secrets, run inputs and results, and the data in logs. Accounts, roles, schedules' timing, and the plain record of what ran survive, so administrators can enter the secrets again and carry on, but past results are gone. The key store's own backup and access controls protect the master key, and whoever runs the key store, the organization or its operator, is responsible for both.
+
+From milestone 7, with a store outside Zelkova, the database holds no connection credential, model API key or client secret. So a lost master key loses none of them. That store keeps them, and its own backup protects them. With the default `database` store, a lost master key loses the secrets too, and an administrator enters them again. A lost master key still ends each session, because the master key protects the key of the sessions. Each TOTP factor also stops working. `zelkova accounts reset-factors` gives each person a new invitation.
 
 ## Related work
 
@@ -666,7 +679,7 @@ const rows = await ctx.step(
 );
 ```
 
-- Transient errors — a network failure, an adapter timeout, a rate limit from the LLM provider — are retried with backoff by default. Adapters and tools mark these errors as transient; an error nobody classified is treated as permanent, so a bug is never retried into repeating its side effects.
+- By default, a step retries a transient error with backoff, for example a network failure or a rate limit from the LLM provider. A step also retries its own step timeout. It does not retry a timeout from an adapter call, because that call already waited its full limit. Adapters and tools mark these errors as transient. The runtime treats an error that nobody classified as permanent. So a retry never makes a bug repeat its side effects.
 - Permanent errors are never retried: a permission denial, input that fails its schema, or a `NonRetryableError` thrown by workflow code.
 - When retries run out, the run fails. It records the step name, the error type, and the message, which callers see when they poll the run.
 
@@ -811,13 +824,13 @@ Each kind of adapter implements a small interface; Zelkova supplies everything a
 
 | Kind | The adapter author writes | Zelkova provides |
 | --- | --- | --- |
-| User adapter | Receiving platform events and sending replies | Calls to the chat session manager, identity resolution and account linking, reading the outbox, and relaying questions (`@zelkovajs/adapter-kit`) |
+| Chat service adapter | Receiving platform events and sending replies | Calls to the chat session manager, identity resolution and account linking, reading the outbox, and relaying questions (`@zelkovajs/adapter-kit`) |
 | Database adapter | The operations it supports and how to run them on the system | Source registry, credentials, permission checks, logging |
 | Storage adapter | get, put, list, and delete on the system | Location registry, credentials, permission checks, logging |
 | Model adapter | Sending a request to one vendor or self-hosted runtime and returning its response | Model registry, API keys, allowed-model and restricted-context checks, usage logging |
 | Browser adapter | Operations as Playwright scripts, and a session check | The browser worker, one browser context for each run, the session load and save, allowed origins, the re-login wait, permission checks, logging |
 
-**User adapter.** It runs as a separate service, outside the core. The author implements two methods; the kit handles the conversation with Zelkova.
+**Chat service adapter.** It runs as a separate service, outside the core. The author implements two methods; the kit handles the conversation with Zelkova.
 
 An adapter that can show buttons adds one optional method, `sendRich`. The kit then offers Start and Cancel for a confirmation, and a button per choice for a yes-or-no or short multiple-choice question. A button carries no authority: Zelkova still checks whether the person who pressed it may answer.
 
@@ -931,10 +944,14 @@ export class SupplierPortalAdapter {
 The application module names the browser connection, not a secret:
 
 ```ts
-'supplier-portal': SupplierPortalAdapter.configure({ connection: 'supplier-portal' }),
+'supplier-portal': SupplierPortalAdapter.configure({
+  connection: 'supplier-portal',
+  origins: ['https://portal.supplier.example'],
+  loginUrl: 'https://portal.supplier.example/login',
+}),
 ```
 
-The connection record holds the allowed origins, the owner and the check setting, so a change to them needs no deploy.
+The code declares the allowed origins, so a change to them goes through a review and a deploy. The connection record holds the owner and the check setting, so a change to them needs no deploy.
 
 ### Declaring roles
 
@@ -994,7 +1011,7 @@ export class AppModule {}
 
 Each layer changes on its own. Moving contracts from the NAS to Drive changes `CrmContext`. Replacing Postgres with Snowflake changes the `crm-db` line here and the SQL behind its named operations. Workflows and tools change in neither case.
 
-User adapters are not listed here: they run as separate services and reach Zelkova through the web server.
+The application module does not list the chat service adapters: they run as separate services and reach Zelkova through the web server.
 
 **Providers.** The module can also list `providers`: plain helper classes, such as a report formatter, that workflows and tools may inject. A provider cannot reach data or models; those stay behind tools and the LLM client.
 
@@ -1076,27 +1093,28 @@ Zelkova is a framework, but most of what it needs already exists as maintained o
 | Database | PostgreSQL 16 or later | The run engine, instance heartbeats, notifications, and transactional admin logs rely on it | None in v0 | PostgreSQL License, a permissive licence |
 | SQL access and migrations | Kysely with node-postgres | Typed SQL without an ORM; the specs write their tables in SQL, and `zelkova migrate` can sit on Kysely's migrator | Drizzle, or node-postgres alone | MIT |
 | Run execution | DBOS Transact 5.7, without its Conductor service or Enterprise package, under Zelkova's own rules | Waits with answer rules, permissions recomputed on resume, workflow versions, and recovery of lost instances are Zelkova's own rules | A runtime Zelkova writes itself, as the fallback; Temporal or Restate, which each need their own server | MIT. Its optional `@dbos-inc/dbos-enterprise` package is proprietary and is never installed |
-| Sign-in and OAuth | Better Auth with its `jwt`, `passkey`, and `twoFactor` plugins, plus `@better-auth/mcp` and `@better-auth/oauth-provider` for the OAuth server and `@better-auth/cimd` for Client ID Metadata Documents | Zelkova owns its accounts, and Better Auth supplies passwords, passkeys, two-factor, and an OAuth server that follows the current MCP authorization profile | An external identity provider such as Keycloak or Zitadel, which would give up owning identity | MIT |
+| Sign-in and OAuth | Better Auth with its `jwt` and `twoFactor` plugins and `@better-auth/passkey`, plus `@better-auth/mcp` and `@better-auth/oauth-provider` for the OAuth server and `@better-auth/cimd` for Client ID Metadata Documents | Zelkova owns its accounts, and Better Auth supplies passwords, passkeys, two-factor, and an OAuth server that follows the current MCP authorization profile | An external identity provider such as Keycloak or Zitadel, which would give up owning identity | MIT |
 | MCP | The official MCP TypeScript SDK v2 (`@modelcontextprotocol/server`), with Zelkova's own handlers for the three Tasks methods | The stable implementation of protocol 2026-07-28. The SDK has no Tasks runtime for a server, and `@modelcontextprotocol/ext-tasks` serves only the client side, so Zelkova handles `tasks/get`, `tasks/update`, and `tasks/cancel` itself | A server Tasks module of the SDK, if one comes | Apache-2.0, with some older code still under MIT |
-| Model adapters | Each vendor's SDK, or the AI SDK's provider packages | Zelkova runs its own tool loop, so an adapter only needs one completion call | Any HTTP client for self-hosted runtimes with an OpenAI-compatible API | Apache-2.0 |
-| Encryption and master keys | `node:crypto` for AES-256-GCM; the AWS and Google Cloud KMS clients; Vault's transit API | The specs need only authenticated encryption and key wrapping | None needed | Node.js: MIT. KMS clients: Apache-2.0. node-vault: MIT. Vault itself is under the Business Source License; see below |
+| Model adapters | Each vendor's SDK, or `fetch` for the OpenAI-compatible API (decision 0007) | Zelkova runs its own tool loop, so an adapter only needs one completion call | Any HTTP client for self-hosted runtimes with an OpenAI-compatible API | Apache-2.0 |
+| Encryption and master keys | `node:crypto` for AES-256-GCM; `google-auth-library` and the Cloud KMS REST API in `@zelkovajs/key-gcp-kms` | The specs need only authenticated encryption and key wrapping | None needed | Node.js: MIT. `google-auth-library`: Apache-2.0 |
 | IDs and schedules | `ulid`; croner | Sortable IDs; cron with IANA time zones and clock changes | UUIDv7; cron-parser | MIT |
 | Operational logs | pino | Fast JSON lines on standard output, alongside the logger's records | None needed | MIT |
 | Console | React, Vite, TanStack Query and Router, react-jsonschema-form | A static single-page app, with forms generated from workflow and wait schemas | Any framework that builds to static files | MIT; react-jsonschema-form: Apache-2.0 |
-| First adapters | `@slack/web-api` and `@slack/socket-mode` for Slack, and discord.js, for chat; googleapis, the AWS S3 client, and `node:fs` for mounted NAS shares | v0 ships adapters for PostgreSQL, HTTP APIs, S3, Google Drive, mounted file systems, Anthropic and OpenAI-compatible models, and Slack | Others written against the adapter interfaces | Slack SDK: MIT. discord.js, googleapis, AWS: Apache-2.0 |
+| First adapters | `@slack/web-api` and `@slack/socket-mode` for Slack, and discord.js, for chat; googleapis and `node:fs` for mounted NAS shares | v0 ships adapters for PostgreSQL, HTTP APIs, Google Drive, mounted file systems, Anthropic and OpenAI-compatible models, and Slack | Others written against the adapter interfaces | Slack SDK: MIT. discord.js, googleapis: Apache-2.0 |
+| Secret store (milestone 7) | `@1password/sdk` 0.6.0 with a service account, in `@zelkovajs/secrets-op` (decision 0009) | It reads secrets with no added infrastructure and works on each 1Password plan | A 1Password Connect server, through `fetch` | MIT |
 | Browser automation (milestone 7) | Playwright, with `run-server` in the browser worker and its official Docker image | Playwright gives the scripts, `storageState` for sessions, and a server that the core reaches over WebSocket | Steel Browser as the worker, with its own sessions and live view; noVNC for the login view if the CDP screencast is not enough. Browserless is under SSPL or a commercial licence, so it is not a dependency. A spike compares the choices and confirms each licence | Playwright, Steel Browser: Apache-2.0. noVNC: MPL-2.0 |
 | Testing | Vitest with its SWC transform; PGlite, an embedded PostgreSQL, inside the testing module; Playwright for the console | Tests never connect to a database server, so they need nothing installed and cannot touch real data | Jest | Vitest, unplugin-swc: MIT. PGlite, Playwright, SWC: Apache-2.0 |
 | Repository and image | pnpm workspaces built with tsc; Changesets; the public npm registry under the @zelkovajs scope, from a GitHub Actions workflow with trusted publishing; a distroless Node.js image | One package per module, all on one version, and one image per application. tsc keeps the decorator metadata that injection reads, which bundlers built on esbuild, such as tsup, drop | Turborepo or Nx; GitHub Packages, which requires the GitHub owner's name as the scope | pnpm, Changesets: MIT. TypeScript: Apache-2.0. Distroless: Apache-2.0, with Debian packages inside under their own licences |
 
 **Licences.** Every library above allows use in commercial and proprietary software. In November 2026 the whole dependency tree was installed and scanned: 416 packages that ship in Zelkova and 85 build and test tools, all under MIT, Apache-2.0, BSD, ISC, or similar permissive licences, with no GPL or AGPL. Three things need care:
 
-- **DBOS's Enterprise package.** DBOS loads `@dbos-inc/dbos-enterprise`, which is proprietary, only when its configuration turns on auto-upgrade, sharding, suspending waits, external storage, workflow archiving, or a Conductor connection. Zelkova uses none of these, and a check in CI fails the build if the package appears in the lockfile.
-- **HashiCorp Vault.** Vault is under the Business Source License, which forbids only offering it as a product that competes with HashiCorp's. Zelkova never ships Vault; it calls a Vault server that someone already runs.
+- **DBOS's Enterprise package.** DBOS loads `@dbos-inc/dbos-enterprise`, which is proprietary, only when its configuration turns on auto-upgrade, sharding, suspending waits, external storage, workflow archiving, or a Conductor connection. Zelkova uses none of these. The licence check fails if the package appears in the lockfile.
+- **HashiCorp Vault.** Vault is under the Business Source License, which forbids only offering it as a product that competes with HashiCorp's. Zelkova never ships Vault. v0 has no Vault adapter. A later one calls a Vault server that someone already runs.
 - **The image.** The distroless base image holds Debian packages, some under LGPL or GPL. An image delivered to an organization carries those packages' licence notices.
 
-Apache-2.0 packages require their licence and NOTICE files to be kept wherever Zelkova is distributed, and a licence scanner in CI keeps a dependency with a restrictive licence from entering unnoticed.
+An Apache-2.0 package requires that each copy of Zelkova keeps its licence and NOTICE files. A licence check runs in the pre-push hook and in the release workflow. It stops a dependency with a restrictive licence before a merge and before a release.
 
-**Packaging.** Zelkova goes to the public npm registry under the `@zelkovajs` scope and the Apache-2.0 licence. One package, `@zelkovajs/core`, holds every module, the console and the testing module. Each integration with its own third-party dependency, such as an adapter or a model provider, is a separate package. It lists `@zelkovajs/core` as a peer dependency, so a project holds one copy of the core. A GitHub Actions workflow stages each release with trusted publishing, and a maintainer approves it with two-factor authentication; `docs/releasing.md` states the steps. All packages share one version, so a project never mixes them: milestone 1 is 0.1 and milestone 6 is 0.6, with snapshot versions in between for projects that follow closely. A project that uses Zelkova installs `@zelkovajs/core`, `@zelkovajs/cli`, and the adapters it needs. Its tests import `@zelkovajs/core/testing`. Because Zelkova injects dependencies by constructor type, that project compiles with TypeScript's `experimentalDecorators` and `emitDecoratorMetadata` settings, using tsc or SWC, and runs its tests through Vitest's SWC transform; tools built on esbuild drop the metadata injection reads, and Zelkova refuses to start without it.
+**Packaging.** Zelkova goes to the public npm registry under the `@zelkovajs` scope and the Apache-2.0 licence. One package, `@zelkovajs/core`, holds every module, the console and the testing module. Each integration with its own third-party dependency, such as an adapter or a model provider, is a separate package. It lists `@zelkovajs/core` as a peer dependency, so a project holds one copy of the core. A GitHub Actions workflow stages each release with trusted publishing. A maintainer approves it with two-factor authentication, and `docs/releasing.md` states the steps. All packages share one version, so a project never mixes them. Milestone 1 was 0.1, and the release after milestone 6 is the next minor version. Snapshot versions come in between for projects that follow closely. A project that uses Zelkova installs `@zelkovajs/core`, `@zelkovajs/cli`, and the adapters it needs. Its tests import `@zelkovajs/core/testing`. Zelkova injects dependencies by constructor type. So that project compiles with TypeScript's `experimentalDecorators` and `emitDecoratorMetadata` settings, with tsc or SWC. It runs its tests through Vitest's SWC transform. Tools built on esbuild drop the metadata that injection reads, and Zelkova refuses to start without it.
 
 **The run engine: build on DBOS Transact.** The hardest code in Zelkova is the engine that saves each step, queues runs, and resumes them after a crash. Temporal and Restate do this well but each need a server of their own, which breaks the one-process deployment. DBOS Transact does not: it is an open-source library, under the MIT license, which permits use inside commercial and proprietary software, and it keeps workflow and step state in the application's own PostgreSQL, with queues, crash recovery, code versions, and cancellation included. Zelkova builds its runs on it and keeps its own rules above it: who may answer a wait, permissions rechecked on resume, approvals, and everything in governance.
 
@@ -1187,9 +1205,9 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 **Builds.**
 
 - Intake: the scheduler with its policies for missed and overlapping runs; the chat session manager with proposals, confirmation, answers from text, and the outbox.
-- Governance: service accounts and their credentials, linking chat accounts, and user adapter registrations.
+- Governance: service accounts and their credentials, linking chat accounts, and chat service adapter registrations.
 - Users: the adapter kit and the Slack adapter.
-- Console: the Schedules and Adapters pages, and service accounts on the People page.
+- Console: the Schedules, Chat services and Adapters pages, and service accounts on the People page.
 
 **Leaves out.** Discord, budgets, restricted contexts, and production deployment.
 
@@ -1197,26 +1215,28 @@ Zelkova is built in vertical slices, not layer by layer. Each milestone is a sce
 
 ### 5. Safe with real data
 
-**Scenario.** The CRM context is restricted to a self-hosted model. A run that reads it and then asks a hosted model is refused. Alice's monthly model budget runs out and her next model call is refused, while Bob's runs go on. An administrator replaces the CRM password in the console without restarting anything. Administrators must sign in with a passkey or a second factor, and a stolen copy of the database reveals no secret.
+**Scenario.** The CRM context restricts its data to a self-hosted model. Zelkova refuses a run that reads it and then asks a hosted model. Alice's monthly model budget runs out, and Zelkova refuses her next model call. Bob's runs go on. Administrators must sign in with a passkey or a second factor. A stolen copy of the database reveals no data key and no run data.
 
 **Builds.**
 
-- Governance: restricted contexts and per-run model restriction, budgets and usage reports, managing secrets and replacing credentials while running, passkeys and two-factor sign-in required for administrators, and the rules for reading logs.
-- System store: the key services (Google Cloud KMS, AWS KMS, and Vault), `zelkova keys rewrap`, the refusal of the environment key in production, data key rotation, and retention.
-- Adapters: the OpenAI-compatible model adapter, the HTTP API adapter, and S3.
-- Console: the Secrets, Models, Logs, and Data contexts pages.
+- Governance: restricted contexts and per-run model restriction, budgets and usage reports, passkeys and two-factor sign-in required for administrators, and the read rules of the logs.
+- System store: the key provider as an adapter kind in `@zelkovajs/adapter-kit`, and Google Cloud KMS in `@zelkovajs/key-gcp-kms`. Also `zelkova keys rewrap`, the refusal of the environment key in production, data key rotation, and retention.
+- Adapters: the OpenAI-compatible model adapter and the HTTP API adapter.
+- Console: the Models, Logs, and Data contexts pages.
 
-**Leaves out.** More than one instance and deployment by an operator.
+**Leaves out.** More than one instance and deployment by an operator. AWS KMS, Vault transit and the S3 adapter come when somebody asks for them (Limitations and future work). The secret store work moves to milestone 7. On 2026-12-07 the user chose a secret store adapter outside Zelkova in place of the database secret store.
+
+**Settles.** Passkeys and two-factor sign-in in Better Auth (decision 0005). Google Cloud KMS as a key provider adapter (decision 0006). The OpenAI-compatible APIs for one model adapter (decision 0007).
 
 ### 6. Running for a customer
 
-**Scenario.** An operator deploys Zelkova for an organization in arrangement A: two instances in its cloud, a hosted PostgreSQL reached through a direct connection, the master key in a key service, and the office NAS reached through the organization's Tailscale network. One instance is killed during a run, and the other finishes it. A new version is rolled out with `zelkova migrate` and a rolling restart while runs are waiting for approval. The same application is then installed on another organization's office server in arrangement B.
+**Scenario.** An operator deploys Zelkova for an organization in arrangement A. The deployment has two instances in its cloud and a PostgreSQL server that the operator runs, reached through a direct connection. It keeps the master key in a key service, and it reaches the office NAS through the organization's Tailscale network. The operator kills one instance during a run, and the other instance finishes the run. The operator rolls out a new version with `zelkova migrate` and a rolling restart while runs wait for approval. The operator then installs the same application on the office server of another organization in arrangement B.
 
 **Builds.**
 
 - Runtime: instance heartbeats, recovery of lost instances, the sweeper, graceful shutdown, and upgrades while old and new instances run side by side.
 - Application: `zelkova check`, health and readiness checks, metrics, and the container image.
-- Operations: the procedures for deploying, backing up, and restoring in both arrangements; the Tailscale setup; licence checks in CI.
+- Operations: the procedures to deploy, back up and restore in both arrangements; the Tailscale setup; licence checks in the pre-push hook and the release workflow.
 - Console: the System page.
 
 **Leaves out.** Everything in Limitations and future work.
@@ -1238,6 +1258,8 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - Runtime: the re-login wait, and the session check that the check setting of a connection starts through the scheduler.
 - Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
 - Console: the login view.
+- Governance: the secret store adapter in `@zelkovajs/adapter-kit`, and 1Password in `@zelkovajs/secrets-op`. Also the swap of a connection credential after a change in the secret store, and the Secrets page. SPECS.md states them.
+- Governance: the `database` secret store, the default store (#712). The user decided on 2026-12-12 to bring back a store in the Zelkova database, so a small organization needs no secret service outside Zelkova. The values of v0.8.0 stay in their table, and the upgrade copies no value.
 
 **Leaves out.** A session for each person, a model that drives the browser, stealth and anti-bot bypass, a login view for Firefox and WebKit, a full browser profile directory (only `storageState`), and a pool of browser workers across hosts.
 
@@ -1253,6 +1275,9 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 - How the browser worker accepts connections only from the core.
 - How long a re-login wait lasts before it fails the run.
 - How the browser worker reaches a web app in the office network in arrangement A.
+- 1Password as the first secret store adapter (decision 0009). Its manual run against a real vault is still to do.
+
+Decision 0008 settles the first item and the item about the connections to the browser worker. It chooses plain `run-server`, the CDP screencast and a WebSocket. It also states how a step runs again after a re-login wait, and how a download leaves the worker.
 
 ## Limitations and future work
 
@@ -1261,7 +1286,9 @@ Zelkova v0 makes deliberate trade-offs to stay small. Each is listed here with t
 | Area | v0 limitation | Why |
 | --- | --- | --- |
 | Data access | Adapters reach every source with one connection credential; Zelkova's permissions are the only per-user check | Keeps identity small and lets scheduled runs work with nobody signed in |
-| Secrets | Secrets live encrypted in the system store | Small installations need no extra infrastructure |
+| Secrets | Secrets live encrypted in the system store. From milestone 7, this `database` store is the default, and 1Password is the only store outside Zelkova. An instance uses one store | Small installations need no extra infrastructure. Each store outside Zelkova is one more adapter to build and test against a real account |
+| Key services | Google Cloud KMS is the only key service. AWS KMS and Vault transit come when somebody asks for them | Each key service is one more adapter to build and test against a real account |
+| Storage adapters | No S3 adapter. It comes when somebody asks for it | No scenario of v0 needs it |
 | Tenancy | One organization per deployment | Each organization's data stays in a deployment of its own |
 | Hosting | An operator that holds both the database and the key store can read the organization's data; systems in the office are reached through Tailscale, a paid service the organization subscribes to | Most organizations have no IT staff to run Zelkova; keeping the key store lets them hold the operator out |
 | Execution | One process type serves requests and runs workflows; long runs occupy a run slot | One image to build, deploy, and reason about |

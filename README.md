@@ -72,6 +72,10 @@ All the packages share one version.
 | [`@zelkovajs/adapter-http`](packages/adapter-http) | The HTTP API database adapter: named, reviewed requests to a REST API |
 | [`@zelkovajs/adapter-gdrive`](packages/adapter-gdrive) | The Google Drive storage adapter: files in a shared drive |
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
+| [`@zelkovajs/model-openai`](packages/model-openai) | The OpenAI-compatible model adapter: OpenAI, Ollama, vLLM and other runtimes that copy the API |
+| [`@zelkovajs/key-gcp-kms`](packages/key-gcp-kms) | The Google Cloud KMS key provider: it keeps the master key in a Cloud KMS key |
+| [`@zelkovajs/secrets-op`](packages/secrets-op) | The 1Password secret store: it reads each secret from a 1Password vault |
+| [`@zelkovajs/adapter-kit`](packages/adapter-kit) | The kit of each adapter: the contracts in `@zelkovajs/adapter-kit/contracts`, and the library of a chat service adapter |
 
 `@zelkovajs/core` has these entry points:
 
@@ -79,28 +83,42 @@ All the packages share one version.
 | --- | --- |
 | `@zelkovajs/core` | What application code imports |
 | `@zelkovajs/core/testing` | The testing module and the conformance suites for adapters |
-| `@zelkovajs/core/contracts` | The interfaces for the authors of an adapter or a model adapter |
+| `@zelkovajs/core/contracts` | The shared types of the core, such as the response types of the `/v1` API |
 
 Each module of the core is a directory under `packages/core/src/`. For example, the
-system store is in `packages/core/src/store/`.
+system store is in `packages/core/src/store/`. An adapter imports its contracts from
+`@zelkovajs/adapter-kit/contracts`, not from the core.
 
 Most projects import only from `@zelkovajs/core`. `packages/core/README.md` shows an
 application module.
 
 ## Examples
 
-`examples/monthly-sales-report` is the example project of milestones 1 to 3. Its
+`examples/monthly-sales-report` is the example project of milestones 1 to 5. Its
 `monthly-sales-report` workflow reads a PostgreSQL table of sales, and a model writes
 the report. The model can look up a customer and ask for an invoice reminder, which the
 starter approves. A report approver approves the report, and then the run saves it as
-a file.
+a file. An administrator can schedule the report every night, and a person can ask for
+it in Slack. The CRM data goes only to a self-hosted model. An administrator can set a
+model budget for each person.
 
-`docs/milestones/1-first-run.md`, `docs/milestones/2-approval.md` and
-`docs/milestones/3-from-an-ai-assistant.md` state how to run the example by hand,
-against a real instance and a real model.
-`examples/monthly-sales-report/test/scenario.test.ts` runs the same scenarios as a
-test. `examples/monthly-sales-report/test/mcp-scenario.test.ts` runs the milestone 3
-scenario over MCP.
+These checklists state how to run the example by hand, against a real instance and a
+real model:
+
+- `docs/milestones/1-first-run.md`
+- `docs/milestones/2-approval.md`
+- `docs/milestones/3-from-an-ai-assistant.md`
+- `docs/milestones/4-every-night-and-from-slack.md`
+- `docs/milestones/5-safe-with-real-data.md`
+
+These tests in `examples/monthly-sales-report/test/` run the same scenarios:
+
+| Test | Milestones | Uses in place of a real service |
+| --- | --- | --- |
+| `scenario.test.ts` | 1, 2 and 3 | a model script and PGlite |
+| `mcp-scenario.test.ts` | 3, over MCP | a model script and PGlite |
+| `chat-scenario.test.ts` | 4 | a chat platform in memory, a model script and PGlite |
+| `safe-scenario.test.ts` | 5 | a fake KMS, a fake model runtime, a model script, a software passkey and PGlite |
 
 `examples/custom-console` is a console that the application builds itself. The setting
 `console.root` tells the web server to serve it in place of the built-in console. The

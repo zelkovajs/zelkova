@@ -5,7 +5,7 @@ import { ZelkovaError } from '../contracts/index.js';
 import type { AccountId, Clock, RunId, WaitId } from '../contracts/index.js';
 import type { AnswerRule } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
-import type { EncContext, SystemStore } from '../store/index.js';
+import type { Database, EncContext, SystemStore, Transaction } from '../store/index.js';
 
 import type { RunWaitsTable, WaitStatus } from './migrations.js';
 import type { RunRecords } from './records.js';
@@ -36,6 +36,9 @@ export interface NewWait {
   timeoutAtMs?: number;
 }
 
+/** The rule of a re-login wait, from the rule source in the transaction of the insert. */
+export type ReloginRule = (tx: Transaction<Database>) => Promise<AnswerRule | 'retry' | null>;
+
 /**
  * What step 2 of "Waits" reads. `expired` is an open wait whose `timeout_at` has passed.
  * For an open wait, `leftMs` is the time until `timeout_at`, or absent if the wait has
@@ -55,6 +58,13 @@ export interface WaitStore {
    * @returns the ID of the wait row.
    */
   open(wait: NewWait): Promise<WaitId>;
+  /**
+   * Step 1 of "Waits" for a re-login wait. In one transaction, it asks the rule and inserts
+   * the wait with the rule and `humanOnly`. A replay finds the row of the first execution
+   * and does not ask again.
+   * @returns the ID of the wait row; 'retry' or null, from the rule, when no wait opens.
+   */
+  openRelogin(wait: Omit<NewWait, 'answerableBy'>, rule: ReloginRule): Promise<WaitId | 'retry' | null>;
   /** The status of the wait, or `undefined` if the row does not exist. */
   status(waitId: WaitId): Promise<WaitStatus | undefined>;
   /** Step 2 of "Waits": the state of the wait at the time of the clock. */
@@ -78,7 +88,7 @@ export interface WaitStore {
 }
 
 export interface WaitStoreOptions {
-  store: Pick<SystemStore, 'db' | 'crypto'>;
+  store: Pick<SystemStore, 'db' | 'crypto' | 'transaction'>;
   records: RunRecords;
   logger: Pick<Logger, 'write'>;
   clock: Clock;
@@ -88,46 +98,64 @@ export function createWaitStore(options: WaitStoreOptions): WaitStore {
   const { store, records, logger, clock } = options;
   const { db, crypto } = store;
 
+  const idOf = async (on: Pick<SystemStore, 'db'>['db'] | Transaction<Database>, wait: Pick<NewWait, 'runId' | 'name'>): Promise<WaitId | undefined> =>
+    (await on.selectFrom('run_waits').select('id').where('run_id', '=', wait.runId).where('name', '=', wait.name).executeTakeFirst())?.id as
+      | WaitId
+      | undefined;
+
+  /** Inserts the wait as `open`. A second call for the same run and name keeps the first row. */
+  const insert = async (on: Pick<SystemStore, 'db'>['db'] | Transaction<Database>, wait: NewWait, meta: Record<string, boolean> = {}): Promise<WaitId> => {
+    const questionEnc = await crypto.encrypt(wait.question, waitEncContext('question_enc', wait.id));
+    const defaultEnc =
+      wait.defaultAnswer === undefined ? null : await crypto.encrypt(wait.defaultAnswer, waitEncContext('default_answer_enc', wait.id));
+    const inserted = await on
+      .insertInto('run_waits')
+      .values({
+        id: wait.id,
+        run_id: wait.runId,
+        name: wait.name,
+        status: 'open',
+        question_enc: questionEnc,
+        answer_schema: JSON.stringify(wait.answerSchema),
+        answerable_by: JSON.stringify(wait.answerableBy),
+        default_answer_enc: defaultEnc,
+        timeout_at: wait.timeoutAtMs === undefined ? null : new Date(wait.timeoutAtMs),
+        answer_enc: null,
+        answered_by: null,
+        answered_at: null,
+        delivered_at: null,
+      })
+      .onConflict((oc) => oc.columns(['run_id', 'name']).doNothing())
+      .returning('id')
+      .executeTakeFirst();
+    if (inserted === undefined) {
+      // A replay of the step after a crash finds the row of the first execution.
+      const existing = await idOf(on, wait);
+      if (existing === undefined) throw new ZelkovaError('internal', 'The wait does not exist.', { wait: wait.name });
+      return existing;
+    }
+    logger.write({ kind: 'wait', runId: wait.runId, name: wait.name, outcome: 'ok', meta: { event: 'opened', ...meta } });
+    return inserted.id as WaitId;
+  };
+
   return {
     async open(wait) {
-      const questionEnc = await crypto.encrypt(wait.question, waitEncContext('question_enc', wait.id));
-      const defaultEnc =
-        wait.defaultAnswer === undefined ? null : await crypto.encrypt(wait.defaultAnswer, waitEncContext('default_answer_enc', wait.id));
-      const inserted = await db
-        .insertInto('run_waits')
-        .values({
-          id: wait.id,
-          run_id: wait.runId,
-          name: wait.name,
-          status: 'open',
-          question_enc: questionEnc,
-          answer_schema: JSON.stringify(wait.answerSchema),
-          answerable_by: JSON.stringify(wait.answerableBy),
-          default_answer_enc: defaultEnc,
-          timeout_at: wait.timeoutAtMs === undefined ? null : new Date(wait.timeoutAtMs),
-          answer_enc: null,
-          answered_by: null,
-          answered_at: null,
-          delivered_at: null,
-        })
-        .onConflict((oc) => oc.columns(['run_id', 'name']).doNothing())
-        .returning('id')
-        .executeTakeFirst();
-      let id = inserted?.id as WaitId | undefined;
-      if (id === undefined) {
-        // A replay of the step after a crash finds the row of the first execution.
-        const existing = await db
-          .selectFrom('run_waits')
-          .select('id')
-          .where('run_id', '=', wait.runId)
-          .where('name', '=', wait.name)
-          .executeTakeFirstOrThrow();
-        id = existing.id as WaitId;
-      } else {
-        logger.write({ kind: 'wait', runId: wait.runId, name: wait.name, outcome: 'ok', meta: { event: 'opened' } });
-      }
+      const id = await insert(db, wait);
       await records.transition({ id: wait.runId, from: 'running', to: 'waiting' });
       return id;
+    },
+
+    async openRelogin(wait, rule) {
+      const opened = await store.transaction(async (tx) => {
+        const existing = await idOf(tx, wait);
+        if (existing !== undefined) return existing;
+        const answerableBy = await rule(tx);
+        if (answerableBy === null || answerableBy === 'retry') return answerableBy;
+        // A connection with no owner, or with a suspended owner, sends its waits to the administrators.
+        return insert(tx, { ...wait, answerableBy: { ...answerableBy, humanOnly: true } }, 'permission' in answerableBy ? { noOwner: true } : {});
+      });
+      if (opened !== null && opened !== 'retry') await records.transition({ id: wait.runId, from: 'running', to: 'waiting' });
+      return opened;
     },
 
     async status(waitId) {

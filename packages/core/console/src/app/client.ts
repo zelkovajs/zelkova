@@ -1,8 +1,10 @@
 import { MutationCache, QueryCache, QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { ApiError, createApiClient } from './api.js';
-import type { ClientGrantList, LinkedIdentityList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
+import type { BrowserConnectionList, ClientGrantList, LinkedIdentityList, LogKind, Me, RunPage, RunStatus, RunView, StartableWorkflow } from './api.js';
 import { isUnauthenticated } from './errors.js';
+import type { AccountId } from '../../../src/contracts/ids.js';
+import type { AdminAccount, AdminAccountPage } from '../../../src/contracts/views.js';
 
 /** The one API client of the console. */
 export const api = createApiClient({ fetch: (input, init) => globalThis.fetch(input, init) });
@@ -54,8 +56,16 @@ export const workflowsQuery = queryOptions({
   refetchInterval: LIST_REFRESH_MS,
 });
 
-export function runsPath(limit: number, cursor?: string): string {
+/**
+ * The runs that `GET /v1/runs` lists: the own runs, the runs of each account, or the
+ * runs of one account by its ID. The last two need `zelkova:runs-all`.
+ */
+export type RunScope = 'mine' | 'all' | AccountId;
+
+export function runsPath(limit: number, cursor?: string, scope: RunScope = 'mine'): string {
   const query = new URLSearchParams({ limit: String(limit) });
+  if (scope === 'all') query.set('all', 'true');
+  else if (scope !== 'mine') query.set('account', scope);
   if (cursor !== undefined) query.set('cursor', cursor);
   return `/v1/runs?${query.toString()}`;
 }
@@ -115,6 +125,7 @@ export interface LogFilters {
   kind?: LogKind;
   account?: string;
   run?: string;
+  workflow?: string;
   since?: string;
   until?: string;
 }
@@ -122,7 +133,7 @@ export interface LogFilters {
 /** The path of `GET /v1/admin/logs` with the filters, the page size and the cursor. */
 export function logsPath(filters: LogFilters, limit: number, cursor?: string): string {
   const query = new URLSearchParams();
-  for (const name of ['kind', 'account', 'run', 'since', 'until'] as const) {
+  for (const name of ['kind', 'account', 'run', 'workflow', 'since', 'until'] as const) {
     const value = filters[name];
     if (value !== undefined && value !== '') query.set(name, value);
   }
@@ -148,8 +159,28 @@ export function accountsPath(kind: 'person' | 'service', limit: number, cursor?:
   return `/v1/admin/accounts?${query.toString()}`;
 }
 
+/** Each account of the instance: the service accounts first, then the people. It needs `zelkova:accounts`. */
+export async function allAccounts(signal: AbortSignal): Promise<AdminAccount[]> {
+  const items: AdminAccount[] = [];
+  for (const kind of ['service', 'person'] as const) {
+    let cursor: string | undefined;
+    do {
+      const page = await api.request<AdminAccountPage>(accountsPath(kind, 200, cursor), { signal });
+      items.push(...page.items);
+      cursor = page.next;
+    } while (cursor !== undefined);
+  }
+  return items;
+}
+
+/** The display name of an account, with the service name or the email. */
+export function accountLabel(account: AdminAccount): string {
+  const detail = account.kind === 'service' ? account.serviceName : account.email;
+  return detail === null ? account.displayName : `${account.displayName} (${detail})`;
+}
+
 /** The path of one account under `/v1/admin/accounts`, with an optional action, for example `suspend`. */
-export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation' | 'credentials' | 'links'): string {
+export function accountPath(id: string, action?: 'suspend' | 'reactivate' | 'invitation' | 'credentials' | 'links' | 'system-role'): string {
   const base = `/v1/admin/accounts/${encodeURIComponent(id)}`;
   return action === undefined ? base : `${base}/${action}`;
 }
@@ -167,6 +198,13 @@ export function credentialPath(id: string): string {
 /** The path of `DELETE /v1/admin/links/<id>`: an administrator removes the link of a chat account. */
 export function adminLinkPath(id: string): string {
   return `/v1/admin/links/${encodeURIComponent(id)}`;
+}
+
+/** The path of `GET /v1/admin/link-blocks` with the page size and the cursor. */
+export function linkBlockPagePath(limit: number, cursor?: string): string {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor !== undefined) query.set('cursor', cursor);
+  return `/v1/admin/link-blocks?${query.toString()}`;
 }
 
 /** The path of `DELETE /v1/admin/link-blocks` with the chat account of the block. */
@@ -211,9 +249,43 @@ export function linksPath(id?: string): string {
   return id === undefined ? '/v1/me/links' : `/v1/me/links/${encodeURIComponent(id)}`;
 }
 
+/** The path of `POST /v1/me/links/callback`: the end of a link from Zelkova. */
+export const LINK_CALLBACK_API_PATH = '/v1/me/links/callback';
+
 /** The chat accounts that are linked to the person, the newest first. */
 export const linksQuery = queryOptions({
   queryKey: ['me-links'],
   queryFn: async ({ signal }) => (await api.request<LinkedIdentityList>(linksPath(), { signal })).items,
+  refetchInterval: LIST_REFRESH_MS,
+});
+
+/** The path of `/v1/browser-connections`, of one connection, and of its `session` or `upload-codes` route. */
+export function browserConnectionsPath(name?: string, action?: 'session' | 'upload-codes'): string {
+  if (name === undefined) return '/v1/browser-connections';
+  const base = `/v1/browser-connections/${encodeURIComponent(name)}`;
+  return action === undefined ? base : `${base}/${action}`;
+}
+
+/** The path of the login view of a browser connection (#417). */
+export function loginViewPath(name: string): string {
+  return `/connections/${encodeURIComponent(name)}/login`;
+}
+
+/** The `ws:` or `wss:` URL of the login view WebSocket on the origin of the page, with the viewport. */
+export function loginViewSocketUrl(name: string, viewport: { width: number; height: number }, page: string): string {
+  const url = new URL(`${browserConnectionsPath(name)}/login-view`, page);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.search = new URLSearchParams({ width: String(viewport.width), height: String(viewport.height) }).toString();
+  return url.toString();
+}
+
+/**
+ * The browser connections that the person owns, or each connection for `zelkova:adapters`.
+ * The sidebar, the Inbox and the Connections page share this query. An application with
+ * no browser module answers `404`.
+ */
+export const browserConnectionsQuery = queryOptions({
+  queryKey: ['browser-connections'],
+  queryFn: async ({ signal }) => (await api.request<BrowserConnectionList>(browserConnectionsPath(), { signal })).items,
   refetchInterval: LIST_REFRESH_MS,
 });

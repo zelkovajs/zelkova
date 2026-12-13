@@ -2,6 +2,7 @@ import { ZelkovaError, hasIdPrefix, isErrorCode, standardOutput, writeLine } fro
 import type { AccountId, CancelReason, Caller, Clock, OutputLine, RunId, WaitId } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
+import { LOST, unlessLost } from '../store/index.js';
 import type { SystemStore } from '../store/index.js';
 
 import { RUN_STATUSES } from './migrations.js';
@@ -9,8 +10,10 @@ import type { RunStatus } from './migrations.js';
 import { FINISHED_STATUSES } from './records.js';
 import type { RunRecords, RunRow } from './records.js';
 import type { EngineStep } from './executor.js';
+import { readRunStats } from './stats.js';
 import { stepViews } from './steps.js';
 import type { RunView, Runs } from './types.js';
+import { loginViewUrl, reloginConnection } from './relogins.js';
 import { answerRuleOf, checkAnswer, waitEncContext, waitTopic } from './waits.js';
 import type { WaitRow } from './waits.js';
 
@@ -52,6 +55,10 @@ export interface RunServiceOptions {
   cancel?(runId: RunId): Promise<void>;
   /** How long a run stays after it ends, in milliseconds. A cancel sets `purge_after` from it. */
   retentionMs(row: RunRow): number;
+  /** `runtime.instanceTimeout` in milliseconds. `runs.stats` marks an instance lost after it. */
+  instanceTimeoutMs: number;
+  /** `server.publicUrl` with no trailing slash, for the link of a re-login wait. */
+  publicUrl?: string;
   /** Writes the `wait` entry of each answer. The default writes nothing. */
   logger?: Pick<Logger, 'write'>;
   /** Receives each line for standard output. The default writes to standard output. */
@@ -72,14 +79,26 @@ export async function viewOf(records: RunRecords, row: RunRow, full: boolean): P
     createdAt: row.created_at.toISOString(),
     startedAt: row.started_at?.toISOString() ?? null,
     finishedAt: row.finished_at?.toISOString() ?? null,
+    // Model names only, which are not organization data. So each caller who may read the run sees them.
+    restrictedModels: row.restricted_models,
+    // Context names come from the code, so they are not organization data either.
+    restrictedContexts: row.restricted_contexts,
   };
-  if (full && row.result_enc !== null) view.result = await records.result(row);
+  // SPECS.md, section System store, part "A lost master key": a lost value does not fail the view.
+  const lost: NonNullable<RunView['lost']> = [];
+  if (full && row.result_enc !== null) {
+    const result = await unlessLost(records.result(row));
+    if (result === LOST) lost.push('result');
+    else view.result = result;
+  }
   if (row.error_code !== null && isErrorCode(row.error_code) && full) {
     // The message of an `internal` error describes a bug. The core contracts never show it to a caller.
-    const message = row.error_code === 'internal' ? INTERNAL_MESSAGE : ((await records.errorMessage(row)) ?? '');
-    view.error = { code: row.error_code, step: row.error_step, message };
+    const message = row.error_code === 'internal' ? INTERNAL_MESSAGE : await unlessLost(records.errorMessage(row));
+    if (message === LOST) lost.push('error.message');
+    view.error = { code: row.error_code, step: row.error_step, message: message === LOST ? '' : (message ?? '') };
   }
   if (row.cancel_reason !== null) view.cancelReason = row.cancel_reason;
+  if (lost.length > 0) view.lost = lost;
   return view;
 }
 
@@ -94,6 +113,12 @@ export interface RunService extends Runs {
    * @returns the number of runs that this call cancelled.
    */
   cancelAccount(accountId: AccountId, reason: string): Promise<number>;
+  /**
+   * Cancels the run of the row with the reason, as `runs.cancel` does, with no check of
+   * the caller. Sweeper task 4 calls it.
+   * @returns true if this call cancelled the run.
+   */
+  cancelRun(row: RunRow, reason: string): Promise<boolean>;
 }
 
 /** The run service of SPECS.md, section "Router and runs": reads, lists, answers, cancels and settles runs. */
@@ -156,14 +181,19 @@ export function createRunService(options: RunServiceOptions): RunService {
     const view = await viewOf(records, sight.row, sight.full);
     if (sight.wait !== undefined) {
       const wait = sight.wait;
+      // A lost question (#710) does not fail the view, the waiting list or the inbox. The person can still answer.
+      const question = await unlessLost(crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id)));
+      if (question === LOST) view.lost = [...(view.lost ?? []), 'wait.question'];
       view.wait = {
         id: wait.id as WaitId,
         name: wait.name,
-        question: await crypto.decrypt<string>(wait.question_enc, waitEncContext('question_enc', wait.id)),
+        question: question === LOST ? '' : question,
         answerSchema: wait.answer_schema,
         timeoutAt: wait.timeout_at?.toISOString() ?? null,
         mayAnswer: sight.mayAnswer,
       };
+      const connection = reloginConnection(wait.name);
+      if (connection !== undefined) view.wait.relogin = { connection, loginViewUrl: loginViewUrl(options.publicUrl ?? '', connection) };
     }
     return view;
   };
@@ -183,6 +213,7 @@ export function createRunService(options: RunServiceOptions): RunService {
       if (FINISHED_STATUSES.includes(row.status)) return { row, cancelled: false };
       const changed = await records.transition({
         id: row.id as RunId,
+        workflow: row.workflow,
         from: row.status,
         to: 'cancelled',
         cancelReason: reason,
@@ -276,7 +307,14 @@ export function createRunService(options: RunServiceOptions): RunService {
       const rows = await select.orderBy('id', 'desc').limit(limit + 1).execute();
 
       const page = rows.slice(0, limit);
-      const items = await Promise.all(page.map((row) => viewOf(records, row, true)));
+      // Only the queries that need zelkova:runs-all name the starter of each run (#708).
+      const admin = query.all === true || query.account !== undefined;
+      const items = await Promise.all(
+        page.map(async (row) => {
+          const view = await viewOf(records, row, true);
+          return admin ? { ...view, accountId: row.caller_account_id as AccountId } : view;
+        }),
+      );
       const last = page[page.length - 1];
       return rows.length > limit && last !== undefined ? { items, next: encodeCursor(last.id) } : { items };
     },
@@ -293,6 +331,14 @@ export function createRunService(options: RunServiceOptions): RunService {
       // Step 2: the rule of the wait.
       if (!(await mayAnswer(caller, row, wait))) {
         throw new ZelkovaError('permission_denied', 'The caller may not answer this wait.', { runId: id, waitId });
+      }
+      // Only a saved session ends a re-login wait, so a form or a chat answer cannot end it.
+      if (reloginConnection(wait.name) !== undefined) {
+        throw new ZelkovaError('invalid_input', 'This wait ends when a person logs in to the connection again.', {
+          runId: id,
+          waitId,
+          reason: 'login_required',
+        });
       }
       // Step 3: the stored JSON Schema.
       const value = answer.value;
@@ -320,6 +366,7 @@ export function createRunService(options: RunServiceOptions): RunService {
       options.logger?.write({
         kind: 'wait',
         runId: row.id as RunId,
+        workflow: row.workflow,
         accountId: row.caller_account_id as AccountId,
         name: wait.name,
         outcome: 'ok',
@@ -374,6 +421,8 @@ export function createRunService(options: RunServiceOptions): RunService {
       return count;
     },
 
+    cancelRun: async (row, reason) => (await cancelRow(row, reason)).cancelled,
+
     async settle(caller, id, ms, known) {
       if (!Number.isFinite(ms) || ms < 0) {
         throw new ZelkovaError('invalid_input', 'The settle time must be 0 or more milliseconds.', { field: 'ms' });
@@ -414,6 +463,11 @@ export function createRunService(options: RunServiceOptions): RunService {
       }
       const engineSteps = (await options.steps?.(row.id as RunId)) ?? [];
       return stepViews(crypto, row, engineSteps);
+    },
+
+    async stats(caller) {
+      await access.require(caller, [RUNS_ALL], { attempt: 'runs.stats' });
+      return readRunStats(store, clock, options.instanceTimeoutMs);
     },
 
     onChange(listener) {

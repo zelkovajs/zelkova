@@ -1,17 +1,19 @@
 import { ZelkovaError, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
+import { loadKeyProvider } from './key-provider.js';
+import { readSecretStore } from './secret-store.js';
 import { envMasterKeyProvider } from './master-key.js';
 import type { MasterKeyProvider } from './types.js';
 
-/**
- * The `store` section of `zelkova.config.ts`. `store.dataKeyRotation` belongs to a
- * later milestone, so this version does not read it.
- */
+/** The `store` section of `zelkova.config.ts`. */
 export interface StoreSettingsInput {
   pool?: { max?: number };
   statementTimeout?: Duration;
-  secretCacheTtl?: Duration;
+  /** The time between two checks of the revision of the secret store. At least `5m`. */
+  secretCheckInterval?: Duration;
+  /** The age of the active data key that makes an instance rotate it. */
+  dataKeyRotation?: Duration;
   /** The settings of the retention job. */
   retention?: { interval?: Duration; batchSize?: number; maxRuntime?: Duration };
 }
@@ -20,7 +22,10 @@ export interface StoreSettingsInput {
 export interface StoreSettings {
   poolMax: number;
   statementTimeoutMs: number;
-  secretCacheTtlMs: number;
+  /** The time between two checks of the revision of the secret store. */
+  secretCheckIntervalMs: number;
+  /** The age of the active data key that makes an instance rotate it. */
+  dataKeyRotationMs: number;
   /** The time between two runs of the retention job. */
   retentionIntervalMs: number;
   /** The number of rows that the retention job deletes in one batch. */
@@ -32,7 +37,8 @@ export interface StoreSettings {
 export const STORE_SETTING_DEFAULTS = {
   pool: { max: 20 },
   statementTimeout: '30s',
-  secretCacheTtl: '60s',
+  secretCheckInterval: '15m',
+  dataKeyRotation: '30d',
   retention: { interval: '10m', batchSize: 1000, maxRuntime: '5m' },
 } as const satisfies StoreSettingsInput;
 
@@ -62,14 +68,28 @@ export function resolveStoreSettings(input: StoreSettingsInput = {}): StoreSetti
   return {
     poolMax,
     statementTimeoutMs: parseSetting('store.statementTimeout', input.statementTimeout ?? STORE_SETTING_DEFAULTS.statementTimeout),
-    secretCacheTtlMs: parseSetting('store.secretCacheTtl', input.secretCacheTtl ?? STORE_SETTING_DEFAULTS.secretCacheTtl),
+    secretCheckIntervalMs: parseCheckInterval(input.secretCheckInterval ?? STORE_SETTING_DEFAULTS.secretCheckInterval),
+    dataKeyRotationMs: parsePositiveSetting('store.dataKeyRotation', input.dataKeyRotation ?? STORE_SETTING_DEFAULTS.dataKeyRotation),
     retentionIntervalMs: parsePositiveSetting('store.retention.interval', retention.interval),
     retentionBatchSize: retention.batchSize,
     retentionMaxRuntimeMs: parsePositiveSetting('store.retention.maxRuntime', retention.maxRuntime),
   };
 }
 
-/** Parses a duration that must be longer than zero. A zero interval makes the job run without a pause. */
+/** The shortest `store.secretCheckInterval`. Each check of each instance counts against the rate limits of the secret store. */
+const MIN_SECRET_CHECK_INTERVAL_MS = 5 * 60_000;
+
+function parseCheckInterval(value: string): number {
+  const ms = parseSetting('store.secretCheckInterval', value);
+  if (ms < MIN_SECRET_CHECK_INTERVAL_MS) {
+    throw new ZelkovaError('invalid_input', 'The setting store.secretCheckInterval must be 5m or longer.', {
+      setting: 'store.secretCheckInterval',
+    });
+  }
+  return ms;
+}
+
+/** Parses a duration that must be longer than zero. A zero interval makes a job run without a pause. */
 function parsePositiveSetting(setting: string, value: string): number {
   const ms = parseSetting(setting, value);
   if (ms <= 0) {
@@ -91,8 +111,6 @@ export interface StoreEnvironment {
   databaseUrl: string;
   masterKeyProvider: MasterKeyProvider;
 }
-
-const PROVIDERS_OF_LATER_MILESTONES = new Set(['aws-kms', 'gcp-kms', 'vault-transit']);
 
 /**
  * Refuses the `env` master key provider when `NODE_ENV` is `production`. `setting`
@@ -117,36 +135,44 @@ export function assertMasterKeyProviderAllowed(
 type Env = Readonly<Record<string, string | undefined>>;
 
 /**
- * Reads `ZELKOVA_DATABASE_URL` and the master key settings from the environment.
- * The function connects to nothing.
+ * Reads `ZELKOVA_DATABASE_URL` and the master key settings from the environment. For
+ * a provider other than `env`, it imports the package of the provider from the project
+ * in `cwd`. The function connects to nothing.
  * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
  */
-export function readStoreEnvironment(env: Env = process.env): StoreEnvironment {
-  return { databaseUrl: readDatabaseUrl(env), masterKeyProvider: readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY') };
+export async function readStoreEnvironment(env: Env = process.env, cwd = process.cwd()): Promise<StoreEnvironment> {
+  const databaseUrl = readDatabaseUrl(env);
+  return { databaseUrl, masterKeyProvider: await readMasterKeyProvider(env, 'ZELKOVA_MASTER_KEY', cwd) };
 }
 
-const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF'];
+const BOOTSTRAP_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF', 'ZELKOVA_SECRET_STORE'];
+
+/** True if one bootstrap variable is set. `zelkova check` then reads each bootstrap variable. */
+export function readsBootstrapVariables(env: Env = process.env): boolean {
+  return BOOTSTRAP_VARIABLES.some((name) => isSet(env, name));
+}
 
 /**
  * The checks of `zelkova check` on the bootstrap variables. They use the rules of
  * `readStoreEnvironment`, and they connect to nothing. If no bootstrap variable is set,
  * the checks give no problem. So CI needs no database URL and no master key. If one
  * bootstrap variable is set, the checks read the database URL and the master key
- * settings as startup reads them. A missing variable then gives a problem.
+ * settings and the secret store as startup reads them. A missing variable then gives a problem.
  * @returns each problem, or an empty list.
  */
-export function checkStoreEnvironment(env: Env = process.env): string[] {
-  if (!BOOTSTRAP_VARIABLES.some((name) => isSet(env, name))) return [];
+export async function checkStoreEnvironment(env: Env = process.env, cwd = process.cwd()): Promise<string[]> {
+  if (!readsBootstrapVariables(env)) return [];
   const problems: string[] = [];
-  const attempt = (read: (env: Env) => unknown): void => {
+  const attempt = async (read: (env: Env) => unknown): Promise<void> => {
     try {
-      read(env);
+      await read(env);
     } catch (error) {
       problems.push((error as Error).message);
     }
   };
-  attempt(readDatabaseUrl);
-  attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY'));
+  await attempt(readDatabaseUrl);
+  await attempt((e) => readMasterKeyProvider(e, 'ZELKOVA_MASTER_KEY', cwd));
+  await attempt((e) => readSecretStore(e, cwd));
   return problems;
 }
 
@@ -165,7 +191,7 @@ const SOCKET_URL_FORM = 'postgresql://<user>@localhost/<database>?host=/var/run/
  * gives this URL to DBOS, and DBOS refuses a URL that breaks them. A Unix socket goes in
  * the `host` parameter: `postgresql://<user>@localhost/<database>?host=/var/run/postgresql`.
  */
-function readDatabaseUrl(env: Env): string {
+export function readDatabaseUrl(env: Env): string {
   const databaseUrl = env['ZELKOVA_DATABASE_URL'];
   if (databaseUrl === undefined || databaseUrl === '') {
     throw missing('ZELKOVA_DATABASE_URL');
@@ -207,34 +233,24 @@ function readDatabaseUrl(env: Env): string {
 /**
  * Reads the new master key of `zelkova keys rewrap` from `ZELKOVA_NEW_MASTER_KEY_PROVIDER`,
  * `ZELKOVA_NEW_MASTER_KEY` and `ZELKOVA_NEW_MASTER_KEY_REF`. These variables have the
- * rules of the master key settings.
+ * rules of the master key settings, and the same loader.
  * @throws {ZelkovaError} with the code `invalid_input`. The message names the setting.
  */
-export function readNewMasterKeyProvider(env: Env = process.env): MasterKeyProvider {
-  return readMasterKeyProvider(env, 'ZELKOVA_NEW_MASTER_KEY');
+export async function readNewMasterKeyProvider(env: Env = process.env, cwd = process.cwd()): Promise<MasterKeyProvider> {
+  return readMasterKeyProvider(env, 'ZELKOVA_NEW_MASTER_KEY', cwd);
 }
 
 /**
- * Reads `<prefix>_PROVIDER` and `<prefix>`. The providers of later milestones will read
- * `<prefix>_REF` as well.
+ * Reads `<prefix>_PROVIDER`. The `env` provider reads `<prefix>`. Each other provider
+ * comes from its package in the project in `cwd`, and reads `<prefix>_REF`.
  */
-function readMasterKeyProvider(env: Env, prefix: string): MasterKeyProvider {
+async function readMasterKeyProvider(env: Env, prefix: string, cwd: string): Promise<MasterKeyProvider> {
   const providerSetting = `${prefix}_PROVIDER`;
   const providerId = env[providerSetting] || 'env';
   assertMasterKeyProviderAllowed(providerId, env['NODE_ENV'], providerSetting);
-  if (PROVIDERS_OF_LATER_MILESTONES.has(providerId)) {
-    throw new ZelkovaError(
-      'invalid_input',
-      `${providerSetting} "${providerId}" is not available in this version of Zelkova.`,
-      { setting: providerSetting },
-    );
-  }
   if (providerId !== 'env') {
-    throw new ZelkovaError(
-      'invalid_input',
-      `${providerSetting} "${providerId}" is not known. Use env, aws-kms, gcp-kms or vault-transit.`,
-      { setting: providerSetting },
-    );
+    const refSetting = `${prefix}_REF`;
+    return loadKeyProvider({ id: providerId, setting: providerSetting, refSetting, keyRef: env[refSetting], cwd });
   }
   const encoded = env[prefix];
   if (encoded === undefined || encoded === '') {

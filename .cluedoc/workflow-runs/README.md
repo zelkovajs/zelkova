@@ -6,7 +6,11 @@ sources:
   - packages/core/src/contracts/errors.ts
   - docs/decisions/0001-dbos-on-pglite.md
   - docs/decisions/0002-dbos-cancel-and-resume.md
+  - docs/decisions/0008-browser-worker-and-login-view.md  # check 8: a step that runs again after a re-login wait
   - trials/0001-dbos-on-pglite/
+  - docs/decisions/0011-several-instances.md  # a crash, a shutdown, a rolling upgrade and two migrate commands on several instances
+  - trials/0011-several-instances/
+  - packages/core/test/instances-postgres.test.ts  # the opt-in test of milestone 6 (#618)
   - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"
 ---
 
@@ -53,6 +57,7 @@ A workflow is a class with a name, a description, a version, an input schema and
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — supplies the tool caller of each run.
 - [Web server](../web-server/README.md) — sends each start request to the router, and reads runs through the run service.
 - [LLM provider](../llm-provider/README.md) — sends each model turn. The tool loop saves each turn as a sub-step of the run, through the run hooks.
+- [Browser connections](../browser-connections/README.md) — gives the rule of each re-login wait, and ends the waits when a person saves a session.
 
 ## Description
 
@@ -86,7 +91,7 @@ flowchart TD
 ```
 
 - The record stores the key and an HMAC-SHA256 of the workflow name and the parsed input. The order of the keys in the input has no effect on the HMAC.
-- The HMAC key is the stored secret `runtime.idempotency-key`, kind internal, 32 random bytes. The upgrade hook of the migrate command creates it once, and later migrates keep it.
+- The HMAC key is the internal key `runtime.idempotency-key`, 32 random bytes. The upgrade hook of the migrate command creates it once, and later migrates keep it.
 - A repeated key does not enqueue the run again, and it gives back its place in the start rate.
 - The scheduler, the chat manager and the console use the key to prevent a second run.
 
@@ -140,8 +145,8 @@ sequenceDiagram
 - **Non-retryable errors.** Workflow code can throw a non-retryable error to stop the retries of a step.
 - **Tools that must never repeat.** Before a `repeatSafe: false` tool runs, `RunHooks.markUnsafe` inserts a row for the run and the step into `run_unsafe_calls`. The row commits before the handler starts. A step that started such a tool does not retry, whatever its error, and the run fails with "non_retryable". If the row exists already, an earlier attempt started the tool. The tool does not run again, and the run fails with "non_retryable" and the step name.
 - **Metrics.** Each retry adds 1 to the step retry metric of the workflow. Each finished run adds 1 to the metric of its outcome. A replay does not count a retry again, because the count happens inside the saved attempt.
-- **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it.
-- **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once.
+- **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it. The step retries a step timeout. It does not retry a timeout from an adapter call, because that call already waited its full limit. An HTTP 408 reply is not a timeout. The server stopped the request early, so the HTTP API, Google Drive and model adapters map it to "source unavailable". The step retries it.
+- **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once, across all instances. On each instance, the queue of such a workflow takes the lower of the two limits. The engine refuses a limit per instance above the limit across instances (#678).
 - **Results.** A step result must be JSON and 4 MiB or less by default. The engine saves only ciphertext and safe metadata.
 
 ### Waits
@@ -184,6 +189,34 @@ sequenceDiagram
 - **Permissions.** The run continues with the permissions of its starter, not of the person who answered.
 - **Real DBOS.** The unit tests run the wait on a fake DBOS. The opt-in test `waits-postgres.test.ts` runs it on the real DBOS and a local PostgreSQL server. It covers the place in `runtime.maxRunning`, the answer, a restart during a wait, and the upgrade cancel of `zelkova migrate`.
 
+### Re-login waits
+
+A browser adapter fails its session check with "source_unavailable", the reason `credential_rejected` and the name of the connection. That failure does not use a retry of the step. The step loop opens a re-login wait outside the attempt, and runs the step again after the login.
+
+```mermaid
+sequenceDiagram
+    participant W as Step loop
+    participant B as Rule source (browser module)
+    participant T as run_waits
+    participant P as Person
+    W->>W: attempt n fails: credential_rejected, connection
+    W->>T: step $wait:relogin:<connection>:<k>#open, in one transaction
+    T->>B: the rule, with the session version of the error
+    B-->>T: owner, administrators, 'retry' or null
+    P->>B: save a session
+    B->>T: relogins.answer in the transaction of the save
+    B->>W: relogins.wake after the commit
+    W->>W: attempt n + 1, not counted as a retry
+```
+
+- **Conditions.** The step opens the wait only under three conditions. The rule source gives a rule. The attempt started no `repeatSafe: false` tool. The step opened fewer than 3 such waits. A `'retry'` result runs the next attempt at once, and counts as a re-login too.
+- **Retry count.** The retry policy uses the attempt number minus the re-logins of the step. The backoff, the `retry` field of the step entry and the retry metric use it too.
+- **Name.** The wait has the name `relogin:<connection>:<k>`. `k` counts the re-login waits of the run in the order of the code, so a replay gives the same names. `ctx.waitForInput` refuses a name with the prefix `relogin:` with "invalid_input".
+- **Wait.** The question is "Log in to <connection> again." with the link `<publicUrl>/connections/<name>/login`. The answer schema is an empty object. The timeout is `runtime.defaultWaitTimeout`, with no default answer, so a timeout fails the run with "timeout".
+- **Answer.** `runs.answer` refuses a re-login wait with "invalid_input" and the reason `login_required`. Only a saved session ends it.
+- **View.** `RunView.wait.relogin` holds the connection and the link of the login view.
+- **Replay.** The open step finds the row of an earlier execution before it asks the rule source again.
+
 ### Cancellation
 
 The starter, or an administrator in a session with `zelkova:runs-all`, cancels a run with `runs.cancel`. A caller who may answer the wait sees the run, but gets "permission_denied". Each other caller gets "not_found". The default reason is `user` for the starter and `admin` for an administrator.
@@ -207,8 +240,10 @@ sequenceDiagram
 - **Signal.** Each instance gets the notification. The instance that executes the run aborts `ctx.signal`, so a step in progress can stop early.
 - **No later step.** After the abort, no later step or wait starts, and the wrapper saves no finish. If the engine stops the run first, the wrapper reads the record, and the run stays `cancelled`.
 - **Late resume.** Each start of the wrapper reads the record first. A `cancelled` run ends at once, so a late message or a recovery cannot revive it.
+- **Engine status.** The wrapper can end a cancelled run before the engine cancel arrives. When the wrapper ends and the record is `cancelled`, the workflow cancels itself on DBOS. So the engine workflow ends "cancelled", never "succeeded" (#679).
 - **Suspension.** When identity emits `account.suspended`, the application calls `runtime.cancelRunsOf`. It cancels each unfinished run of the account with the reason `account-suspended`.
-- **Not yet.** The cancel of the scheduled runs of a suspended service account arrives in milestone 4. Sweeper task 4, which cancels old runs while old and new instances run side by side, arrives in milestone 6.
+- **Not yet.** The cancel of the scheduled runs of a suspended service account arrives in milestone 4.
+- **Rolling restart.** Sweeper task 4 cancels the runs of old versions while old and new instances run side by side. The section on the sweeper states the rule.
 
 ### Upgrades
 
@@ -261,7 +296,7 @@ sequenceDiagram
     loop every runtime.heartbeat
         A->>T: last_seen_at = now()
     end
-    A->>T: stopped_at at shutdown, after runtime.shutdownGrace
+    A->>T: stopped_at at shutdown, after the drain
     Note over A: or A stops without a shutdown, and last_seen_at gets old
     B->>T: find stopped or lost instances without recovered_at
     B->>B: try the lock zelkova.recover.A, else skip A
@@ -271,22 +306,59 @@ sequenceDiagram
     D->>B: a live instance runs each run from its saved steps
 ```
 
-- **Heartbeat.** Each instance writes its row in `instances` at startup and every `runtime.heartbeat` (10 seconds by default). The row and the checks use the time of the database. Each write also sets `running`, the places of the instance limit in use, and `logger`, the health of the logger. The console System page will read these two columns.
+- **Heartbeat.** Each instance writes its row in `instances` at startup and every `runtime.heartbeat` (10 seconds by default). The row and the checks use the time of the database. Each write also sets `running`, the places of the instance limit in use, and `logger`, the health of the logger. The console System page reads these two columns through `runs.stats()`.
 - **Lost.** An instance without `stopped_at` is lost when its last heartbeat is older than `runtime.instanceTimeout` (60 seconds by default). This value must be at least three heartbeats.
-- **Stopped.** At shutdown, the runtime stops the sweeper and the heartbeat. Then DBOS gets `runtime.shutdownGrace` (30 seconds by default) for its runs. After that, the runtime sets `stopped_at`. If the platform stops the process first, the instance becomes lost instead.
+- **Stopped.** At shutdown, the runtime stops the sweeper. Then the DBOS executor drains its runs. It stops the DBOS queues, and it waits until each run waits, sleeps or ends. The wait ends after `runtime.shutdownGrace` (30 seconds by default) at the latest. Then the executor stops DBOS without a wait. Last, the runtime stops the heartbeat and sets `stopped_at`. The heartbeat continues during the drain, so no other instance finds the instance lost then (#647). If the platform stops the process first, the instance becomes lost instead.
 - **One recovery.** The lock `zelkova.recover.<id>` and the second read of the row stop two sweepers from a recovery of one instance twice.
 - **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
+- **A fenced execution.** A slow instance can still execute a run that a different instance recovered. DBOS then gives the workflow to the new execution, and the next DBOS call of the old execution throws `DBOSWorkflowConflictError`. The DBOS executor aborts the `abandoned` signal of that execution, so the wrapper stops at once and changes no run record. The workflow function then throws the error again, and DBOS waits for the outcome that the owner records (#648).
 
-The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. Now it has four tasks:
+The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. It has six tasks:
 
 | Task | Work |
 | --- | --- |
 | 1 | Recover the stopped and the lost instances, as above |
+| 2 | Enqueue each run that is queued for more than 30 seconds and that the engine does not have. Only a run of a workflow version of this instance |
 | 3 | Send the wake message again to each waiting run whose wait has no `delivered_at`, and that got its answer more than 30 seconds ago or is open past its `timeout_at` |
+| 4 | Cancel with the reason "upgrade" each unfinished run of an older version of a workflow of this instance |
 | 5 | Fail with "internal" each queued or running run, older than 30 seconds, whose DBOS workflow ended |
 | 6 | Delete the row of each other instance one day after its `recovered_at`. If the engine cannot recover runs, `stopped_at` alone is enough |
 
-A task that fails writes a warning, and the next task still runs. A later task joins the same list. Task 3 only wakes the run. The run reads its wait in a step, so a second message from a second sweeper changes nothing. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
+A task that fails writes a warning, and the next task still runs. Task 3 only wakes the run. The run reads its wait in a step, so a second message from a second sweeper changes nothing. The memory executor cannot recover a different instance, so the tests of the sweeper use a fake DBOS on one embedded database. One opt-in test runs the real DBOS on a local PostgreSQL server.
+
+Tasks 2 and 4 need care, because several instances run them at the same time:
+
+- **One enqueue.** The run ID is the workflow ID of the engine. So two sweepers that enqueue one run give the engine one workflow, and the run executes once.
+- **Old versions only.** Task 4 leaves a run of the same or a newer version. A newer instance owns that run.
+- **A missing workflow.** An instance cannot tell a removed workflow from a workflow that newer code adds. So task 4 leaves each run of a workflow that the instance does not have. The upgrade hook of the migrate command cancels the runs of a removed workflow.
+- **The memory engine.** The memory engine knows only the runs of its own process. So it supports task 2 on one instance for each database.
+
+### Several instances: what trial 0011 found
+
+Decision record 0011 ran two `zelkova start` processes on one PostgreSQL server. These limits of the current code follow from it:
+
+- **The drain waited for the end of each run.** `DBOS.shutdown` with a timeout waits for each workflow of the process to complete. A run at a wait does not complete, so a shutdown with a waiting run took the full `runtime.shutdownGrace`. Issue #645 fixed it. The executor now counts the runs that execute code, and it gives `DBOS.shutdown` no timeout.
+- **No heartbeat during the drain.** The heartbeat stopped before the drain. With a grace longer than `runtime.instanceTimeout`, another instance recovered the runs while the first one still executed them. Issue #647 fixed it. The heartbeat now stops after the engine stops.
+- **A fenced execution failed the run.** After such a recovery, DBOS fences the old execution out. The wrapper took the DBOS error for an error of the workflow, and it failed the run with `internal`. Issue #648 fixed it. The old execution now stops and changes no run record.
+- **A run of a version that no instance has.** Recovery puts the DBOS workflow back in its queue `<workflow>@<version>`. If no live instance reads that queue, the run stays `waiting` or `running`, and sweeper task 5 does not see it. Sweeper task 4 (#613) cancels such a run of an older version.
+- **Two migrate commands.** The second command waits for the lock in an SQL statement. On a database without the DBOS tables, `CREATE INDEX CONCURRENTLY` of `DBOS.migrate` waits for that statement. So the second command fails after `store.statementTimeout`. Issue #646 fixes it.
+
+### Several instances: the opt-in test of milestone 6
+
+An opt-in test of milestone 6 (#618) runs two or three real instance processes on a local PostgreSQL server. It checks the rules of the trial again, now as a repeatable test:
+
+```
+ instance A ─┐                      ┌─ SIGKILL during a step  → B runs the step again
+             ├─ one PostgreSQL ─────┼─ SIGKILL at a wait       → the run waits again on B
+ instance B ─┘   (real DBOS)        └─ migrate + rolling restart → old runs cancelled, kept runs wait
+```
+
+- **Recovery.** After a kill, the other instance finishes the run. The steps that ended before the kill do not run again.
+- **Upgrade.** The migrate command cancels the waiting runs of a changed workflow. The runs of an unchanged workflow wait through the rolling restart, and they continue after the answer.
+- **Old version after a kill.** A new instance with the new version only cancels a run of the old version, and the engine workflow becomes "cancelled".
+- **Queues.** Each queued run executes on exactly one instance. A workflow with a concurrency of one has at most one running run across the instances.
+
+The test found two limits of the code. Issue #678: the engine refused a workflow concurrency below the instance limit, so such an instance did not start. The fix of #678 removed this limit, and the test now runs router test 4 with the default instance limit. Issue #679: a cancel of a waiting run on a live instance could leave the engine workflow "succeeded", not "cancelled". The wrapper now cancels the engine workflow of a cancelled run itself. A case of the test shows it: the run ends before the engine cancel, and its engine workflow ends "cancelled".
 
 ### Reads of a run
 
@@ -295,15 +367,15 @@ The run service gives these reads.
 | Read | Result |
 | --- | --- |
 | get | the view of one run |
-| list | a page of runs, with an opaque cursor. With `waiting: 'mine'`, the runs with an open wait that the caller may answer |
+| list | a page of runs, with an opaque cursor. With `waiting: 'mine'`, the runs with an open wait that the caller may answer. With `all: true` or `account`, which need `zelkova:runs-all`, each run also has `accountId`, the account that started it (#708) |
 | answer | the answer to the open wait of a run |
 | cancel | the cancel of a run, as the section "Cancellation" above states |
 | settle | the view after the run waits or finishes, or after a time limit. With a known status, the view after the status differs from it |
 | steps | the steps of the run, with their attempts, times and results |
 
-The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. When a run ends, its record gets a purge time 30 days later by default.
+The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. If a lost data key encrypted the result or the error message, the view does not hold that value. The field `lost` names it, so one old run does not fail the run list (#683). A lost question of an open wait shows as an empty question, and `lost` names `wait.question`. The person can still answer the wait (#710). When a run ends, its record gets a purge time 30 days later by default.
 
-**Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. It leaves out the steps of the wrapper, such as `$start`, `$finish` and the `$wait:` steps, and the engine's own sleeps and receives.
+**Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. A lost result does not fail the list: the step then has no result and has `lost: ['result']` (#710). It leaves out the steps of the wrapper, such as `$start`, `$finish` and the `$wait:` steps, and the engine's own sleeps and receives.
 
 | Status | When |
 | --- | --- |

@@ -7,6 +7,7 @@ import type { RunStatus } from './migrations.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import type { RuntimeSettings } from './settings.js';
+import type { ReloginRuleSource } from './types.js';
 
 /** A queued run that the router gives to the executor. */
 export interface QueuedRun {
@@ -29,7 +30,8 @@ export interface Executor {
   enqueue(run: QueuedRun): Promise<void>;
   /**
    * Stops the engine. The runtime calls it from `close`. The engine stops taking runs
-   * from its queues at once. Then it waits up to `graceMs` for the runs that execute.
+   * from its queues at once. Then it waits until each run waits, sleeps or ends, for up
+   * to `graceMs`. A run at a wait does not hold up the stop.
    */
   close?(options?: { graceMs: number }): Promise<void>;
   /**
@@ -45,6 +47,13 @@ export interface Executor {
    * the engine does not have did not end. Sweeper task 5 calls it.
    */
   ended?(runIds: RunId[]): Promise<RunId[]>;
+  /**
+   * Returns each run of `runIds` that the engine has a workflow for, in any status. For
+   * DBOS, `DBOS.listWorkflows` returns the workflow. Sweeper task 2 calls it, and it
+   * enqueues each queued run that the engine does not have. An engine without this
+   * method gets no second enqueue from the sweeper.
+   */
+  known?(runIds: RunId[]): Promise<RunId[]>;
   /**
    * Returns the number of runs that this instance executes now: the places in use of the
    * instance limit. The heartbeat writes it to the column `running` of the instance row.
@@ -107,6 +116,12 @@ export interface ExecutorHost {
    * function that removes the listener. Without it, a step in progress does not stop early.
    */
   subscribe?(listener: (id: RunId, status: RunStatus) => void): () => void;
+  /**
+   * Milestone 7: the re-login waits. `rule` gives the rule source that the browser module
+   * set, or null. `publicUrl` is `server.publicUrl` with no trailing slash, for the link to
+   * the login view. Without it, no re-login wait opens.
+   */
+  relogins?: { rule(): ReloginRuleSource | null; publicUrl: string };
 }
 
 /** Makes the executor. `createRuntime` calls it once, after the run record exists. */

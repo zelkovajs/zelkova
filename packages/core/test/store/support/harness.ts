@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 
 import type { PGlite } from '@electric-sql/pglite';
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import { sql } from 'kysely';
 
 import type { LogEntry } from '../../../src/contracts/index.js';
@@ -43,6 +45,8 @@ export async function readFakeLogs(store: OpenSystemStore): Promise<Omit<LogEntr
 export interface Harness {
   pg: PGlite;
   lines: string[];
+  /** The secret store of `options`. A test puts each value in it. */
+  secretStore: FakeSecretStore;
   options: StoreOptions;
 }
 
@@ -50,12 +54,15 @@ export interface Harness {
 export async function newHarness(contributions: StoreContribution[] = [fakeLoggerContribution]): Promise<Harness> {
   const pg = await newPglite();
   const lines: string[] = [];
+  const secretStore = fakeSecretStore();
   return {
     pg,
     lines,
+    secretStore,
     options: {
       connection: pgliteConnection(pg),
       masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+      secretStore,
       contributions,
       nodeEnv: 'test',
       out: (line) => lines.push(line),

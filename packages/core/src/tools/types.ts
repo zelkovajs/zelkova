@@ -1,7 +1,7 @@
 import type { z } from 'zod';
 
 import type { AnswerRule } from '../access/index.js';
-import type { AccountId, Permission, RunId } from '../contracts/index.js';
+import type { AccountId, Permission, RunId, ToolsDescription } from '../contracts/index.js';
 import type { GenerateRequest } from '../llm/index.js';
 import type { ToolCaller as RuntimeToolCaller } from '../runtime/index.js';
 
@@ -143,12 +143,8 @@ export interface ToolCaller {
 
 export type { RuntimeToolCaller };
 
-/** What `describe()` returns, for the console's Data contexts page. */
-export interface ToolsDescription {
-  contexts: Array<{ name: string; restrictedModels: readonly string[] | null; adapters: readonly string[];
-                    operations: Array<{ name: string; permissions: readonly Permission[]; effect: 'read' | 'write'; onSourceFailure: 'fail' | 'partial' }> }>;
-  tools: Array<{ name: string; description: string; effect: Effect; permissions: readonly Permission[]; repeatSafe: boolean }>;
-}
+// The core contracts own `ToolsDescription`, because `GET /v1/admin/contexts` returns it.
+export type { ToolsDescription };
 
 export interface ToolsModule {
   caller(): ToolCaller;                                     // becomes ctx.tools

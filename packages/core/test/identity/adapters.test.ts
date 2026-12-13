@@ -9,7 +9,7 @@ import { newIdentityHarness, send, stepClock, tokenOf } from './support/harness.
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { PASSWORD, attachAccess } from './support/oauth.js';
 
-// SPECS.md, section Identity: user adapter registrations, `Authenticator.adapter` and
+// SPECS.md, section Identity: chat service adapter registrations, `Authenticator.adapter` and
 // `Authenticator.adapterOnly`.
 
 const DAY_MS = 24 * 60 * 60 * 1_000;

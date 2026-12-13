@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import { Kysely } from 'kysely';
 
 import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
@@ -7,7 +9,8 @@ import type { AccountId, Caller, RequestId, RunId } from '../../../src/contracts
 import { createAccess, defineRoles } from '../../../src/access/index.js';
 import type { RoleDefinition, RunningAccess } from '../../../src/access/index.js';
 import { createData, defineAdapters, defineContexts } from '../../../src/data/index.js';
-import type { ConfiguredAdapter, ContextClass, DataModule } from '../../../src/data/index.js';
+import type { ContextClass, DataModule } from '../../../src/data/index.js';
+import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { identityContribution } from '../../../src/identity/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { NewLogEntry, RunningLogger } from '../../../src/logger/index.js';
@@ -42,6 +45,8 @@ export interface HarnessOptions {
 }
 
 export interface Harness {
+  /** The secret store of the store. A test puts each value in it. */
+  secretStore: FakeSecretStore;
   store: OpenSystemStore;
   logger: RunningLogger;
   access: RunningAccess;
@@ -70,9 +75,11 @@ const ids = createIdGenerator(systemClock);
  */
 export async function newHarness(options: HarnessOptions): Promise<Harness> {
   const pg = await newPglite();
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore,
     contributions: [loggerContribution, identityContribution, runtimeContribution],
     nodeEnv: 'test',
     out: () => {},
@@ -151,6 +158,7 @@ export async function newHarness(options: HarnessOptions): Promise<Harness> {
 
   return {
     store,
+    secretStore,
     logger,
     access,
     data,

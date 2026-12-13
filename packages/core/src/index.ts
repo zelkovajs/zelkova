@@ -29,6 +29,8 @@ export { METRIC_NAMES, TELEMETRY_SETTING_DEFAULTS, metricsUrl } from './telemetr
 export type { TelemetrySettingsInput } from './telemetry.js';
 export type { RuntimeUpgrade, UpgradeWorkflow } from './runtime/index.js';
 export { migrateApplication, migrationStatus, moduleContributions, rewrapApplication, storeAccess } from './bootstrap.js';
+export { KEYS_RESET_REASON, resetApplication } from './keys-reset.js';
+export type { ResetApplicationOptions, ResetReport } from './keys-reset.js';
 export type {
   ContributionOptions,
   CustomExecutorRetention,
@@ -45,36 +47,22 @@ export { NonRetryableError, Workflow } from './runtime/index.js';
 export type { StepOptions, WorkflowContext, WorkflowOptions } from './runtime/index.js';
 export { defineRoles } from './access/index.js';
 export type { RoleDefinition } from './access/index.js';
-export { DataContext, DataSource, DatabaseAdapter, Operation, StorageAdapter, configureAdapter, fileContext } from './data/index.js';
+export { DataContext, DataSource, Operation, fileContext } from './data/index.js';
 export { FileSystemAdapter } from './data/index.js';
 export type { FileSystemConfig } from './data/index.js';
 export type {
-  AdapterCallContext,
-  AdapterLifecycle,
-  AdapterOperation,
-  ConfiguredAdapter,
-  DataAdapter,
+  ContextClass,
   DataAdapterClient,
-  FileAdapter,
   FileAdapterClient,
   FileContextOptions,
-  FileInfo,
-  FileObject,
   OperationContext,
   OperationOptions,
   PartialResult,
 } from './data/index.js';
 export { Context, Tool, fromOperation } from './tools/index.js';
 export type { Effect, OperationTool, Registry, ToolClass, ToolContext, ToolDefinition, ToolOptions } from './tools/index.js';
-export { LlmClient, ModelAdapterKind } from './llm/index.js';
-export type {
-  ConfigurableModel,
-  ConfiguredModel,
-  GenerateRequest,
-  GenerateResult,
-  ModelAdapter,
-  ModelConfig,
-  ModelRequest,
-  ModelResponse,
-  Usage,
-} from './llm/index.js';
+export { LlmClient } from './llm/index.js';
+export type { GenerateRequest, GenerateResult, Usage } from './llm/index.js';
+// `@zelkovajs/adapter-kit/contracts` owns the contracts of each adapter. Application code
+// uses these four types of the kit, so this package exports them again.
+export type { ConfiguredAdapter, ConfiguredModel, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';

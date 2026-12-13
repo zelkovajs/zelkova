@@ -12,12 +12,12 @@ import type { StoreConnection } from '../store/index.js';
  * `rollback`, so the queries of other clients wait for it.
  *
  * All clients share the session, so an advisory lock does not block a second client.
- * The tests therefore cannot show two `zelkova migrate` commands at once. SPECS.md
- * marks that test as not automated.
  *
  * `pg_try_advisory_lock` and its `pg_advisory_unlock` are the one exception. The
  * connection gives each pool client its own session for them, on all connections to
  * one PGlite. So a test can start two instances with one instance ID on one database.
+ * A `migrate` call also waits for the lock `zelkova.migrate` of a different client.
+ * The deadlock of #646 needs DBOS on a server, so `migrate-postgres.test.ts` shows it.
  * `endAdvisoryLockSession` ends such a session, as `pg_terminate_backend` does.
  */
 export function pgliteConnection(db: PGlite): StoreConnection {

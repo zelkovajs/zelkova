@@ -1,8 +1,8 @@
 import { sql } from 'kysely';
 import { z } from 'zod';
 
-import { ZelkovaError, createIdGenerator, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { AccountId, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission } from '../contracts/index.js';
+import { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS, ZelkovaError, createIdGenerator, isValidName, noMetrics, parseDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
+import type { AccountId, Budget, BudgetScope, Caller, Clock, ErrorCode, Metrics, ModelView, OutputLine, Permission, RestrictedContextRead, UsageRow } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
 import { openCredentialSwap } from '../store/index.js';
@@ -16,20 +16,13 @@ import type {
   SystemStore,
 } from '../store/index.js';
 
-import { modelAdapterKindOf } from './adapter.js';
+import { modelAdapterKindOf } from '@zelkovajs/adapter-kit/contracts';
 import { USAGE_RETENTION_MONTHS, llmMigrations, llmRetention } from './migrations.js';
-import type { ConfiguredModel } from './adapter.js';
+import type { ConfiguredModel } from '@zelkovajs/adapter-kit/contracts';
 import { resolveLlmSettings } from './settings.js';
 import type { LlmSettings, LlmSettingsInput } from './settings.js';
-import type {
-  GenerateRequest,
-  GenerateResult,
-  Message,
-  ModelAdapter,
-  ModelConfig,
-  ModelRequest,
-  ModelResponse,
-} from './types.js';
+import type { GenerateRequest, GenerateResult } from './types.js';
+import type { Message, ModelAdapter, ModelConfig, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 
 /** The name of the store contribution of the LLM provider. */
 export const LLM_MODULE = 'llm';
@@ -40,15 +33,41 @@ export const RETRY_IN_PLACE: readonly ErrorCode[] = ['rate_limited', 'source_una
 /** The longest wait that `details.retryAfter` can ask for. */
 export const RETRY_AFTER_MAX_MS = 60_000;
 
+// The console reads these values, so the core contracts hold them.
+export { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS };
+
+/**
+ * The longest time that startup waits for the first open of a model adapter. A host that
+ * gives no answer holds an open until the timeout of the adapter. Access management has
+ * the same limit for a data or storage adapter (#695).
+ */
+const MODEL_OPEN_WAIT_MS = 5_000;
+
 /** The first backoff of an in-place retry without `details.retryAfter`. It doubles at each retry. */
 export const RETRY_BACKOFF_FIRST_MS = 1_000;
-
-/** The permission of `admin.setAllowed` and of the routes `/v1/admin/models`. */
-export const MODELS_PERMISSION = 'zelkova:models' as const;
 
 /** The permission that a caller needs to use a model: `model:<name>`. */
 export function modelPermission(name: string): Permission {
   return `model:${name}` as Permission;
+}
+
+/** A month of the usage report: `YYYY-MM`. */
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/**
+ * The time range of a month of the usage report, in UTC.
+ * @throws {ZelkovaError} `invalid_input` for a value that is not `YYYY-MM`, or for a month after the month of `now`.
+ */
+export function usageMonth(month: string, now: Date): { start: Date; end: Date } {
+  if (typeof month !== 'string' || !MONTH_PATTERN.test(month)) {
+    throw new ZelkovaError('invalid_input', 'The month must be YYYY-MM.', { field: 'month' });
+  }
+  if (month > now.toISOString().slice(0, 7)) {
+    throw new ZelkovaError('invalid_input', `The month ${month} is after the current month.`, { field: 'month' });
+  }
+  const year = Number(month.slice(0, 4));
+  const index = Number(month.slice(5, 7)) - 1;
+  return { start: new Date(Date.UTC(year, index, 1)), end: new Date(Date.UTC(year, index + 1, 1)) };
 }
 
 /** The name of the stored secret that holds the key of a model: `model.<credentials>`. */
@@ -58,7 +77,7 @@ export function modelSecretName(credentials: string): string {
 
 /**
  * The store contribution of the LLM provider. Its migrations create `model_settings`,
- * `model_spend` and `model_calls`, and its retention targets clear the last two. Its
+ * `model_budgets`, `model_spend` and `model_calls`, and its retention targets clear the last two. Its
  * `secretReferences` names the key of each model, so the store refuses to delete a key
  * that a model uses. The store opens before the provider starts, so the application
  * calls this function with the models of the application module.
@@ -88,8 +107,9 @@ export interface ChatClient {
   /**
    * Runs one model call for the caller. The call saves no turns, so a call that stops keeps nothing.
    * @throws {ZelkovaError} `model_not_allowed` if an administrator has not allowed the model.
-   *   `permission_denied` if the caller does not hold `model:<name>`. `invalid_input` for
-   *   a request with tools or an unregistered model.
+   *   `permission_denied` if the caller does not hold `model:<name>`. `budget_exceeded`
+   *   if the budget of the account is spent. `invalid_input` for a request with tools or
+   *   an unregistered model.
    */
   generate<S extends z.ZodTypeAny | undefined = undefined>(
     request: ChatRequest<S>,
@@ -116,12 +136,15 @@ export interface TurnInput {
      * saved turn does not call `send`. `send` takes the abort signal of the sub-step.
      */
     save(send: (signal: AbortSignal) => Promise<ModelResponse>): Promise<ModelResponse>;
+    /**
+     * `RunHooks.restriction`: the current `runs.restricted_models` and `runs.restricted_contexts`
+     * of the run, for check 5. `null` before a restricted read.
+     */
+    restriction(): Promise<{ models: readonly string[]; contexts: readonly RestrictedContextRead[] } | null>;
   } | null;
 }
 
-/**
- * What other modules use. `admin.setBudget` and `admin.usage` arrive in milestone 5.
- */
+/** What other modules use. */
 export interface LlmProvider {
   /** The defaults of a model call, from the `llm` settings. */
   readonly defaults: { model: string; maxTurns: number; maxOutputTokens: number };
@@ -132,11 +155,13 @@ export interface LlmProvider {
   modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price'] } | undefined;
   /**
    * Sends one model turn. It runs checks 3, 4 and 7 before each turn, also before a saved
-   * turn. Then it calls the adapter, with the timeout and the retries in place, and it
+   * turn. It runs checks 5 and 6 only before an adapter call, not before a saved turn.
+   * Then it calls the adapter, with the timeout and the retries in place, and it
    * records the usage of each adapter call. The runtime group runs the tool loop around it.
    * @throws {ZelkovaError} `invalid_input` for a model that is not registered, or for tools
    *   that the adapter does not support. `model_not_allowed` and `permission_denied` from
-   *   checks 3 and 4. `source_unavailable` if the model is unavailable.
+   *   checks 3, 4 and 5. `budget_exceeded` from check 6. `source_unavailable` if the
+   *   model is unavailable.
    */
   turn(input: TurnInput): Promise<ModelResponse>;
   /** Each registered model with its settings, in name order. For `/v1/admin/models` and the console. */
@@ -149,6 +174,25 @@ export interface LlmProvider {
      *   `zelkova:models`. `not_found` for a model that is not registered.
      */
     setAllowed(actor: Caller, model: string, allowed: boolean): Promise<void>;
+    /**
+     * Sets the budget of a scope and a target, or removes it when `limitUsd` is `null`.
+     * A removal of a budget that does not exist changes nothing and writes no entry.
+     * @throws {ZelkovaError} the `permission_denied` errors of `setAllowed`. `invalid_input`
+     *   for an unknown scope or a limit outside 0 to 9,999,999,999.99 or with more than two
+     *   decimals. `not_found`, for a set, for an unknown account or workflow.
+     */
+    setBudget(actor: Caller, budget: { scope: BudgetScope; target: string; limitUsd: number | null }): Promise<void>;
+    /**
+     * Each budget, ordered by scope and target.
+     * @throws {ZelkovaError} the `permission_denied` errors of `setAllowed`.
+     */
+    budgets(actor: Caller): Promise<Budget[]>;
+    /**
+     * The usage of one calendar month in UTC, grouped, the highest cost first.
+     * @throws {ZelkovaError} the `permission_denied` errors of `setAllowed`. `invalid_input`
+     *   for a month that is not `YYYY-MM`, a month after the current month, or an unknown group.
+     */
+    usage(actor: Caller, query: { month: string; groupBy: 'account' | 'workflow' | 'model' }): Promise<UsageRow[]>;
   };
   store: StoreContribution;
 }
@@ -176,8 +220,10 @@ export interface LlmOptions {
   secrets: Pick<SecretStore, 'use'>;
   /** The system store, for the `model_settings`, `model_calls` and `model_spend` tables. */
   store: Pick<SystemStore, 'db' | 'transaction'>;
-  /** Access management, for check 4 and for the permission of `admin.setAllowed`. */
+  /** Access management, for check 4 and for the permission of the admin methods. */
   access: Pick<AccessManagement, 'require' | 'scope'>;
+  /** The name of each registered workflow. A budget of a workflow or of its runs must name one of them, or `*`. */
+  workflows?: ReadonlySet<string>;
   /**
    * True to allow each registered model that has no `model_settings` row yet. `zelkova dev`
    * and the testing module set it. Otherwise a new model stays disallowed until an
@@ -233,7 +279,10 @@ export function checkModels(models: Readonly<Record<string, ConfiguredModel>>, s
 /**
  * Starts the LLM provider. It runs the startup checks of SPECS.md, section "LLM
  * provider", part "4. Behavior", and opens each model adapter with its key. A missing
- * key or a failed open marks the model unavailable, and startup continues.
+ * key or a failed open marks the model unavailable, and startup continues. Startup waits
+ * at most `MODEL_OPEN_WAIT_MS` for the opens. A model whose open has not ended then is
+ * unavailable until the open ends. After a failed open, the provider tries the open again,
+ * with the backoff of `retryDelayMs`.
  * @throws {ZelkovaError} with the code `invalid_input` if the models have a problem.
  *   `details.problems` lists each problem. The instance then does not start.
  */
@@ -270,7 +319,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     if (stage !== 'close') lastErrors.set(name, { code: fields.error, at: clock.now().toISOString() });
     if (stage === 'close') {
       writeLine(out, 'llm', 'warn', 'An old model adapter did not close.', fields);
-    } else if (replacing) {
+    } else if (replacing && models.get(name)?.swap.available === true) {
       writeLine(out, 'llm', 'error', stage === 'secret'
         ? 'The new key of a model did not read. The model keeps its current adapter.'
         : 'A model adapter did not open with the new key. The model keeps its current adapter.', fields);
@@ -280,6 +329,20 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         : 'A model adapter did not open. The model is unavailable.', fields);
     }
   };
+  const secretChanged = async (secretName: string): Promise<void> => {
+    await Promise.all(
+      [...models.values()]
+        .filter((model) => model.config.credentials !== undefined && modelSecretName(model.config.credentials) === secretName)
+        .map((model) => model.swap.replace()),
+    );
+  };
+  // The subscription starts before the opens, so it loses no change. Access management does the same.
+  const changedAtStartup = new Set<string>();
+  let opened = false;
+  const unsubscribe = options.secretChanges?.onSecretChange((secretName) => {
+    if (opened) void secretChanged(secretName);
+    else changedAtStartup.add(secretName);
+  });
   await Promise.all(
     Object.entries(options.models).map(async ([name, configured]) => {
       const config: ModelConfig = configured.config ?? {};
@@ -290,22 +353,24 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         create: () => new configured.target(config),
         drainTimeoutMs: settings.credentialDrainTimeoutMs,
         clock,
+        firstOpenWaitMs: MODEL_OPEN_WAIT_MS,
+        // A host can come back after a failed open, so the provider tries the open again (#705).
+        openRetryDelayMs: (failures) => retryDelayMs(failures, undefined),
         onFailure: failure(name),
       });
+      // An open that still runs after the wait gives no failure line, so this line tells the operator.
+      if (!swap.available && !lastErrors.has(name)) {
+        writeLine(out, 'llm', 'warn', `A model adapter did not open in ${MODEL_OPEN_WAIT_MS / 1000} seconds. The model is unavailable until the open ends.`, {
+          model: name,
+        });
+      }
       models.set(name, { name, kind: modelAdapterKindOf(configured.target)!, config, swap });
     }),
   );
 
-  const secretChanged = async (secretName: string): Promise<void> => {
-    await Promise.all(
-      [...models.values()]
-        .filter((model) => model.config.credentials !== undefined && modelSecretName(model.config.credentials) === secretName)
-        .map((model) => model.swap.replace()),
-    );
-  };
-  const unsubscribe = options.secretChanges?.onSecretChange((secretName) => {
-    void secretChanged(secretName);
-  });
+  // A key change can arrive while the adapters open. Each such model reads its key again (#700).
+  opened = true;
+  for (const secretName of changedAtStartup) void secretChanged(secretName);
 
   const sendTurn = async (input: TurnInput): Promise<ModelResponse> => {
     const model = models.get(input.model);
@@ -322,6 +387,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     }
     const { run } = input;
     if (run === null) {
+      await checkBudgets(model, input.caller.accountId, null);
       // A chat call has no run, so nothing aborts it.
       return turn(model, input.call, input.step, input.request, {
         runId: null,
@@ -332,14 +398,21 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         idempotencyKey: `${newId('mcall')}:${input.step}`,
       });
     }
-    return run.save((signal) => turn(model, input.call, input.step, input.request, {
-      runId: run.id,
-      step: input.step,
-      accountId: input.caller.accountId,
-      workflow: run.workflow,
-      signal,
-      idempotencyKey: `${run.id}:${input.step}`,
-    }));
+    return run.save(async (signal) => {
+      // Check 5 runs only before an adapter call. A saved turn came before each later
+      // restriction, so its replay does not check it again.
+      const restricted = await run.restriction();
+      if (restricted !== null && !restricted.models.includes(input.model)) throw restrictedError(input.model, restricted);
+      await checkBudgets(model, input.caller.accountId, run);
+      return turn(model, input.call, input.step, input.request, {
+        runId: run.id,
+        step: input.step,
+        accountId: input.caller.accountId,
+        workflow: run.workflow,
+        signal,
+        idempotencyKey: `${run.id}:${input.step}`,
+      });
+    });
   };
 
   /**
@@ -355,6 +428,66 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       });
     }
     await access.require(caller, [modelPermission(modelName)], { attempt: `model:${modelName}` });
+  }
+
+  /**
+   * Check 6: no budget that applies is spent. A workflow call checks the run, the
+   * workflow for this month and the account for this month. A chat call checks only the
+   * account. A specific target overrides `*`. A model without a price costs nothing, so
+   * no budget limits it. Calls at the same moment can each pass and overshoot the limit.
+   */
+  async function checkBudgets(model: ModelState, accountId: string, run: { id: string; workflow: string } | null): Promise<void> {
+    if (model.config.price === undefined) return;
+    const period = clock.now().toISOString().slice(0, 7);
+    // Each scope: the target of its budget, and the key of its `model_spend` row.
+    const scopes = [
+      ...(run !== null
+        ? [
+            { scope: 'run' as const, target: run.workflow, spend: run.id, period: '' },
+            { scope: 'workflow' as const, target: run.workflow, spend: run.workflow, period },
+          ]
+        : []),
+      { scope: 'account' as const, target: accountId, spend: accountId, period },
+    ];
+    const budgets = await store.db
+      .selectFrom('model_budgets')
+      .select(['scope', 'target', 'limit_usd'])
+      .where((eb) => eb.or(scopes.map(({ scope, target }) => eb.and([eb('scope', '=', scope), eb('target', 'in', [target, '*'])]))))
+      .execute();
+    for (const { scope, target, spend, period: spendPeriod } of scopes) {
+      const budget = budgets.find((b) => b.scope === scope && b.target === target) ?? budgets.find((b) => b.scope === scope && b.target === '*');
+      if (budget === undefined) continue;
+      const row = await store.db
+        .selectFrom('model_spend')
+        .select('cost_usd')
+        .where('scope', '=', scope)
+        .where('target', '=', spend)
+        .where('period', '=', spendPeriod)
+        .executeTakeFirst();
+      const spentUsd = Number(row?.cost_usd ?? 0);
+      const limitUsd = Number(budget.limit_usd);
+      if (spentUsd >= limitUsd) {
+        throw new ZelkovaError('budget_exceeded', `The ${scope} budget of ${limitUsd} USD is spent.`, {
+          scope,
+          target: budget.target,
+          limitUsd,
+          spentUsd,
+        });
+      }
+    }
+  }
+
+  /**
+   * The admin methods need a caller with a session and `zelkova:models`.
+   * @throws {ZelkovaError} `permission_denied` with `details.reason = 'session_required'`, or with `details.missing`.
+   */
+  async function requireModelsAdmin(actor: Caller): Promise<void> {
+    if (actor?.via?.kind !== 'session') {
+      throw new ZelkovaError('permission_denied', 'This action needs a caller that signed in with a session.', {
+        reason: 'session_required',
+      });
+    }
+    await access.scope(() => access.require(actor, [MODELS_PERMISSION], { attempt: 'admin:models' }));
   }
 
   const listModels = async (): Promise<ModelView[]> => {
@@ -380,12 +513,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   };
 
   const setAllowed = async (actor: Caller, modelName: string, allowed: boolean): Promise<void> => {
-    if (actor?.via?.kind !== 'session') {
-      throw new ZelkovaError('permission_denied', 'This action needs a caller that signed in with a session.', {
-        reason: 'session_required',
-      });
-    }
-    await access.scope(() => access.require(actor, [MODELS_PERMISSION], { attempt: 'admin:models' }));
+    await requireModelsAdmin(actor);
     if (typeof allowed !== 'boolean') {
       throw new ZelkovaError('invalid_input', 'The field allowed must be true or false.', { field: 'allowed' });
     }
@@ -412,6 +540,112 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         },
       });
     });
+  };
+
+  const setBudget = async (actor: Caller, budget: { scope: BudgetScope; target: string; limitUsd: number | null }): Promise<void> => {
+    await requireModelsAdmin(actor);
+    const { scope, target, limitUsd } = budget;
+    if (!BUDGET_SCOPES.includes(scope)) {
+      throw new ZelkovaError('invalid_input', 'The scope must be account, workflow or run.', { field: 'scope' });
+    }
+    if (typeof target !== 'string' || target === '') {
+      throw new ZelkovaError('invalid_input', 'The target must be an account ID, a workflow name or *.', { field: 'target' });
+    }
+    if (limitUsd !== null && !validLimit(limitUsd)) {
+      throw new ZelkovaError('invalid_input', `The limit must be from 0 to ${BUDGET_LIMIT_MAX}, with at most two decimals.`, { field: 'limitUsd' });
+    }
+    if (limitUsd !== null && target !== '*') {
+      const known = scope === 'account'
+        ? (await store.db.selectFrom('accounts').select('id').where('id', '=', target).executeTakeFirst()) !== undefined
+        : options.workflows?.has(target) === true;
+      if (!known) {
+        throw new ZelkovaError('not_found', scope === 'account' ? `The account "${target}" does not exist.` : `The workflow "${target}" is not registered.`, {
+          scope,
+          target,
+        });
+      }
+    }
+    await store.transaction(async (tx) => {
+      const before = await tx
+        .selectFrom('model_budgets')
+        .select('limit_usd')
+        .where('scope', '=', scope)
+        .where('target', '=', target)
+        .forUpdate()
+        .executeTakeFirst();
+      const beforeMeta: Record<string, number> = before !== undefined ? { before: Number(before.limit_usd) } : {};
+      if (limitUsd === null) {
+        if (before === undefined) return;
+        await tx.deleteFrom('model_budgets').where('scope', '=', scope).where('target', '=', target).execute();
+        await logger.writeInTx(tx, {
+          kind: 'admin',
+          accountId: actor.accountId,
+          outcome: 'ok',
+          meta: { action: 'budget.remove', scope, target, ...beforeMeta },
+        });
+        return;
+      }
+      const now = clock.now();
+      await tx
+        .insertInto('model_budgets')
+        .values({ scope, target, limit_usd: limitUsd, updated_by: actor.accountId, updated_at: now })
+        .onConflict((conflict) => conflict.columns(['scope', 'target']).doUpdateSet({ limit_usd: limitUsd, updated_by: actor.accountId, updated_at: now }))
+        .execute();
+      await logger.writeInTx(tx, {
+        kind: 'admin',
+        accountId: actor.accountId,
+        outcome: 'ok',
+        meta: { action: 'budget.set', scope, target, ...beforeMeta, after: limitUsd },
+      });
+    });
+  };
+
+  const listBudgets = async (actor: Caller): Promise<Budget[]> => {
+    await requireModelsAdmin(actor);
+    const rows = await store.db.selectFrom('model_budgets').selectAll().orderBy('scope').orderBy('target').execute();
+    return rows.map((row) => ({
+      scope: row.scope,
+      target: row.target,
+      limitUsd: Number(row.limit_usd),
+      updatedBy: row.updated_by as AccountId,
+      updatedAt: row.updated_at.toISOString(),
+    }));
+  };
+
+  const usage = async (actor: Caller, query: { month: string; groupBy: 'account' | 'workflow' | 'model' }): Promise<UsageRow[]> => {
+    await requireModelsAdmin(actor);
+    const { start, end } = usageMonth(query?.month, clock.now());
+    const groupBy = query?.groupBy;
+    if (!USAGE_GROUPS.includes(groupBy)) {
+      throw new ZelkovaError('invalid_input', 'The group must be account, workflow or model.', { field: 'groupBy' });
+    }
+    const column = groupBy === 'account' ? 'account_id' : groupBy;
+    const rows = await store.db
+      .selectFrom('model_calls')
+      .select([
+        sql<string | null>`${sql.ref(column)}`.as('key'),
+        sql<string>`sum(cost_usd)`.as('cost'),
+        sql<string>`sum(input_tokens)`.as('input'),
+        sql<string>`sum(output_tokens)`.as('output'),
+        sql<string>`sum(cached_input_tokens)`.as('cached'),
+        sql<string>`count(*)`.as('calls'),
+        sql<string>`count(error_code)`.as('failed'),
+      ])
+      .where('created_at', '>=', start)
+      .where('created_at', '<', end)
+      .groupBy(column)
+      .execute();
+    return rows
+      .map((row) => ({
+        key: row.key,
+        costUsd: Number(row.cost),
+        inputTokens: Number(row.input),
+        outputTokens: Number(row.output),
+        cachedInputTokens: Number(row.cached),
+        calls: Number(row.calls),
+        failedCalls: Number(row.failed),
+      }))
+      .sort((a, b) => b.costUsd - a.costUsd || (a.key ?? '\uffff').localeCompare(b.key ?? '\uffff'));
   };
 
   /**
@@ -601,7 +835,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     },
     turn: sendTurn,
     models: listModels,
-    admin: { setAllowed },
+    admin: { setAllowed, setBudget, budgets: listBudgets, usage },
     store: llmContribution(options.models),
     available: (name) => models.get(name)?.swap.available === true,
     secretChanged,
@@ -649,6 +883,25 @@ function normalize(response: unknown): ModelResponse {
 }
 
 /**
+ * The error of check 5. The message names the restricted contexts that the run read and
+ * the models that remain. A run from before `runs.restricted_contexts` has no contexts.
+ */
+export function restrictedError(model: string, { models, contexts }: { models: readonly string[]; contexts: readonly RestrictedContextRead[] }): ZelkovaError {
+  const names = contexts.map((context) => context.name);
+  const quoted = (list: readonly string[]) => list.map((name) => `"${name}"`).join(', ');
+  let message = `The run read a restricted data context that does not approve the model "${model}".`;
+  if (names.length > 0 && models.length > 0) {
+    message = `The run read the restricted data contexts ${quoted(names)}. They approve only these models: ${quoted(models)}. They do not approve the model "${model}".`;
+  } else if (names.length > 0) {
+    const emptied = contexts.find((context) => context.models.length === 0);
+    message =
+      `The run read the restricted data contexts ${quoted(names)}. No model is approved for all of them, so the run can use no model.` +
+      (emptied !== undefined ? ` The context "${emptied.name}" removed the last approved model.` : '');
+  }
+  return new ZelkovaError('model_not_allowed', message, { reason: 'restricted', model, allowedModels: [...models], contexts: names });
+}
+
+/**
  * The time after which the retention job deletes a usage record of `at`: 13 calendar
  * months later, in UTC. If the target month has no such day, the time goes to the last
  * day of that month. So January 31 goes to the last day of February, not to March.
@@ -665,6 +918,11 @@ export function usagePurgeAfter(at: Date): Date {
     at.getUTCSeconds(),
     at.getUTCMilliseconds(),
   ));
+}
+
+/** True for a limit from 0 to `BUDGET_LIMIT_MAX` with at most two decimals. */
+function validLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= BUDGET_LIMIT_MAX && Math.round(value * 100) / 100 === value;
 }
 
 /** The cost in USD of the tokens. A model without a price costs 0. */

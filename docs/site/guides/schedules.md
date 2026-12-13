@@ -9,7 +9,7 @@ not declare a schedule in its code.
 
 Send `POST /v1/admin/schedules` with a session of an administrator. The caller needs
 the permission `zelkova:schedules`. The roles `admin` and `owner` hold it. An OAuth
-token, a service credential or a user adapter gets `403` with the reason
+token, a service credential or a chat service adapter gets `403` with the reason
 `session_required`.
 
 The body holds these fields:
@@ -53,6 +53,13 @@ A change can get `409 conflict` for one of two reasons:
 - `firing_pending`: the change names `workflow`, `input` or `runAs`, and a firing has no run yet.
 
 In both cases, read the schedule again. Then send the change again.
+
+A module can keep a schedule of its own. Its record has a `managedBy` value, for
+example `browser` for [the session check of a browser
+connection](../concepts/secrets-and-connections.md#the-session-check-on-a-schedule).
+`PATCH`, `DELETE` and `POST .../fire` get `409 conflict` with the reason `managed` for
+such a record. Change it through its module instead. Each other record has
+`managedBy: null`.
 
 ## The account of a scheduled run
 

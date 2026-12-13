@@ -8,6 +8,10 @@ import type {
   AdapterRegistrationList,
   AdminAccount,
   AdminAccountPage,
+  Budget,
+  BrowserConnection,
+  BrowserConnectionList,
+  BudgetList,
   ClientGrant,
   ClientGrantList,
   ConnectionList,
@@ -18,11 +22,14 @@ import type {
   FiringPage,
   InvitedAccount,
   IssuedServiceCredential,
+  IssuedUploadCode,
   ServiceCredentialList,
+  LinkBlockPage,
   LinkChallenge,
   LinkCode,
   LinkedIdentity,
   LinkedIdentityList,
+  LinkStart,
   LogPage,
   Me,
   ModelList,
@@ -30,6 +37,7 @@ import type {
   ReissuedInvitation,
   Reply,
   RoleList,
+  ToolsDescription,
   RotatedAdapterCredential,
   RunPage,
   RunStatus,
@@ -40,6 +48,9 @@ import type {
   StartableWorkflowList,
   StepList,
   StepView,
+  SystemInfo,
+  UsageReport,
+  UsageRow,
 } from '../../src/contracts/index.js';
 import type { ConnectionInfo, Explanation as AccessExplanation } from '../../src/access/index.js';
 import type {
@@ -48,10 +59,13 @@ import type {
   IdentityAdmin,
   LinkedIdentity as IdentityLinkedIdentity,
 } from '../../src/identity/index.js';
+import type { LlmProvider } from '../../src/llm/index.js';
 import type { LogPage as LoggerLogPage } from '../../src/logger/index.js';
 import type { SchedulerAdmin } from '../../src/scheduler/index.js';
+import type { BrowserConnections } from '../../src/browser/index.js';
+import type { ToolsModule } from '../../src/tools/index.js';
 import type { RunStatus as RuntimeRunStatus, RunView as RuntimeRunView, Runs, Router, StartableWorkflow as RuntimeWorkflow } from '../../src/runtime/index.js';
-import { registerApi } from '../../src/server/api.js';
+import { LOGIN_VIEW_ROUTE, registerApi } from '../../src/server/api.js';
 import type { ApiOptions, ApiResponses } from '../../src/server/api.js';
 import type { ConsoleLink as ServerConsoleLink } from '../../src/server/index.js';
 
@@ -75,11 +89,15 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /me/link-challenges/:token': true,
   'POST /me/link-challenges/:token/confirm': true,
   'GET /me/links': true,
+  'POST /me/links': true,
+  'POST /me/links/callback': true,
   'DELETE /me/links/:id': true,
   'GET /admin/logs': true,
   'GET /admin/secrets': true,
+  'POST /admin/secrets/reload': true,
   'PUT /admin/secrets/:name': true,
   'DELETE /admin/secrets/:name': true,
+  'GET /admin/system': true,
   'GET /admin/accounts': true,
   'POST /admin/accounts': true,
   'POST /admin/accounts/:id/suspend': true,
@@ -91,12 +109,20 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'DELETE /admin/credentials/:id': true,
   'GET /admin/accounts/:id/links': true,
   'DELETE /admin/links/:id': true,
+  'GET /admin/link-blocks': true,
   'DELETE /admin/link-blocks': true,
   'PUT /admin/accounts/:id/roles/:role': true,
   'DELETE /admin/accounts/:id/roles/:role': true,
+  'PUT /admin/accounts/:id/system-role': true,
   'GET /admin/roles': true,
+  'GET /admin/contexts': true,
   'GET /admin/models': true,
   'PUT /admin/models/:name': true,
+  'GET /admin/budgets': true,
+  'GET /admin/budgets/:scope/:target': true,
+  'PUT /admin/budgets/:scope/:target': true,
+  'DELETE /admin/budgets/:scope/:target': true,
+  'GET /admin/usage': true,
   'GET /admin/adapters': true,
   'POST /admin/adapters': true,
   'POST /admin/adapters/:id/rotate': true,
@@ -110,6 +136,12 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'DELETE /admin/schedules/:id': true,
   'POST /admin/schedules/:id/fire': true,
   'GET /admin/schedules/:id/firings': true,
+  'GET /browser-connections': true,
+  'GET /browser-connections/:name': true,
+  'PATCH /browser-connections/:name': true,
+  'PUT /browser-connections/:name/session': true,
+  'DELETE /browser-connections/:name/session': true,
+  'POST /browser-connections/:name/upload-codes': true,
   'POST /threads/:thread/messages': true,
   'GET /openapi.json': true,
 };
@@ -134,10 +166,18 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /admin/accounts/:id/credentials']>().toEqualTypeOf<ServiceCredentialList>();
     expectTypeOf<ApiResponses['POST /admin/accounts/:id/credentials']>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<ApiResponses['GET /admin/roles']>().toEqualTypeOf<RoleList>();
+    expectTypeOf<ApiResponses['GET /admin/contexts']>().toEqualTypeOf<ToolsDescription>();
+    expectTypeOf<ApiResponses['GET /admin/system']>().toEqualTypeOf<SystemInfo>();
     expectTypeOf<ApiResponses['GET /admin/models']>().toEqualTypeOf<ModelList>();
+    expectTypeOf<ApiResponses['GET /admin/budgets']>().toEqualTypeOf<BudgetList>();
+    expectTypeOf<ApiResponses['GET /admin/budgets/:scope/:target']>().toEqualTypeOf<Budget>();
+    expectTypeOf<ApiResponses['GET /admin/usage']>().toEqualTypeOf<UsageReport>();
     expectTypeOf<ApiResponses['GET /admin/adapters']>().toEqualTypeOf<AdapterRegistrationList>();
     expectTypeOf<ApiResponses['GET /me/links']>().toEqualTypeOf<LinkedIdentityList>();
+    expectTypeOf<ApiResponses['POST /me/links']>().toEqualTypeOf<LinkStart>();
+    expectTypeOf<ApiResponses['POST /me/links/callback']>().toEqualTypeOf<LinkedIdentity>();
     expectTypeOf<ApiResponses['GET /admin/accounts/:id/links']>().toEqualTypeOf<LinkedIdentityList>();
+    expectTypeOf<ApiResponses['GET /admin/link-blocks']>().toEqualTypeOf<LinkBlockPage>();
     expectTypeOf<ApiResponses['GET /me/link-challenges/:token']>().toEqualTypeOf<LinkChallenge>();
     expectTypeOf<ApiResponses['POST /me/link-challenges/:token/confirm']>().toEqualTypeOf<LinkCode>();
     expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();
@@ -149,6 +189,9 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/schedules']>().toEqualTypeOf<Schedule>();
     expectTypeOf<ApiResponses['POST /admin/schedules/:id/fire']>().toEqualTypeOf<Firing>();
     expectTypeOf<ApiResponses['GET /admin/schedules/:id/firings']>().toEqualTypeOf<FiringPage>();
+    expectTypeOf<ApiResponses['GET /browser-connections']>().toEqualTypeOf<BrowserConnectionList>();
+    expectTypeOf<ApiResponses['GET /browser-connections/:name']>().toEqualTypeOf<BrowserConnection>();
+    expectTypeOf<ApiResponses['POST /browser-connections/:name/upload-codes']>().toEqualTypeOf<IssuedUploadCode>();
   });
 
   it('are the types that the modules return', () => {
@@ -170,9 +213,14 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<Awaited<ReturnType<IdentityAdmin['issueServiceCredential']>>>().toEqualTypeOf<IssuedServiceCredential>();
     expectTypeOf<AccessExplanation>().toEqualTypeOf<Explanation>();
     expectTypeOf<ConnectionInfo>().toEqualTypeOf<ConnectionView>();
+    expectTypeOf<ReturnType<ToolsModule['describe']>>().toEqualTypeOf<ToolsDescription>();
     expectTypeOf<ServerConsoleLink>().toEqualTypeOf<ConsoleLink>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['create']>>>().toEqualTypeOf<Schedule>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['firings']>>>().toEqualTypeOf<FiringPage>();
+    expectTypeOf<Awaited<ReturnType<BrowserConnections['get']>>>().toEqualTypeOf<BrowserConnection>();
+    expectTypeOf<Awaited<ReturnType<BrowserConnections['createUploadCode']>>>().toEqualTypeOf<IssuedUploadCode>();
+    expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['budgets']>>>().toEqualTypeOf<Budget[]>();
+    expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['usage']>>>().toEqualTypeOf<UsageRow[]>();
   });
 
   it('cover each route that registerApi registers', () => {
@@ -193,6 +241,8 @@ describe('the response types of the /v1 routes', () => {
     registerApi(api, options);
     // The outbox routes are outside `ApiResponses`, because no caller of the OpenAPI description can use them.
     const outbox = ['GET /adapter/outbox', 'POST /adapter/outbox/ack'];
-    expect(registered.sort()).toEqual([...Object.keys(ROUTES), ...outbox].sort());
+    // The login view is a WebSocket with no JSON body.
+    const websocket = [`GET ${LOGIN_VIEW_ROUTE}`];
+    expect(registered.sort()).toEqual([...Object.keys(ROUTES), ...outbox, ...websocket].sort());
   });
 });

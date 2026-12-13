@@ -1,0 +1,225 @@
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
+
+import type { LoginViewInput, LoginViewMessage } from '../api.js';
+import { loginViewSocketUrl } from '../client.js';
+import { PageTitle } from '../components.js';
+import { t } from '../messages.js';
+import type { MessageKey } from '../messages.js';
+import { Alert, AlertDescription } from '../ui/alert.js';
+import { Button } from '../ui/button.js';
+
+// The login view of SPECS.md, section "Browser connections", part 4 (#417). The page
+// draws each frame of the screen on a canvas, and takes the keys in a hidden textarea,
+// because an input method composes text only in an editable element. Neither part
+// needs a change of the Content-Security-Policy of the console.
+
+type Phase =
+  | { kind: 'connecting' }
+  | { kind: 'open'; width: number; height: number }
+  | { kind: 'busy'; by: string }
+  | { kind: 'closed'; reason: 'cancelled' | 'timeout' | 'error' };
+
+/** The largest viewport of the login view. The core keeps each viewport within it. */
+const MAX = { width: 1280, height: 720 };
+const MIN = { width: 320, height: 240 };
+
+/** The CDP modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8. */
+function modifiers(event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): number {
+  return (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
+}
+
+/** `/connections/<name>/login`: the screen of the site on the browser worker, for a login. */
+export function LoginViewPage({ name }: { name: string }) {
+  const navigate = useNavigate();
+  // The effect reads the newest navigate through a ref, so a new navigate opens no second view.
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const stage = useRef<HTMLDivElement>(null);
+  const screen = useRef<HTMLCanvasElement>(null);
+  const keys = useRef<HTMLTextAreaElement>(null);
+  const socket = useRef<WebSocket | null>(null);
+  const composing = useRef(false);
+  const [phase, setPhase] = useState<Phase>({ kind: 'connecting' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const width = Math.min(MAX.width, Math.max(MIN.width, Math.floor(stage.current?.clientWidth ?? MAX.width)));
+    const height = Math.min(MAX.height, Math.max(MIN.height, Math.round((width * 9) / 16)));
+    const ws = new WebSocket(loginViewSocketUrl(name, { width, height }, window.location.href));
+    ws.binaryType = 'arraybuffer';
+    socket.current = ws;
+    let ended = false;
+    let drawn = Promise.resolve();
+    const end = (next: Phase): void => {
+      ended = true;
+      setPhase(next);
+    };
+    ws.onmessage = (message: MessageEvent<string | ArrayBuffer>) => {
+      if (typeof message.data !== 'string') {
+        const frame = new Blob([message.data], { type: 'image/jpeg' });
+        // The frames draw in their order, one after the other.
+        drawn = drawn
+          .then(async () => {
+            const bitmap = await createImageBitmap(frame);
+            screen.current?.getContext('2d')?.drawImage(bitmap, 0, 0);
+            bitmap.close();
+          })
+          .catch(() => {});
+        return;
+      }
+      const event = JSON.parse(message.data) as LoginViewMessage;
+      if (event.type === 'ready') {
+        // The size changes here, before the first frame, because a change of the size clears the canvas.
+        if (screen.current !== null) {
+          screen.current.width = event.width;
+          screen.current.height = event.height;
+        }
+        setPhase({ kind: 'open', width: event.width, height: event.height });
+        keys.current?.focus();
+      } else if (event.type === 'saved') {
+        ended = true;
+        void navigateRef.current({ to: '/connections/$name', params: { name }, search: { login: 'done' } });
+      } else if (event.type === 'busy') {
+        end({ kind: 'busy', by: event.by });
+      } else {
+        end({ kind: 'closed', reason: event.reason });
+      }
+    };
+    ws.onclose = () => {
+      if (!ended) end({ kind: 'closed', reason: 'error' });
+    };
+    // The wheel listener is not passive, so the page itself does not scroll.
+    const canvas = screen.current;
+    const onWheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      send({ type: 'wheel', ...at(event), deltaX: event.deltaX, deltaY: event.deltaY, modifiers: modifiers(event) });
+    };
+    canvas?.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      // A person who leaves the page closes the view. The core then saves nothing.
+      ended = true;
+      canvas?.removeEventListener('wheel', onWheel);
+      ws.close();
+      socket.current = null;
+    };
+  }, [name, attempt]);
+
+  const send = (event: LoginViewInput): void => {
+    const ws = socket.current;
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event));
+  };
+
+  /** The point of a mouse event in the pixels of the viewport. */
+  const at = (event: { clientX: number; clientY: number }): { x: number; y: number } => {
+    const canvas = screen.current;
+    if (canvas === null) return { x: 0, y: 0 };
+    const box = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - box.left) * canvas.width) / Math.max(1, box.width),
+      y: ((event.clientY - box.top) * canvas.height) / Math.max(1, box.height),
+    };
+  };
+
+  const mouse = (type: 'mousedown' | 'mouseup' | 'mousemove') => (event: MouseEvent<HTMLCanvasElement>) => {
+    if (type === 'mousedown') {
+      event.preventDefault();
+      keys.current?.focus();
+    }
+    send({ type, ...at(event), button: event.button, buttons: event.buttons, clickCount: event.detail, modifiers: modifiers(event) });
+  };
+
+  const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    // During an input method composition, the view sends no key. compositionend sends the text.
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    // Ctrl+V or Cmd+V: the paste handler sends the text of the clipboard.
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') return;
+    event.preventDefault();
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    const text = event.key === 'Enter' ? '\r' : plain && event.key.length === 1 ? event.key : '';
+    send({ type: 'key', key: event.key, code: event.code, keyCode: event.keyCode, text, modifiers: modifiers(event) });
+  };
+
+  const close = (): void => {
+    socket.current?.close();
+    void navigate({ to: '/connections/$name', params: { name } });
+  };
+
+  const notice: MessageKey | null =
+    phase.kind === 'busy' ? 'loginView.busy' : phase.kind === 'closed' ? (`loginView.closed.${phase.reason}` as MessageKey) : null;
+  return (
+    <>
+      <PageTitle>{t('loginView.title', { name })}</PageTitle>
+      <p className="mb-2 text-sm text-muted-foreground">{t('loginView.help')}</p>
+      {phase.kind === 'connecting' && <p className="mb-2 text-sm">{t('loginView.connecting')}</p>}
+      {phase.kind === 'open' && (
+        <p className="mb-2 text-sm text-muted-foreground" data-login-view-size>
+          {t('loginView.size', { width: phase.width, height: phase.height })}
+        </p>
+      )}
+      {notice !== null && (
+        <Alert variant={phase.kind === 'closed' && phase.reason === 'error' ? 'destructive' : 'default'} className="my-4" data-login-view-notice={phase.kind}>
+          <AlertDescription>
+            <p>{t(notice, { by: phase.kind === 'busy' ? phase.by : '' })}</p>
+          </AlertDescription>
+        </Alert>
+      )}
+      <div ref={stage} className="relative mb-4 w-full max-w-[1280px]">
+        <canvas
+          ref={screen}
+          aria-label={t('loginView.screen', { name })}
+          className={phase.kind === 'open' ? 'block h-auto max-w-full touch-none border' : 'hidden'}
+          onMouseDown={mouse('mousedown')}
+          onMouseUp={mouse('mouseup')}
+          onMouseMove={mouse('mousemove')}
+          onContextMenu={(event) => event.preventDefault()}
+        />
+        <textarea
+          ref={keys}
+          aria-label={t('loginView.keys', { name })}
+          autoComplete="off"
+          spellCheck={false}
+          className="absolute top-0 left-0 h-px w-px resize-none overflow-hidden border-0 p-0 opacity-0"
+          onKeyDown={keyDown}
+          onKeyUp={(event) => {
+            if (!composing.current && !event.nativeEvent.isComposing) event.preventDefault();
+          }}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            event.currentTarget.value = '';
+            if (event.data !== '') send({ type: 'text', text: event.data });
+          }}
+          onPaste={(event) => {
+            event.preventDefault();
+            const text = event.clipboardData.getData('text/plain');
+            if (text !== '') send({ type: 'text', text });
+          }}
+        />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {phase.kind === 'busy' || phase.kind === 'closed' ? (
+          <Button
+            type="button"
+            onClick={() => {
+              setPhase({ kind: 'connecting' });
+              setAttempt((n) => n + 1);
+            }}
+          >
+            {t('loginView.again')}
+          </Button>
+        ) : (
+          <Button type="button" variant="outline" onClick={close}>
+            {t('loginView.cancel')}
+          </Button>
+        )}
+        <Link to="/connections/$name" params={{ name }} className="self-center text-sm underline-offset-4 hover:underline">
+          {t('loginView.back')}
+        </Link>
+      </div>
+    </>
+  );
+}

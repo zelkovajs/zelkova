@@ -266,7 +266,7 @@ describe('the OAuth authorization server', () => {
     }
 
     // Without the path filter of the handler, Better Auth itself refuses the endpoint.
-    const secret = await h.store.secrets.use(AUTH_SECRET);
+    const secret = await h.store.internalKeys.use(AUTH_SECRET);
     const deps = {
       store: h.store,
       logger: h.logger,
@@ -291,7 +291,7 @@ describe('the OAuth authorization server', () => {
 
   it('disables each endpoint of the OAuth plugins that the handler does not serve', async () => {
     const h = await open();
-    const secret = await h.store.secrets.use(AUTH_SECRET);
+    const secret = await h.store.internalKeys.use(AUTH_SECRET);
     const deps = {
       store: h.store,
       logger: h.logger,
@@ -316,7 +316,7 @@ describe('the OAuth authorization server', () => {
 
   it('maps each field of each Better Auth model to its snake_case column', async () => {
     const h = await open();
-    const secret = await h.store.secrets.use(AUTH_SECRET);
+    const secret = await h.store.internalKeys.use(AUTH_SECRET);
     const deps = {
       store: h.store,
       logger: h.logger,
@@ -447,6 +447,9 @@ describe('the migration of the OAuth tables', () => {
         '202612050280_identity_link-challenges',
         '202612050290_identity_service-credentials',
         '202612060300_identity_link-blocks',
+        '202612070310_identity_link-states',
+        '202612070320_identity_passkeys-two-factor',
+        '202612090330_identity_link-block-names',
       ]);
       await db.destroy();
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { DatabaseAdapter, ZelkovaError, isZodSchema, parseDuration } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter, Duration } from '@zelkovajs/core/contracts';
+import { DatabaseAdapter, ZelkovaError, isZodSchema, parseDuration } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter, Duration } from '@zelkovajs/adapter-kit/contracts';
 
 import { toHttpError } from './errors.js';
 import { OAuthTokenSource } from './oauth.js';

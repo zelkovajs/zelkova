@@ -1,6 +1,8 @@
 import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+import type { AccountFactors } from '../../../src/contracts/views.js';
 import { ApiError } from './api.js';
 import type { RunStatus, RunView } from './api.js';
 import { describeError, inputIssues } from './errors.js';
@@ -9,6 +11,9 @@ import { t } from './messages.js';
 import type { MessageKey } from './messages.js';
 import { Alert, AlertDescription } from './ui/alert.js';
 import { Badge } from './ui/badge.js';
+import { Button } from './ui/button.js';
+import { Input } from './ui/input.js';
+import { Label } from './ui/label.js';
 import type { badgeVariants } from './ui/badge.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table.js';
 
@@ -102,13 +107,23 @@ export function ValueText({ value, label }: { value: unknown; label: string }) {
   );
 }
 
-export function RunTable({ runs }: { runs: readonly RunView[] }) {
+/**
+ * A table of runs. With `accountName`, the table also shows the account that started each
+ * run and the trigger. Only the lists for `zelkova:runs-all` give the account of a run.
+ */
+export function RunTable({ runs, accountName }: { runs: readonly RunView[]; accountName?: (id: string) => string }) {
   return (
     <Table className="mb-4">
       <TableHeader>
         <TableRow>
           <TableHead scope="col">{t('runs.column.run')}</TableHead>
           <TableHead scope="col">{t('runs.column.workflow')}</TableHead>
+          {accountName !== undefined && (
+            <>
+              <TableHead scope="col">{t('runs.column.account')}</TableHead>
+              <TableHead scope="col">{t('runs.column.trigger')}</TableHead>
+            </>
+          )}
           <TableHead scope="col">{t('runs.column.status')}</TableHead>
           <TableHead scope="col">{t('runs.column.created')}</TableHead>
         </TableRow>
@@ -122,6 +137,12 @@ export function RunTable({ runs }: { runs: readonly RunView[] }) {
               </Link>
             </TableCell>
             <TableCell>{run.workflow}</TableCell>
+            {accountName !== undefined && (
+              <>
+                <TableCell>{run.accountId === undefined ? '' : accountName(run.accountId)}</TableCell>
+                <TableCell>{run.trigger}</TableCell>
+              </>
+            )}
             <TableCell>
               <StatusBadge status={run.status} />
             </TableCell>
@@ -130,5 +151,71 @@ export function RunTable({ runs }: { runs: readonly RunView[] }) {
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+/**
+ * The second factors of a person: "Passkey (2)", "Authenticator app", both, or "None".
+ * When the factor rule applies to a person with none, a badge states that the person
+ * must enroll at the next sign-in. The Administrators page and the People page show it.
+ */
+export function FactorsCell({ factors }: { factors: AccountFactors | null }) {
+  if (factors === null) return <TableCell />;
+  const names = [
+    ...(factors.passkeys > 0 ? [t('factors.passkeys', { count: factors.passkeys })] : []),
+    ...(factors.totp ? [t('factors.totp')] : []),
+  ];
+  return (
+    <TableCell data-factors={names.length === 0 ? (factors.required ? 'missing' : 'none') : 'present'}>
+      {names.length > 0 ? (
+        names.join(', ')
+      ) : factors.required ? (
+        <Badge variant="destructive">
+          {t('factors.none')}: {t('factors.required')}
+        </Badge>
+      ) : (
+        t('factors.none')
+      )}
+    </TableCell>
+  );
+}
+
+/**
+ * A read-only value with a copy button. Give `copyLabel` when the dialog has more than
+ * one copy button, so that each button has its own name.
+ */
+export function CopyField({
+  id,
+  label,
+  value,
+  failedText,
+  copyLabel,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  failedText: string;
+  copyLabel?: string;
+}) {
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyValue = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopy('copied');
+    } catch {
+      setCopy('failed');
+    }
+  };
+  return (
+    <div className="grid gap-1">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="flex gap-2">
+        <Input id={id} readOnly value={value} className="font-mono" onFocus={(event) => event.currentTarget.select()} />
+        <Button type="button" variant="outline" aria-label={copyLabel} onClick={() => void copyValue()}>
+          {copy === 'copied' ? t('people.copied') : t('people.copy')}
+        </Button>
+      </div>
+      {copy === 'failed' && <p className="text-sm text-destructive">{failedText}</p>}
+    </div>
   );
 }

@@ -10,15 +10,25 @@ import type { InstanceInfo, InstanceRow } from './instances.js';
 import { RUN_STATUSES, runtimeContribution } from './migrations.js';
 import type { RunStatus } from './migrations.js';
 import { RUNS_CHANNEL, createRunRecords } from './records.js';
+import { readOldestQueuedSeconds } from './stats.js';
 import type { RunRecords } from './records.js';
 import type { WorkflowRegistry } from './registry.js';
 import { createRouter } from './router.js';
+import { createRelogins } from './relogins.js';
 import { ACCOUNT_SUSPENDED_REASON, createRunService } from './runs.js';
 import { resolveRuntimeSettings } from './settings.js';
 import type { RuntimeSettingsInput } from './settings.js';
-import { deleteOldInstancesTask, failEndedRunsTask, recoverInstancesTask, startSweeper, wakeWaitingRunsTask } from './sweeper.js';
+import {
+  cancelOldVersionsTask,
+  deleteOldInstancesTask,
+  enqueueQueuedRunsTask,
+  failEndedRunsTask,
+  recoverInstancesTask,
+  startSweeper,
+  wakeWaitingRunsTask,
+} from './sweeper.js';
 import type { Sweeper, SweeperTask } from './sweeper.js';
-import type { RuntimeModule } from './types.js';
+import type { ReloginRuleSource, RuntimeModule } from './types.js';
 
 const LISTEN_RETRY_MS = 5_000;
 const STATUSES: ReadonlySet<string> = new Set(RUN_STATUSES);
@@ -35,6 +45,13 @@ export interface RuntimeOptions {
   executor: ExecutorFactory;
   /** The `runtime` and `router` settings of the configuration. */
   settings?: RuntimeSettingsInput;
+  /** `server.publicUrl`, for the link to the login view of a re-login wait. The default is no host: the link starts with `/`. */
+  publicUrl?: string;
+  /**
+   * The rule source of the re-login waits, from the browser module. The runtime sets it
+   * before the executor starts, so a run that the engine recovers at its start sees it.
+   */
+  reloginRule?: ReloginRuleSource;
   clock?: Clock;
   /** Makes the run IDs. The default takes the ULID time from the clock. */
   ids?: IdGenerator;
@@ -46,7 +63,7 @@ export interface RuntimeOptions {
    * The instance that this runtime runs as. With it, the runtime writes the row of the
    * instance in `instances`, starts the heartbeat, and runs sweeper tasks 1 and 6. Task 6
    * deletes the rows of old instances. Without it, the runtime writes no row, and the
-   * sweeper runs only tasks 3 and 5.
+   * sweeper runs only tasks 2 to 5.
    */
   instance?: InstanceInfo;
   /**
@@ -82,8 +99,10 @@ export interface RunningRuntime extends RuntimeModule {
   /** Runs one pass of the sweeper now, for tests. The timer runs a pass every `runtime.sweepInterval`. */
   sweep(): Promise<void>;
   /**
-   * Stops the sweeper, the heartbeat and the listener. Then it stops the executor,
-   * which gives the runs up to `runtime.shutdownGrace`. Last, it sets `stopped_at`.
+   * Stops the sweeper and the listener. Then it stops the executor, which gives the runs
+   * up to `runtime.shutdownGrace` to wait, sleep or end. Last, it stops the heartbeat and
+   * sets `stopped_at`. The heartbeat continues during the drain, so no other instance
+   * finds this instance lost and recovers its runs then.
    */
   close(): Promise<void>;
 }
@@ -147,6 +166,13 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   await startListener();
 
   let executor: Executor | null = null;
+  const send = async (runId: RunId, topic: string): Promise<void> => {
+    if (executor?.send === undefined) return;
+    await executor.send(runId, topic);
+  };
+  const publicUrl = (options.publicUrl ?? '').replace(/\/+$/, '');
+  const relogins = createRelogins({ store, logger, clock, send, out });
+  if (options.reloginRule !== undefined) relogins.setRuleSource(options.reloginRule);
   const router = createRouter({
     store,
     records,
@@ -170,13 +196,12 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     subscribe,
     logger,
     out,
-    send: async (runId, topic) => {
-      if (executor?.send === undefined) return;
-      await executor.send(runId, topic);
-    },
+    publicUrl,
+    send,
     steps: async (runId) => (executor?.steps === undefined ? [] : executor.steps(runId)),
     cancel: (runId) => executor?.cancel?.(runId) ?? Promise.resolve(),
     retentionMs: (run) => workflows.get(run.workflow)?.retentionMs ?? settings.defaultRetentionMs,
+    instanceTimeoutMs: settings.instanceTimeoutMs,
   });
 
   // The row exists before DBOS launches. DBOS recovers the runs of this ID at the launch.
@@ -203,6 +228,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       clock,
       settings,
       subscribe,
+      relogins: { rule: relogins.source, publicUrl },
       ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
     });
   } catch (error) {
@@ -220,9 +246,13 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
   if (options.instance !== undefined && executor.recover !== undefined) {
     tasks.push(recoverInstancesTask({ store, executor: current, self: options.instance.id, instanceTimeoutMs: settings.instanceTimeoutMs, out }));
   }
+  if (executor.known !== undefined) {
+    tasks.push(enqueueQueuedRunsTask({ store, workflows, executor: current, clock, out }));
+  }
   if (executor.send !== undefined) {
     tasks.push(wakeWaitingRunsTask({ store, executor: current, clock, out }));
   }
+  tasks.push(cancelOldVersionsTask({ store, workflows, runs, out }));
   if (executor.ended !== undefined) {
     tasks.push(failEndedRunsTask({ store, records, workflows, executor: current, settings, clock, out }));
   }
@@ -235,6 +265,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     router,
     runs,
     store: runtimeContribution,
+    relogins: { setRuleSource: relogins.setRuleSource, answer: relogins.answer, wake: relogins.wake },
     cancelRunsOf: (accountId) => runs.cancelAccount(accountId, ACCOUNT_SUSPENDED_REASON),
     records,
     listening: () => listener !== null,
@@ -243,7 +274,6 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
     async close() {
       closed = true;
       await sweeper.stop();
-      await row?.stop();
       retry?.cancel();
       const open = listener;
       listener = null;
@@ -251,8 +281,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<RunningRun
       try {
         await executor?.close?.({ graceMs: settings.shutdownGraceMs });
       } finally {
-        // After the engine stopped, or failed to stop, the process ends. So another instance
-        // recovers the remaining runs at its next sweep, not after runtime.instanceTimeout.
+        // The heartbeat continued during the drain (#647). It stops here, after the engine
+        // stopped or failed to stop. The process then ends, so another instance recovers the
+        // remaining runs at its next sweep, not after runtime.instanceTimeout.
         await row?.markStopped();
       }
     },
@@ -269,18 +300,6 @@ async function readRunGauges(store: Pick<SystemStore, 'db'>, clock: Clock): Prom
     .execute();
   const gauges: RunGauges = { queued: 0, running: 0, waiting: 0, oldestQueuedSeconds: 0 };
   for (const row of counts) gauges[row.status as 'queued' | 'running' | 'waiting'] = Number(row.n);
-  if (gauges.queued > 0) {
-    // A run ID is a ULID, so the smallest queued ID is the oldest queued run.
-    const oldest = await store.db
-      .selectFrom('runs')
-      .select('created_at')
-      .where('status', '=', 'queued')
-      .orderBy('id')
-      .limit(1)
-      .executeTakeFirst();
-    if (oldest !== undefined) {
-      gauges.oldestQueuedSeconds = Math.max(0, (clock.now().getTime() - new Date(oldest.created_at).getTime()) / 1_000);
-    }
-  }
+  if (gauges.queued > 0) gauges.oldestQueuedSeconds = (await readOldestQueuedSeconds(store, clock)) ?? 0;
   return gauges;
 }

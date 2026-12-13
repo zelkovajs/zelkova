@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -5,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startTestInstance } from '@zelkovajs/core/testing';
+import type { Page } from 'playwright';
 import { build } from 'vite';
 
 import { AppModule } from '../../src/app.module.js';
@@ -13,6 +15,37 @@ import { AppModule } from '../../src/app.module.js';
 export const projectDir = fileURLToPath(new URL('../../', import.meta.url));
 
 export const PASSWORD = 'correct horse battery';
+
+/**
+ * The RFC 6238 code of a TOTP key, as an authenticator app computes it: 6 digits, a
+ * step of 30 seconds and HMAC-SHA-1. The key is the base32 text that `/enroll` shows.
+ */
+export function totpCode(key: string, at: number = Date.now()): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const char of key.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
+  const bytes: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
+  const mac = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
+  const offset = (mac[mac.length - 1] ?? 0) & 0x0f;
+  return ((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).toString().padStart(6, '0');
+}
+
+/**
+ * The owner needs a second factor, so the invitation opens `/enroll`. The page adds an
+ * authenticator app. Returns the TOTP key for the later sign-ins.
+ */
+export async function enrollTotp(page: Page): Promise<string> {
+  await page.waitForURL((current) => current.pathname === '/enroll');
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Add an authenticator app' }).click();
+  const key = (await page.locator('[data-totp-key]').textContent()) ?? '';
+  await page.getByLabel('Code').fill(totpCode(key));
+  await page.getByRole('button', { name: 'Confirm' }).click();
+  return key;
+}
 
 /** Builds the example console with Vite into a new directory, and returns the directory. */
 export async function buildConsole(): Promise<string> {

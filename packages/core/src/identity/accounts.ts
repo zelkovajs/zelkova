@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
-import { ZelkovaError } from '../contracts/index.js';
+import { MIGRATE_ACTOR, ZelkovaError } from '../contracts/index.js';
 import type { AccountId } from '../contracts/index.js';
 import { advisoryLockKey } from '../store/index.js';
 import type { Transaction } from '../store/index.js';
@@ -133,6 +133,36 @@ export async function createOwner(deps: IdentityDeps, input: CreateOwnerInput): 
     });
     const appRoles = await appRolesOf(tx, accountId);
     return { account: toAccount(row, appRoles), inviteUrl: invitation.url };
+  });
+}
+
+/**
+ * `zelkova accounts reset-factors`: the recovery of a person who lost each factor, also
+ * of a sole owner. It ends the open invitations of the active account and issues a new
+ * invitation that is valid for 24 hours. The acceptance of the invitation deletes the
+ * passkeys and the TOTP row of the account, as for `reissueInvite`. The admin entry
+ * `account.reset-factors` has the actor `MIGRATE_ACTOR`, and it goes into the
+ * transaction of the invitation.
+ *
+ * @throws {ZelkovaError} `not_found` for an unknown email or an account that is not an
+ *   active person account. Nothing changes.
+ */
+export async function resetFactors(deps: IdentityDeps, emailInput: string): Promise<{ account: Account; inviteUrl: string }> {
+  const email = typeof emailInput === 'string' ? normalizeEmail(emailInput) : '';
+  return deps.store.transaction(async (tx) => {
+    const row = await tx.selectFrom('accounts').selectAll().where('email', '=', email).forUpdate().executeTakeFirst();
+    if (row === undefined || row.kind !== 'person' || row.status !== 'active') {
+      throw new ZelkovaError('not_found', 'No active account has this email.', { field: 'email' });
+    }
+    const accountId = row.id as AccountId;
+    const invitation = await issueInvitation(deps, tx, accountId, null, OWNER_INVITATION_TTL_MS);
+    await deps.logger.writeInTx(tx, {
+      kind: 'admin',
+      accountId: MIGRATE_ACTOR,
+      outcome: 'ok',
+      meta: { action: 'account.reset-factors', target: accountId, invitation: invitation.id },
+    });
+    return { account: toAccount(row, await appRolesOf(tx, accountId)), inviteUrl: invitation.url };
   });
 }
 

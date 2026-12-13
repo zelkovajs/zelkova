@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   CONSOLE_LINKS,
   CONSOLE_TITLE,
+  CRM_PASSWORD,
   OAUTH_CLIENTS,
   OAUTH_REDIRECT_URI,
   PASSWORD,
@@ -16,16 +17,22 @@ import {
   startInstance,
 } from './support/instance.js';
 import type { TestWait } from './support/instance.js';
-import type { AdapterRegistrationId, WaitId } from '../../src/contracts/index.js';
+import type { AdapterRegistrationId, Caller, WaitId } from '../../src/contracts/index.js';
 import { requestAccessToken } from '../../src/testing/oauth.js';
 import type { WaitRow } from '../../src/runtime/waits.js';
 import type { Instance, Person } from './support/instance.js';
+import { totpCode } from '../identity/support/factors.js';
+import { FAKE_CLIENT_SECRET } from '../identity/support/oidc.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
 // instance on the embedded PostgreSQL. SPECS.md, section "Console", part "7.
 // Acceptance tests". Run `pnpm exec playwright install chromium` once on a new machine.
 
 const BROWSER_TIMEOUT_MS = 120_000;
+
+// expect.poll stops after 1 second by default. A loaded machine can take longer to load or
+// update the page, so a poll that waits for the page uses this timeout.
+const PAGE_WAIT = { timeout: 30_000 };
 
 let consoleRoot: string;
 let instance: Instance;
@@ -53,9 +60,9 @@ interface Tab {
   dialogs: string[];
 }
 
-/** A new browser context without cookies, and one page in it. */
-async function newTab(): Promise<Tab> {
-  const context = await browser.newContext({ baseURL: instance.url });
+/** A new browser context without cookies, and one page in it. The default base URL is that of the main instance. */
+async function newTab(baseURL: string = instance.url): Promise<Tab> {
+  const context = await browser.newContext({ baseURL });
   contexts.push(context);
   const page = await context.newPage();
   const tab: Tab = { page, problems: [], dialogs: [] };
@@ -188,12 +195,12 @@ async function grantScopes(accountId: string, clientId: string): Promise<(string
   return rows.map((row) => row.scope);
 }
 
-/** Registers a user adapter on the Adapters page, closes the dialog, and returns the credential. */
+/** Registers a chat service adapter on the Chat services page, closes the dialog, and returns the credential. */
 async function registerAdapter(page: Page, name: string): Promise<string> {
   await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Provider').fill('slack');
   await page.getByLabel('Tenant').fill(name);
-  await page.getByRole('button', { name: 'Register', exact: true }).click();
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: `The credential of ${name}` });
   await dialog.waitFor();
   const credential = await dialog.getByLabel('Credential').inputValue();
@@ -216,7 +223,7 @@ function adapterMe(credential: string, user: string): Promise<Response> {
   return fetch(`${instance.url}/v1/me`, { headers: { authorization: `Bearer ${credential}`, 'zelkova-platform-user': user } });
 }
 
-/** Registers a user adapter through the API as Alice, and returns its ID. */
+/** Registers a chat service adapter through the API as Alice, and returns its ID. */
 async function adapterId(name: string): Promise<AdapterRegistrationId> {
   const cookie = await instance.sessionCookie(instance.alice);
   const response = await fetch(`${instance.url}/v1/admin/adapters`, {
@@ -268,6 +275,45 @@ function navLinks(page: Page) {
   return page.getByRole('navigation', { name: 'Main' }).getByRole('link');
 }
 
+/** True when the page is not wider than the window. The test code has no DOM types, so the check is a string. */
+async function fitsWindow(page: Page): Promise<boolean> {
+  return (await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')) as boolean;
+}
+
+/**
+ * Each problem of the header layout as text: a page wider than the window, a missing
+ * item, or a visible item of the header that is outside the header or over a different
+ * item. `expected` holds the name of each visible item, in order.
+ */
+async function headerProblems(page: Page, expected: string[]): Promise<string[]> {
+  const problems: string[] = [];
+  if (!(await fitsWindow(page))) problems.push('the page is wider than the window');
+  const header = page.getByRole('banner');
+  const box = await header.boundingBox();
+  if (box === null) return [...problems, 'no header'];
+  const items: { name: string; rect: { x: number; y: number; width: number; height: number } }[] = [];
+  // Playwright counts an element with an empty box as not visible, so an item squeezed to nothing is missing.
+  for (const element of await header.locator('a, button, [role="group"]').all()) {
+    if (!(await element.isVisible())) continue;
+    const rect = await element.boundingBox();
+    if (rect === null) continue;
+    items.push({ name: (await element.getAttribute('aria-label')) ?? (await element.textContent()) ?? '', rect });
+  }
+  const names = items.map((item) => item.name);
+  if (JSON.stringify(names) !== JSON.stringify(expected)) problems.push(`the header shows ${JSON.stringify(names)}`);
+  for (const item of items) {
+    if (item.rect.x < box.x || item.rect.x + item.rect.width > box.x + box.width) problems.push(`${item.name} is outside the header`);
+  }
+  for (const [index, a] of items.entries()) {
+    for (const b of items.slice(index + 1)) {
+      const overlap =
+        a.rect.x < b.rect.x + b.rect.width && b.rect.x < a.rect.x + a.rect.width && a.rect.y < b.rect.y + b.rect.height && b.rect.y < a.rect.y + a.rect.height;
+      if (overlap) problems.push(`${a.name} is over ${b.name}`);
+    }
+  }
+  return problems;
+}
+
 describe('console in the browser', () => {
   it('invitation: Erin chooses a password on /invite/<token> and sees the landing page', async () => {
     const response = await aliceRequest('POST', '/v1/admin/accounts', { email: 'erin@example.com', displayName: 'Erin' });
@@ -275,7 +321,7 @@ describe('console in the browser', () => {
     const { inviteUrl } = (await response.json()) as { inviteUrl: string };
     const { page, problems } = await newTab();
     await page.goto(new URL(inviteUrl).pathname);
-    await expect.poll(() => page.getByText('erin@example.com').count()).toBe(1);
+    await expect.poll(() => page.getByText('erin@example.com').count(), PAGE_WAIT).toBe(1);
     await page.getByLabel('New password').fill(PASSWORD);
     await page.getByLabel('Type the password again').fill(PASSWORD);
     await page.getByRole('button', { name: 'Accept and sign in' }).click();
@@ -393,6 +439,58 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('sidebar: an owner sees each item at 1920 px and at 375 px, with no overlap and no overflow, and the current page is marked', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.setViewportSize({ width: 1920, height: 1000 });
+    await page.goto('/runs');
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    // The instance has browser connections, and an owner sees each one, so the main group also holds Connections.
+    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
+    const banner = page.getByRole('banner');
+    const menuButton = banner.getByRole('button', { name: 'Open the menu' });
+
+    // On a wide screen the sidebar shows both groups, and the header has no menu button.
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    await navLinks(page).getByText('Connections', { exact: true }).waitFor();
+    expect(await navLinks(page).allTextContents()).toEqual(all);
+    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(5));
+    expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
+    expect(await menuButton.isVisible()).toBe(false);
+    const headerItems = [CONSOLE_TITLE, 'Signed-in account', 'My account', 'Sign out'];
+    expect(await headerProblems(page, headerItems)).toEqual([]);
+
+    // On a narrow screen the sidebar hides, and the menu button opens it with the keyboard.
+    await page.setViewportSize({ width: 375, height: 700 });
+    await expect.poll(() => nav.count()).toBe(0);
+    expect(await headerProblems(page, ['Open the menu', ...headerItems])).toEqual([]);
+    await menuButton.focus();
+    await page.keyboard.press('Enter');
+    const menu = page.getByRole('dialog', { name: 'Menu' });
+    await menu.waitFor();
+    const menuNav = menu.getByRole('navigation', { name: 'Main' });
+    expect(await menuNav.getByRole('link').allTextContents()).toEqual(all);
+    expect(await menuNav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
+    expect(await fitsWindow(page)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => menu.count()).toBe(0);
+    // The focus goes back to the button that opened the menu.
+    expect(await page.evaluate("document.activeElement.getAttribute('aria-label')")).toBe('Open the menu');
+
+    // A link in the menu opens its page and closes the menu.
+    await menuButton.click();
+    await menuNav.getByRole('link', { name: 'Logs' }).click();
+    await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
+    await expect.poll(() => menu.count()).toBe(0);
+    await menuButton.click();
+    expect(await menuNav.locator('[aria-current="page"]').allTextContents()).toEqual(['Logs']);
+
+    // A wider window shows the sidebar, and the menu closes, so that the page is not inert.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(() => menu.count()).toBe(0);
+    expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Logs']);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('acceptance 8: a run whose result is <script>alert(1)</script> shows the text, and no script runs', async () => {
     const { page, problems, dialogs } = await signedIn(instance.bob);
     const id = await startFromForm(page);
@@ -424,7 +522,7 @@ describe('console in the browser', () => {
     await instance.start(id);
     await page.goto(`/runs/${encodeURIComponent(id)}`);
     const status = page.locator('[data-run-status]');
-    await expect.poll(() => status.getAttribute('data-run-status')).toBe('running');
+    await expect.poll(() => status.getAttribute('data-run-status'), PAGE_WAIT).toBe('running');
     // Issue 78: the text colour and the background change at the same moment.
     expect(await page.evaluate("getComputedStyle(document.querySelector('[data-run-status]')).transitionProperty")).toBe(
       'box-shadow',
@@ -447,7 +545,7 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.bob);
     const id = await startFromForm(page);
     const status = page.locator('[data-run-status]');
-    await expect.poll(() => status.getAttribute('data-run-status')).toBe('queued');
+    await expect.poll(() => status.getAttribute('data-run-status'), PAGE_WAIT).toBe('queued');
     // The poll is open now. Before issue 57, the start showed only after the 30-second wait.
     await page.waitForTimeout(500);
 
@@ -601,7 +699,7 @@ describe('console in the browser', () => {
     const check = async (route: string): Promise<void> => {
       visited.push(route);
       // Each page shows at least one shadcn/ui component, and the stylesheet applies.
-      await page.locator('[data-slot]').first().waitFor();
+      await page.locator('[data-slot]:visible').first().waitFor();
       expect(await violations(), route).toEqual([]);
       expect(policyErrors(), route).toEqual([]);
     };
@@ -729,7 +827,7 @@ describe('console in the browser', () => {
 
     const { page, problems } = await signedIn(instance.alice);
     const items = await navLinks(page).allTextContents();
-    expect(items[items.length - 1]).toBe('Logs');
+    expect(items.slice(-3)).toEqual(['Logs', 'System', 'Administrators']);
     await navLinks(page).getByText('Logs').click();
     await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
     const adminRow = page.locator(`[data-log-id="${adminEntry}"]`);
@@ -737,7 +835,7 @@ describe('console in the browser', () => {
     await adminRow.getByText('Show').click();
     expect(await adminRow.getByLabel(`Details of ${adminEntry}`).textContent()).toContain('keys.rewrap');
 
-    await page.getByLabel('Kind').selectOption('request');
+    await page.getByLabel('Kind', { exact: true }).selectOption('request');
     await page.getByRole('button', { name: 'Apply' }).click();
     await page.locator(`[data-log-id="${requestEntry}"]`).waitFor();
     await expect.poll(() => adminRow.count()).toBe(0);
@@ -749,6 +847,27 @@ describe('console in the browser', () => {
     await member.page.goto('/admin/logs');
     await member.page.getByText('This needs a permission that you do not have: zelkova:logs.').waitFor();
     expect(member.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('logs, acceptance 15: an administrator chooses one workflow, and the Logs page shows only its entries', async () => {
+    // No workflow of the instance has these names, so only these two entries have them.
+    const reportEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZWB';
+    const reminderEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZWA';
+    await instance.pg.query(
+      `insert into logs (id, at, kind, workflow, account_id, name, outcome) values ($1, now(), 'step', 'logs-report', $2, 'draft', 'ok'), ($3, now(), 'step', 'logs-reminder', $2, 'send', 'ok')`,
+      [reportEntry, instance.alice.id, reminderEntry],
+    );
+
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/logs');
+    await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
+    await page.locator(`[data-log-id="${reminderEntry}"]`).waitFor();
+
+    await page.getByLabel('Workflow').fill('logs-report');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    await expect.poll(() => page.locator('[data-log-id]').count(), PAGE_WAIT).toBe(1);
+    await page.locator(`[data-log-id="${reportEntry}"]`).waitFor();
+    expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
   it('run logs: the starter sees the logs of the run on the run page, and they refresh when the status changes', async () => {
@@ -876,7 +995,7 @@ describe('console in the browser', () => {
     const { id } = await aliceWaitingRun();
     const { page, problems } = await signedIn(instance.bob);
     await page.goto(`/runs/${encodeURIComponent(id)}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     await page.waitForResponse((response) => response.url().endsWith(`/v1/runs/${id}/steps`));
     await expect.poll(() => page.getByRole('region', { name: 'Steps' }).count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Cancel run' }).count()).toBe(0);
@@ -895,7 +1014,7 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.bob);
     const logsRead = page.waitForResponse((response) => response.url().includes(`/v1/runs/${id}/logs`));
     await page.goto(`/runs/${encodeURIComponent(id)}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     expect((await logsRead).status()).toBe(404);
     await expect.poll(() => page.getByRole('region', { name: 'Logs' }).count()).toBe(0);
     expect(await page.getByText('Not found or not yours', { exact: false }).count()).toBe(0);
@@ -927,6 +1046,35 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('restricted models: the run page shows the models of a run that read a restricted context', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const id = await startFromForm(page);
+    await page.locator('[data-run-status="queued"]').waitFor();
+    expect(await page.locator('[data-run-restriction]').count()).toBe(0);
+
+    // The same columns that RunHooks.restrictModels sets at the first read of crm.
+    const restrict = (models: string) =>
+      instance.pg.query(
+        `update runs set restricted_models = $2::text[],
+           restricted_contexts = jsonb_build_array(jsonb_build_object('name', 'crm', 'models', to_jsonb($2::text[]))) where id = $1`,
+        [id, models],
+      );
+    await restrict('{default}');
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    const restriction = page.locator('[data-run-restriction]');
+    await restriction.waitFor();
+    expect(await restriction.getAttribute('data-run-restriction')).toBe('default');
+    expect(await page.getByText('Restricted to models').count()).toBe(1);
+    expect(await restriction.textContent()).toBe('default');
+
+    // An empty list: the run can use no model.
+    await restrict('{}');
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    await expect.poll(() => restriction.textContent(), PAGE_WAIT).toBe('The run can use no model');
+    expect(await restriction.getAttribute('data-run-restriction')).toBe('');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('people: an owner invites a person, sees the invitation URL once, and assigns and removes roles', async () => {
     const tab = await newTab();
     const { page } = tab;
@@ -938,13 +1086,13 @@ describe('console in the browser', () => {
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-4)).toEqual(['People', 'Schedules', 'Adapters', 'Logs']);
+    expect(items.slice(-11)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
 
     // The invitation URL shows once in a dialog, with a warning and a copy button.
-    await page.getByLabel('Email').fill('carol@example.com');
+    await page.getByLabel('Email', { exact: true }).fill('carol@example.com');
     await page.getByLabel('Name', { exact: true }).fill('Carol');
     await page.getByRole('button', { name: 'Invite', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'The invitation URL of Carol' });
@@ -1008,7 +1156,7 @@ describe('console in the browser', () => {
   it('people: a suspension needs a confirmation that names the account, and the owner reactivates it', async () => {
     const { page, problems } = await signedIn(instance.alice);
     await page.goto('/admin/people');
-    await page.getByLabel('Email').fill('dave@example.com');
+    await page.getByLabel('Email', { exact: true }).fill('dave@example.com');
     await page.getByLabel('Name', { exact: true }).fill('Dave');
     await page.getByRole('button', { name: 'Invite', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
@@ -1072,6 +1220,7 @@ describe('console in the browser', () => {
     // A service account gets no invitation and shows no system role.
     expect(await row.getByRole('button', { name: 'New invitation' }).count()).toBe(0);
     expect(await page.getByRole('columnheader', { name: 'System role' }).count()).toBe(0);
+    expect(await page.getByRole('columnheader', { name: 'Second factor' }).count()).toBe(0);
 
     await row.getByRole('button', { name: 'Issue a credential to Nightly CI' }).click();
     const dialog = page.getByRole('dialog', { name: 'The new credential of Nightly CI' });
@@ -1118,7 +1267,7 @@ describe('console in the browser', () => {
       await dialog.getByRole('button', { name: 'Close' }).click();
       await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
     }
-    await expect.poll(() => row.locator('[data-credential-id]').count()).toBe(2);
+    await expect.poll(() => row.locator('[data-credential-id]').count(), PAGE_WAIT).toBe(2);
 
     await issue.click();
     await page.getByText('Revoke one first.', { exact: false }).waitFor();
@@ -1137,7 +1286,7 @@ describe('console in the browser', () => {
 
     await row.getByRole('button', { name: `Revoke the credential ${first}` }).click();
     await confirm.getByRole('button', { name: 'Revoke the credential' }).click();
-    await expect.poll(() => row.locator('[data-credential-id]').count()).toBe(1);
+    await expect.poll(() => row.locator('[data-credential-id]').count(), PAGE_WAIT).toBe(1);
     expect(await row.textContent()).not.toContain(first);
     const { rows } = await instance.pg.query<{ revoked: boolean }>(
       'select revoked_at is not null as revoked from service_credentials where oauth_client_id = $1',
@@ -1157,7 +1306,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('people: an owner removes a link of a different person after the confirmation, and then removes its block', async () => {
+  it('people: an owner removes a link of a different person after the confirmation, and then removes its block from the list', async () => {
     // `DELETE /v1/admin/links/<id>` takes only an ID in the format of identity.
     const id = `lnk_${ulid()}`;
     await instance.pg.query(
@@ -1171,12 +1320,15 @@ describe('console in the browser', () => {
     const item = row.locator(`[data-link-id="${id}"]`);
     await item.waitFor();
     expect(await item.textContent()).toContain('provider slack, tenant slack-admin, external ID U-admin');
+    // The page asks for no value of a block by hand, and no text says "automatic link".
+    expect(await page.getByLabel('External ID').count()).toBe(0);
+    expect(await page.locator('main').textContent()).not.toContain('automatic link');
 
     // Cancel keeps the link.
     const remove = row.getByRole('button', { name: 'Remove the link of bob.admin from Bob' });
     await remove.click();
     const dialog = page.getByRole('dialog', { name: 'Remove the link of bob.admin?' });
-    await dialog.getByText('Zelkova also blocks the automatic link by email', { exact: false }).waitFor();
+    await dialog.getByText('Zelkova also blocks the link by email', { exact: false }).waitFor();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect.poll(() => dialog.count()).toBe(0);
     expect(await item.count()).toBe(1);
@@ -1189,12 +1341,27 @@ describe('console in the browser', () => {
     const blocked = "select external_id from link_blocks where tenant = 'slack-admin'";
     expect((await instance.pg.query(blocked)).rows).toEqual([{ external_id: 'U-admin' }]);
 
-    const form = page.getByRole('form', { name: 'Allow the automatic link again' });
-    await form.getByLabel('Provider').fill('slack');
-    await form.getByLabel('Tenant').fill('slack-admin');
-    await form.getByLabel('External ID').fill('U-admin');
-    await form.getByRole('button', { name: 'Remove the block' }).click();
+    // The list names the chat account, the account of the removed link and the owner who removed it.
+    const blocks = page.getByRole('region', { name: 'Chat accounts blocked from the link by email' });
+    const block = blocks.locator('[data-block-external-id="U-admin"]');
+    await block.waitFor();
+    const text = await block.textContent();
+    for (const part of ['bob.admin', 'provider slack, tenant slack-admin, external ID U-admin', 'bob@example.com', 'alice@example.com']) {
+      expect(text).toContain(part);
+    }
+
+    // Cancel keeps the block.
+    const unblock = block.getByRole('button', { name: 'Remove the block of bob.admin' });
+    await unblock.click();
+    const confirm = page.getByRole('dialog', { name: 'Remove the block of bob.admin?' });
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => confirm.count()).toBe(0);
+    expect((await instance.pg.query(blocked)).rows).toHaveLength(1);
+
+    await unblock.click();
+    await confirm.getByRole('button', { name: 'Remove the block' }).click();
     await page.getByText('No block remains for the chat account provider slack, tenant slack-admin, external ID U-admin.').waitFor();
+    await expect.poll(() => block.count()).toBe(0);
     expect((await instance.pg.query(blocked)).rows).toEqual([]);
     expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);
@@ -1206,8 +1373,70 @@ describe('console in the browser', () => {
     await page.goto('/admin/people');
     await page.getByText('This needs a permission that you do not have: zelkova:accounts.').waitFor();
     expect(await page.getByRole('form').count()).toBe(0);
+    expect(await page.getByText('Chat accounts blocked from the link by email').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+
+  it('people: the Second factor column shows the passkeys and the authenticator app of each person, or None', async () => {
+    const hugo = await invitePerson('hugo@example.com', 'Hugo');
+    await instance.activate(hugo);
+    await instance.pg.query(
+      `insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up) values ('pk-hugo-1', 'key', $1, 'pk-hugo-1', 0, 'singleDevice', false)`,
+      [hugo.id],
+    );
+    await instance.pg.query('update auth_users set two_factor_enabled = true where id = $1', [hugo.id]);
+
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/people');
+    await page.getByRole('columnheader', { name: 'Second factor' }).waitFor();
+    const factors = (person: Person) => page.locator(`[data-account-id="${person.id}"] [data-factors]`);
+    await factors(hugo).getByText('Passkey (1), Authenticator app').waitFor();
+    expect(await factors(hugo).getAttribute('data-factors')).toBe('present');
+    // The rule `identity.requireMfaForAdmins` is off on this instance, so the page marks no person.
+    expect(await factors(instance.bob).textContent()).toBe('None');
+    expect(await factors(instance.bob).getAttribute('data-factors')).toBe('none');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+  it('adapters: an owner sees the data and storage connections with their state, and a link to the Models page', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Adapters', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
+
+    // The connections of access management show with their state.
+    await page.locator('[data-connection="crm-db"] [data-connection-status="available"]').waitFor();
+    const files = page.locator('[data-connection="files"]');
+    await files.locator('[data-connection-status="unavailable"]').waitFor();
+    expect(await files.textContent()).toContain('connection.files');
+    // The Models section has no models table. It links to the Models page.
+    const models = page.getByRole('region', { name: 'Models' });
+    expect(await models.getByRole('table').count()).toBe(0);
+    expect(await page.locator('[data-model]').count()).toBe(0);
+    // The page has no chat service form.
+    expect(await page.getByRole('form').count()).toBe(0);
+    await models.getByRole('link', { name: 'Open the Models page' }).click();
+    await page.getByRole('heading', { name: 'Models', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/models');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: a person with zelkova:adapters and without zelkova:models sees no link to the Models page', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // A route of the browser removes zelkova:models from `GET /v1/me`. No system role grants zelkova:adapters without it.
+    await page.route('**/v1/me', async (route) => {
+      const response = await route.fetch();
+      const me = (await response.json()) as { access: { permissions: string[] } };
+      const permissions = me.access.permissions.filter((permission) => permission !== 'zelkova:models');
+      await route.fulfill({ response, json: { ...me, access: { ...me.access, permissions } } });
+    });
+    await page.goto('/admin/adapters');
+    await page.locator('[data-connection="crm-db"]').waitFor();
+    expect(await navLinks(page).allTextContents()).not.toContain('Models');
+    const models = page.getByRole('region', { name: 'Models' });
+    await models.getByText('It needs the permission zelkova:models.', { exact: false }).waitFor();
+    expect(await models.getByRole('link').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('acceptance 7: the credential of a new adapter registration shows once, and no later network response holds it', async () => {
     const tab = await newTab();
     const { page } = tab;
@@ -1224,25 +1453,16 @@ describe('console in the browser', () => {
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
-    await navLinks(page).getByText('Adapters').click();
-    await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
-
-    // The connections of access management show with their state.
-    await page.locator('[data-connection="crm-db"] [data-connection-status="available"]').waitFor();
-    const files = page.locator('[data-connection="files"]');
-    await files.locator('[data-connection-status="unavailable"]').waitFor();
-    expect(await files.textContent()).toContain('connection.files');
-    // The models of the LLM provider show with their state and their last error.
-    await page.locator('[data-model="default"] [data-connection-status="available"]').waitFor();
-    const fast = page.locator('[data-model="fast"]');
-    await fast.locator('[data-connection-status="unavailable"]').waitFor();
-    expect(await fast.textContent()).toContain('source_unavailable');
+    await navLinks(page).getByText('Chat services').click();
+    await page.getByRole('heading', { name: 'Chat services', level: 1 }).waitFor();
+    // The page has the chat services only. The Adapters page shows the connections.
+    expect(await page.locator('[data-connection]').count()).toBe(0);
 
     await page.getByLabel('Name', { exact: true }).fill('slack-main');
     await page.getByLabel('Provider').fill('slack');
     await page.getByLabel('Tenant').fill('T-main');
     await page.getByLabel('Link by verified email automatically').click();
-    await page.getByRole('button', { name: 'Register', exact: true }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'The credential of slack-main' });
     await dialog.waitFor();
     expect(await dialog.getByText('The console shows this credential only once.', { exact: false }).count()).toBe(1);
@@ -1263,7 +1483,6 @@ describe('console in the browser', () => {
     // A reload and the list refresh read the registrations again. No response holds the credential.
     await page.reload();
     await row.locator('[data-adapter-status="active"]').waitFor();
-    await page.locator('[data-connection="crm-db"]').waitFor();
     expect(await page.content()).not.toContain(credential);
     const secret = credential.slice('zka_'.length);
     expect(bodies.length).toBeGreaterThan(0);
@@ -1273,7 +1492,7 @@ describe('console in the browser', () => {
 
   it('adapters: an owner rotates a credential, and the old one fails at the next request of the adapter', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/adapters');
+    await page.goto('/admin/chat-services');
     const credential = await registerAdapter(page, 'slack-rotate');
     await linkBob('slack-rotate', 'U-rotate');
     expect((await adapterMe(credential, 'U-rotate')).status).toBe(200);
@@ -1295,7 +1514,7 @@ describe('console in the browser', () => {
 
   it('adapters: an owner revokes a registration after the confirmation that names it', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/adapters');
+    await page.goto('/admin/chat-services');
     const credential = await registerAdapter(page, 'slack-revoke');
     await linkBob('slack-revoke', 'U-revoke');
     const row = page.locator('tr', { hasText: 'slack-revoke' });
@@ -1317,13 +1536,352 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('adapters: a member who opens /admin/adapters sees the message with zelkova:adapters', async () => {
+  it('adapters: a failed refresh of the chat services keeps the list and the form, and shows the error above them', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // The fake clock moves the list refresh forward, so the test does not wait for it.
+    await page.clock.install();
+    await page.goto('/admin/chat-services');
+    await registerAdapter(page, 'slack-refresh');
+    await page.getByLabel('Name', { exact: true }).fill('slack-kept');
+
+    // The server stops. Each list refresh fails with a network error.
+    await page.route('**/v1/admin/adapters', (route) => route.abort('failed'));
+    const alert = page.getByRole('alert').filter({ hasText: 'The console cannot reach Zelkova.' });
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return alert.count();
+      })
+      .toBe(1);
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('slack-kept');
+    expect(await page.locator('tr', { hasText: 'slack-refresh' }).count()).toBe(1);
+
+    // The server is back. The next refresh removes the error.
+    await page.unroute('**/v1/admin/adapters');
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return alert.count();
+      })
+      .toBe(0);
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('slack-kept');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: a member who opens /admin/chat-services or /admin/adapters sees the message with zelkova:adapters', async () => {
     const { page, problems } = await signedIn(instance.bob);
-    expect(await navLinks(page).allTextContents()).not.toContain('Adapters');
-    await page.goto('/admin/adapters');
-    await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
+    const items = await navLinks(page).allTextContents();
+    expect(items).not.toContain('Chat services');
+    expect(items).not.toContain('Adapters');
+    for (const path of ['/admin/chat-services', '/admin/adapters']) {
+      await page.goto(path);
+      await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
+      expect(await page.getByRole('form').count()).toBe(0);
+      expect(await page.getByRole('table').count()).toBe(0);
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 2: a person without zelkova:secrets opens /admin/secrets and sees the message that names it, after a 403', async () => {
+    // Each built-in administrator holds zelkova:secrets, and an application role grants no
+    // zelkova: permission. So the test uses a member. The API refuses each caller without it the same way.
+    const { page, problems } = await signedIn(instance.bob);
+    const answer = page.waitForResponse((response) => new URL(response.url()).pathname === '/v1/admin/secrets');
+    await page.goto('/admin/secrets');
+    expect((await answer).status()).toBe(403);
+    await page.getByText('This needs a permission that you do not have: zelkova:secrets.').waitFor();
+    expect(await navLinks(page).allTextContents()).not.toContain('Secrets');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 6: an owner changes the reference of the CRM password, no response or page holds a value, and the next CRM operation uses the new password with no restart', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    const NEW_PASSWORD = 'crm-password-2';
+    expect(await instance.crmCredential()).not.toBe(NEW_PASSWORD);
+    instance.secretStore.set('vault/crm-db-rotated', NEW_PASSWORD);
+    const bodies: Promise<string>[] = [];
+    page.on('response', (response) => bodies.push(response.text().catch(() => '')));
+    const puts: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PUT') puts.push(request.postDataJSON());
+    });
+
+    await navLinks(page).getByText('Secrets', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    const row = page.locator('[data-secret="connection.crm-db"]');
+    await row.getByText('Connection', { exact: true }).waitFor();
+    expect(await row.locator('[data-secret-users]').textContent()).toBe('adapter:crm-db');
+    await row.getByRole('button', { name: 'Change the reference of connection.crm-db' }).click();
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
+    expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
+    await page.getByLabel('Reference', { exact: true }).fill('vault/crm-db-rotated');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the reference of connection.crm-db.').waitFor();
+    await row.getByText('vault/crm-db-rotated').waitFor();
+    // The page sent the reference, not a value.
+    expect(puts).toEqual([{ kind: 'connection', ref: 'vault/crm-db-rotated' }]);
+
+    // The next operation of the CRM connection uses the new password. Nothing restarted.
+    await expect.poll(() => instance.crmCredential()).toBe(NEW_PASSWORD);
+    await page.reload();
+    await row.locator('[data-last-read="ok"]').waitFor();
+
+    // No network response and no page holds a value of the secret store.
+    const texts = await Promise.all(bodies);
+    const content = await page.content();
+    for (const value of [CRM_PASSWORD, NEW_PASSWORD, FAKE_CLIENT_SECRET]) {
+      expect(texts.filter((text) => text.includes(value)), value).toEqual([]);
+      expect(content, value).not.toContain(value);
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('secrets: an owner sees the secret store, reloads after a change in it, sees a failed read, and deletes a secret only when no module uses it', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/secrets');
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    expect(await page.locator('[data-store-id]').textContent()).toBe('fake');
+    await page.locator('[data-store-state="ok"]').waitFor();
+    // The instance opens the store with the env provider. The page shows its ID, not a key.
+    expect(await page.locator('[data-master-key-provider="env"]').textContent()).toBe('env');
+    // Each row names who changed the secret last.
+    expect(await page.locator('[data-secret="identity.link.slack"]').textContent()).toContain(instance.alice.id);
+
+    // A new secret whose reference has no value yet shows the code of the failed read.
+    await page.getByLabel('Name', { exact: true }).fill('model.extra');
+    await page.getByLabel('Kind', { exact: true }).selectOption('model');
+    await page.getByLabel('Reference', { exact: true }).fill('vault/model.extra');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const extra = page.locator('[data-secret="model.extra"]');
+    await extra.locator('[data-last-read="failed"]').getByText('not_found').waitFor();
+    await extra.getByText('This instance has no value.').waitFor();
+    expect(await extra.locator('[data-secret-users]').textContent()).toBe('Not used');
+
+    // The value appears in the secret store. Reload reads it, and the page names the changed secret.
+    instance.secretStore.set('vault/model.extra', 'model-key-1');
+    await page.getByRole('button', { name: 'Reload', exact: true }).click();
+    await page.getByText('The value of these secrets changed on this instance: model.extra.').waitFor();
+    await extra.locator('[data-last-read="ok"]').waitFor();
+
+    // The value goes away. The old value stays in use, and the page says so.
+    instance.secretStore.delete('vault/model.extra');
+    await page.getByRole('button', { name: 'Reload', exact: true }).click();
+    await page.getByText('No value changed on this instance.').waitFor();
+    await extra.getByText('The old value stays in use.').waitFor();
+    expect(await extra.locator('[data-last-read="failed"]').textContent()).toContain('not_found');
+
+    // The store refuses to delete a secret in use, and the page names its users.
+    await page.getByRole('button', { name: 'Delete connection.crm-db', exact: true }).click();
+    const inUse = page.getByRole('dialog', { name: 'Delete connection.crm-db?' });
+    await inUse.getByRole('button', { name: 'Delete connection.crm-db', exact: true }).click();
+    await page.getByText('Zelkova cannot delete connection.crm-db, because these modules use it: adapter:crm-db.').waitFor();
+    expect(await page.locator('[data-secret="connection.crm-db"]').count()).toBe(1);
+
+    // A delete needs the confirmation that names the secret. Cancel deletes nothing.
+    await page.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: 'Delete model.extra?' });
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => confirm.count()).toBe(0);
+    expect(await extra.count()).toBe(1);
+    await page.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
+    await confirm.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
+    await page.getByText('Zelkova deleted the secret model.extra.').waitFor();
+    await expect.poll(() => extra.count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('secrets: with the env store, the page takes a reference and has no value field', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // A route of the browser gives the ID of the `env` store, as an instance with ZELKOVA_SECRET_STORE=env does.
+    await page.route('**/v1/admin/secrets', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { store: object };
+      await route.fulfill({ response, json: { ...body, store: { ...body.store, id: 'env' } } });
+    });
+    await page.goto('/admin/secrets');
+    await page.locator('[data-store-id]').getByText('env', { exact: true }).waitFor();
+    await page.getByLabel('Reference', { exact: true }).waitFor();
+    expect(await page.getByLabel('Value', { exact: true }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('models: an owner allows a model, sets and removes a budget for an account, and reads the usage of a month', async () => {
+    // Bob made two successful calls of `default` and one failed call this month.
+    const call = async (cost: number, errorCode: string | null) =>
+      instance.pg.query(
+        `insert into model_calls (id, account_id, purpose, model, input_tokens, output_tokens, cost_usd, duration_ms, error_code, created_at, purge_after)
+         values ($1, $2, 'chat', 'default', $3, $3, $4, 1, $5, now(), now() + interval '13 months')`,
+        [`mcall_${ulid()}`, instance.bob.id, errorCode === null ? 100 : 0, cost, errorCode],
+      );
+    await call(0.25, null);
+    await call(0.5, null);
+    await call(0, 'rate_limited');
+
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Models', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Models', level: 1 }).waitFor();
+
+    // A new model is not allowed. The notice at the top names each model that is not allowed,
+    // and the badge of each one has the destructive style.
+    const notice = page.getByRole('alert').filter({ hasText: 'Runs cannot use some models' });
+    expect(await notice.textContent()).toContain('These models are not allowed: default, fast.');
+    expect(await notice.textContent()).toContain('fails with model_not_allowed');
+    const model = page.locator('[data-model="default"]');
+    const notAllowed = model.locator('[data-model-allowed="false"]');
+    await notAllowed.waitFor();
+    expect(await notAllowed.textContent()).toBe('Not allowed');
+    expect(await notAllowed.getAttribute('data-variant')).toBe('destructive');
+    expect(await model.textContent()).toContain('Input $3.00, output $15.00');
+    expect(await model.locator('[data-model-status="available"]').textContent()).toBe('Connected');
+
+    // The owner allows the model, and the setting changes in the store. The notice then names only `fast`.
+    await page.getByRole('button', { name: 'Allow default', exact: true }).click();
+    await model.locator('[data-model-allowed="true"]').waitFor();
+    expect(await model.locator('[data-model-allowed="true"]').getAttribute('data-variant')).toBe('secondary');
+    const { rows } = await instance.pg.query<{ allowed: boolean }>(`select allowed from model_settings where name = 'default'`);
+    expect(rows).toEqual([{ allowed: true }]);
+    await page.locator('[data-models-not-allowed="fast"]').waitFor();
+    expect(await notice.textContent()).toContain('These models are not allowed: fast.');
+    expect(await page.locator('[data-model="fast"] [data-model-status="unavailable"]').textContent()).toBe('Not connected');
+
+    // A target that is not an account shows a message. Then the owner sets a budget for Bob.
+    const form = page.getByRole('form', { name: 'Set a budget' });
+    await form.getByLabel('Scope').selectOption('account');
+    await form.getByLabel('Target').fill('acc_unknown');
+    await form.getByLabel('Limit in USD').fill('12.5');
+    await form.getByRole('button', { name: 'Set the budget' }).click();
+    await page.getByText('No account or workflow has the target acc_unknown.').waitFor();
+    await form.getByLabel('Target').fill(instance.bob.id);
+    await form.getByRole('button', { name: 'Set the budget' }).click();
+    const budget = page.locator(`[data-budget="account/${instance.bob.id}"]`);
+    await budget.waitFor();
+    expect(await budget.textContent()).toContain('$12.50');
+    await expect.poll(() => page.getByText('No account or workflow has the target').count()).toBe(0);
+
+    // The usage of this month, by account and then by model. Each failed call counts too.
+    const byAccount = page.locator(`[data-usage="${instance.bob.id}"]`);
+    await byAccount.waitFor();
+    expect(await byAccount.locator('td').allTextContents()).toEqual([instance.bob.id, '$0.75', '200', '200', '0', '3', '1']);
+    await page.getByLabel('Group by').selectOption('model');
+    await page.locator('[data-usage="default"]').waitFor();
+    expect(await page.locator('[data-usage="default"] td').allTextContents()).toEqual(['default', '$0.75', '200', '200', '0', '3', '1']);
+    // The month before has no call.
+    const now = new Date();
+    const before = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+    await page.getByLabel('Month (UTC)').fill(before);
+    await page.getByText(`No model call in ${before}.`).waitFor();
+
+    // The owner removes the budget.
+    await page.getByRole('button', { name: `Remove the budget account ${instance.bob.id}` }).click();
+    await expect.poll(() => budget.count(), PAGE_WAIT).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('models: a member who opens /admin/models sees the message with zelkova:models', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    expect(await navLinks(page).allTextContents()).not.toContain('Models');
+    await page.goto('/admin/models');
+    await page.getByText('This needs a permission that you do not have: zelkova:models.').waitFor();
+    expect(await page.getByText('This needs a permission').count()).toBe(1);
     expect(await page.getByRole('form').count()).toBe(0);
     expect(await page.getByRole('table').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('roles: an owner sees each role of the roles file with its permissions and the accounts that hold it', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Roles', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Roles', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/roles');
+
+    // The roles are in name order. Each row names its permissions and its accounts.
+    const rows = page.locator('[data-role]');
+    await expect.poll(async () => Promise.all((await rows.all()).map((item) => item.getAttribute('data-role'))), PAGE_WAIT).toEqual(['approver', 'payroll', 'reporter']);
+    const reporter = page.locator('[data-role="reporter"]');
+    expect(await reporter.textContent()).toContain('reports:run');
+    await reporter.locator(`[data-holder="${instance.alice.id}"]`).waitFor();
+    await reporter.locator(`[data-holder="${instance.bob.id}"]`).waitFor();
+    expect(await page.locator(`[data-role="approver"] [data-holder="${instance.bob.id}"]`).count()).toBe(1);
+    expect(await page.locator('[data-role="approver"] [data-holder]').count()).toBe(1);
+    // The page only reads: it has no form and no button.
+    expect(await page.getByRole('main').getByRole('form').count()).toBe(0);
+    expect(await page.getByRole('main').getByRole('button').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('data contexts: an owner sees each context with its restriction and operations, and each tool', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Data contexts', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Data contexts', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/contexts');
+
+    // The contexts are in name order. Only crm is restricted, to the model default.
+    const sections = page.locator('[data-context]');
+    await expect.poll(async () => Promise.all((await sections.all()).map((item) => item.getAttribute('data-context'))), PAGE_WAIT).toEqual(['archive', 'crm']);
+    expect(await page.locator('[data-context="crm"] [data-context-restriction]').getAttribute('data-context-restriction')).toBe('default');
+    expect(await page.locator('[data-context="archive"] [data-context-restriction]').getAttribute('data-context-restriction')).toBe('none');
+    expect(await page.locator('[data-operation="crm.customerByEmail"] td').allTextContents()).toEqual(['customerByEmail', 'crm:read', 'Read', 'Fail']);
+    expect(await page.locator('[data-operation="archive.files"] td').allTextContents()).toEqual(['files', 'archive:read', 'Read', 'Partial result']);
+    expect(await page.locator('[data-tool="lookup_customer"] td').allTextContents()).toEqual([
+      'lookup_customer',
+      'Find a customer by email address',
+      'Read',
+      'crm:read',
+      'Yes',
+    ]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('system: an owner sees the master key provider, the last migration, the run counts and each instance with its state and logger health', async () => {
+    const health = { status: 'degraded', buffered: 4, droppedLast5m: 9, lastWriteError: { at: '2026-12-01T00:00:00.000Z', error: 'timeout' } };
+    await instance.pg.query(
+      `insert into instances (id, host, version, started_at, last_seen_at, stopped_at, running, logger) values
+        ('sys-live', 'host-a', '1.2.0', now() - interval '1 hour', now(), null, 2, $1::jsonb),
+        ('sys-lost', 'host-b', '1.1.0', now() - interval '2 hours', now() - interval '10 minutes', null, 1, null)
+        on conflict (id) do nothing`,
+      [JSON.stringify(health)],
+    );
+    const { rows } = await instance.pg.query<{ id: string }>('select id from schema_migrations order by applied_at desc, id desc limit 1');
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('System', { exact: true }).click();
+    await page.getByRole('heading', { name: 'System', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/system');
+
+    // The page shows the ID of the provider and of the last migration, never a key.
+    expect(await page.locator('[data-master-key-provider]').textContent()).toBe('env');
+    expect(await page.locator('[data-last-migration]').getAttribute('data-last-migration')).toBe(rows[0]!.id);
+    const { rows: counts } = await instance.pg.query<{ n: number }>(`select count(*)::int as n from runs where status = 'succeeded'`);
+    await expect.poll(() => page.locator('[data-run-count="succeeded"]').textContent(), PAGE_WAIT).toBe(String(counts[0]!.n));
+    expect(await page.locator('[data-oldest-queued]').textContent()).not.toBe('');
+
+    const live = page.locator('[data-instance="sys-live"]');
+    expect(await live.locator('[data-instance-state]').getAttribute('data-instance-state')).toBe('live');
+    expect(await live.locator('[data-logger-status]').getAttribute('data-logger-status')).toBe('degraded');
+    expect(await live.textContent()).toContain('4 buffered, 9 dropped in 5 min');
+    expect(await live.textContent()).toContain('Last failed write: timeout');
+    expect(await page.locator('[data-instance="sys-lost"] [data-instance-state]').getAttribute('data-instance-state')).toBe('lost');
+    // The page only reads: it has no form and no button.
+    expect(await page.getByRole('main').getByRole('form').count()).toBe(0);
+    expect(await page.getByRole('main').getByRole('button').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('roles, data contexts and system: a member does not see the pages, and the API refuses them', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const links = await navLinks(page).allTextContents();
+    expect(links).not.toContain('Roles');
+    expect(links).not.toContain('Data contexts');
+    expect(links).not.toContain('System');
+    await page.goto('/admin/roles');
+    await page.getByText('This needs a permission that you do not have: zelkova:roles.').waitFor();
+    expect(await page.getByRole('table').count()).toBe(0);
+    await page.goto('/admin/contexts');
+    await page.getByText('You do not have the permission for this action.').waitFor();
+    expect(await page.getByRole('table').count()).toBe(0);
+    expect(await page.locator('[data-context]').count()).toBe(0);
+    await page.goto('/admin/system');
+    await page.getByText('You do not have the permission for this action.').waitFor();
+    expect(await page.locator('[data-master-key-provider]').count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -1334,7 +1892,7 @@ describe('console in the browser', () => {
     const starter = await signedIn(instance.alice);
     await starter.page.goto(`/runs/${encodeURIComponent(id)}`);
     const starterQuestion = starter.page.locator('[data-wait-question]');
-    await expect.poll(() => starterQuestion.textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => starterQuestion.textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     await starter.page.getByText('You cannot answer this question.', { exact: false }).waitFor();
     expect(await starter.page.getByRole('button', { name: 'Send the answer' }).count()).toBe(0);
     expect(await starter.page.locator('main b').count()).toBe(0);
@@ -1343,18 +1901,18 @@ describe('console in the browser', () => {
     const { page, problems, dialogs } = await signedIn(instance.bob);
     await navLinks(page).getByText('Home').click();
     const count = page.locator('[data-waiting-count]');
-    await expect.poll(async () => (await count.getAttribute('data-waiting-count')) ?? '0').not.toBe('0');
+    await expect.poll(async () => (await count.getAttribute('data-waiting-count')) ?? '0', PAGE_WAIT).not.toBe('0');
 
     await navLinks(page).getByText('Inbox').click();
     await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
     const row = page.locator('tr', { has: page.getByRole('link', { name: `Answer the question of run ${id}` }) });
-    await expect.poll(() => row.getByRole('cell').first().textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => row.getByRole('cell').first().textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     expect(await page.locator('main b').count()).toBe(0);
     await row.getByRole('link', { name: `Answer the question of run ${id}` }).click();
 
     // The approver sees the question and the form, and not the result.
     await page.waitForURL((url) => url.pathname === `/runs/${id}`);
-    await expect.poll(() => page.locator('[data-wait-question]').textContent()).toBe(APPROVAL_TEXT);
+    await expect.poll(() => page.locator('[data-wait-question]').textContent(), PAGE_WAIT).toBe(APPROVAL_TEXT);
     expect(await page.getByRole('region', { name: 'Result' }).count()).toBe(0);
     await page.getByLabel('approve').check();
     await page.getByLabel('note').fill('Looks good.');
@@ -1367,7 +1925,7 @@ describe('console in the browser', () => {
     // The workflow wakes, and the run continues. The starter sees the change without a reload.
     await instance.resume(id, waitId);
     await starter.page.locator('[data-run-status="running"]').waitFor({ timeout: 5_000 });
-    await expect.poll(() => starter.page.locator('[data-wait-question]').count()).toBe(0);
+    await expect.poll(() => starter.page.locator('[data-wait-question]').count(), PAGE_WAIT).toBe(0);
     // Bob cannot see the run after the answer, so his page keeps the notice in place of "Not found or not yours".
     await page.getByText('Only the starter of the run and an administrator can see the run after the answer.').waitFor();
     expect(await page.getByText('Not found or not yours.').count()).toBe(0);
@@ -1707,6 +2265,76 @@ describe('console in the browser', () => {
     expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
+  it('my account: Bob connects Slack for chat, and the sign-in returns to My account, which shows the new link', async () => {
+    instance.oidc.user = { sub: 'U-connect', team: 'T-connect', name: 'bob.connect' };
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    await page.goto('/account');
+    const links = page.getByRole('region', { name: 'Chat accounts' });
+    await links.getByRole('button', { name: 'Connect Slack for chat' }).click();
+    // The fake sign-in sends the browser back to /account/link-callback, and the page opens My account.
+    const row = links.locator('tr', { hasText: 'U-connect' });
+    await row.waitFor();
+    expect(new URL(page.url()).pathname).toBe('/account');
+    expect(await row.locator('[data-verified-via]').textContent()).toBe('Sign-in with the provider');
+    expect(await row.textContent()).toContain('bob.connect');
+    const { rows } = await instance.pg.query(
+      `select account_id, tenant, verified_via from linked_identities where provider = 'slack' and external_id = 'U-connect'`,
+    );
+    expect(rows).toEqual([{ account_id: instance.bob.id, tenant: 'T-connect', verified_via: 'oauth' }]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: Bob connects Discord and a generic OpenID Connect account, each with its own button', async () => {
+    const { page, problems, dialogs } = await signedIn(instance.bob);
+    await page.goto('/account');
+    const links = page.getByRole('region', { name: 'Chat accounts' });
+    for (const [button, sub] of [
+      ['Connect Discord for chat', 'D-connect'],
+      ['Connect OpenID Connect for chat', 'O-connect'],
+    ] as const) {
+      instance.oidc.user = { sub, team: 'T-unused', name: `bob.${sub}` };
+      await links.getByRole('button', { name: button }).click();
+      await links.locator('tr', { hasText: sub }).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/account');
+    }
+    const { rows } = await instance.pg.query(
+      `select provider, tenant, display_name from linked_identities where external_id in ('D-connect', 'O-connect') order by provider`,
+    );
+    expect(rows).toEqual([
+      { provider: 'discord', tenant: '', display_name: 'bob.D-connect' },
+      { provider: 'oidc', tenant: instance.oidc.issuer, display_name: 'bob.O-connect' },
+    ]);
+    expect(dialogs).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: the Chat accounts section shows no connect button when identity.linkProviders is empty', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    await page.route('**/v1/me', async (route) => {
+      const response = await route.fetch();
+      const me = (await response.json()) as { console: { linkProviders: string[] } };
+      await route.fulfill({ response, json: { ...me, console: { ...me.console, linkProviders: [] } } });
+    });
+    await page.goto('/account');
+    const links = page.getByRole('region', { name: 'Chat accounts' });
+    await links.getByText('These chat accounts act as you', { exact: false }).waitFor();
+    await page.getByRole('region', { name: 'Profile' }).waitFor();
+    expect(await links.getByRole('button', { name: /^Connect / }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('link callback: a wrong state and a cancelled sign-in show a message, and make no link', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    await page.goto('/account/link-callback?state=wrong&code=wrong');
+    await page.getByText('This sign-in does not exist, was used, or expired.', { exact: false }).waitFor();
+    await page.goto('/account/link-callback?error=access_denied&state=wrong');
+    await page.getByText('The sign-in to the chat service did not finish, so Zelkova made no link.').waitFor();
+    await page.getByRole('link', { name: 'Back to My account' }).click();
+    await page.getByRole('heading', { name: 'My account', level: 1 }).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('schedules: an owner creates a schedule for 0 2 * * * in Asia/Seoul as a service account, and the list shows the next due time', async () => {
     const id = await serviceAccount('nightly-sales', 'Nightly sales', ['reporter']);
     const { page, problems } = await signedIn(instance.alice);
@@ -1805,6 +2433,100 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('runs, issue 708: an owner lists all runs and the runs of one account, each with its account and trigger', async () => {
+    const jobId = await serviceAccount('runs-job', 'Runs job', ['reporter']);
+    const fire = await aliceRequest('POST', `/v1/admin/schedules/${await scheduleId('runs-page-report', jobId)}/fire`, {});
+    expect(fire.status).toBe(200);
+    const scheduled = ((await fire.json()) as { runId: string }).runId;
+    const bobRun = await fetch(`${instance.url}/v1/workflows/monthly-sales-report/runs`, {
+      method: 'POST',
+      headers: { cookie: await instance.sessionCookie(instance.bob), origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ input: { month: '2026-10' } }),
+    });
+    expect(bobRun.status).toBe(202);
+    const bobRunId = ((await bobRun.json()) as { id: string }).id;
+
+    const { page, problems } = await signedIn(instance.alice);
+    const queries: URLSearchParams[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/v1/runs') queries.push(url.searchParams);
+    });
+    await page.goto('/runs');
+    const scope = page.getByLabel('Show');
+    await scope.waitFor();
+    // My runs is the default. It reads only the own runs, and it shows no run of a different account.
+    expect(await scope.inputValue()).toBe('mine');
+    await expect.poll(() => queries.length, PAGE_WAIT).toBeGreaterThan(0);
+    expect(queries.filter((query) => query.has('all') || query.has('account'))).toEqual([]);
+    expect(await page.getByRole('link', { name: bobRunId }).count()).toBe(0);
+
+    await scope.selectOption('all');
+    const bobRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: bobRunId }) });
+    await bobRow.waitFor();
+    expect(await page.getByRole('columnheader').allTextContents()).toEqual(['Run', 'Workflow', 'Account', 'Trigger', 'Status', 'Created']);
+    // The name comes from GET /v1/admin/accounts, which can answer after the runs.
+    await expect.poll(() => bobRow.getByRole('cell').nth(2).textContent(), PAGE_WAIT).toBe('Bob');
+    expect(await bobRow.getByRole('cell').nth(3).textContent()).toBe('api');
+    const jobRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: scheduled }) });
+    expect(await jobRow.getByRole('cell').nth(2).textContent()).toBe('Runs job');
+    expect(await jobRow.getByRole('cell').nth(3).textContent()).toBe('schedule');
+
+    // The choice lists the service accounts too.
+    await scope.selectOption({ label: 'Runs job (runs-job)' });
+    await expect.poll(() => page.getByRole('link', { name: bobRunId }).count(), PAGE_WAIT).toBe(0);
+    await page.getByRole('link', { name: scheduled }).waitFor();
+    expect(await page.getByRole('row').filter({ hasText: 'Bob' }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('runs, issue 708: "Show more" of All runs reads the next page with all=true and the cursor', async () => {
+    for (let i = 0; i < 2; i += 1) {
+      expect((await aliceRequest('POST', '/v1/workflows/monthly-sales-report/runs', { input: { month: '2026-10' } })).status).toBe(202);
+    }
+    const { page, problems } = await signedIn(instance.alice);
+    const requests: URL[] = [];
+    // One run on each page, so the two runs above give a second page.
+    await page.route((url) => url.pathname === '/v1/runs', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('all') !== 'true') return route.continue();
+      requests.push(url);
+      url.searchParams.set('limit', '1');
+      await route.continue({ url: url.toString() });
+    });
+    await page.goto('/runs');
+    await page.getByLabel('Show').selectOption('all');
+    const links = page.getByRole('main').getByRole('link', { name: /^run_/ });
+    await expect.poll(() => links.count(), PAGE_WAIT).toBe(1);
+    const first = await links.first().textContent();
+    await page.getByRole('button', { name: 'Show more' }).click();
+    await expect.poll(() => links.count(), PAGE_WAIT).toBe(2);
+    expect(await links.first().textContent()).toBe(first);
+    const next = requests.find((url) => url.searchParams.has('cursor'));
+    expect(next?.searchParams.get('all')).toBe('true');
+    expect(next?.searchParams.has('account')).toBe(false);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('runs, issue 708: a member without zelkova:runs-all sees no choice and only the own runs', async () => {
+    const { page, problems } = await newTab();
+    const queries: URLSearchParams[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/v1/runs') queries.push(url.searchParams);
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.bob);
+    await landingHeading(page).waitFor();
+    await page.goto('/runs');
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    await expect.poll(() => queries.length, PAGE_WAIT).toBeGreaterThan(0);
+    expect(await page.getByLabel('Show').count()).toBe(0);
+    expect(await page.getByRole('columnheader', { name: 'Account' }).count()).toBe(0);
+    expect(queries.filter((query) => query.has('all') || query.has('account'))).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('schedules: an owner pauses and resumes a schedule, and deletes it after the confirmation that names it', async () => {
     await scheduleId('pause-report', await serviceAccount('pause-job', 'Pause job', ['reporter']));
     const { page, problems } = await signedIn(instance.alice);
@@ -1827,7 +2549,7 @@ describe('console in the browser', () => {
 
     await row.getByRole('button', { name: 'Delete pause-report' }).click();
     await confirm.getByRole('button', { name: 'Delete pause-report' }).click();
-    await expect.poll(() => row.count()).toBe(0);
+    await expect.poll(() => row.count(), PAGE_WAIT).toBe(0);
     const { rows } = await instance.pg.query('select id from schedules where name = $1', ['pause-report']);
     expect(rows).toEqual([]);
     expect(problems).toEqual([]);
@@ -1856,7 +2578,7 @@ describe('console in the browser', () => {
     await instance.pg.query('delete from schedule_firings where schedule_id = $1', [id]);
     await instance.pg.query(`update schedules set overlap = 'parallel' where id = $1`, [id]);
     await page.getByRole('button', { name: 'Reload the schedule' }).click();
-    await expect.poll(() => page.getByLabel('If the previous run is not finished').inputValue()).toBe('parallel');
+    await expect.poll(() => page.getByLabel('If the previous run is not finished').inputValue(), PAGE_WAIT).toBe('parallel');
     expect(await page.getByLabel(/^month/).inputValue()).toBe('2026-10');
     expect(await notice.count()).toBe(0);
     await page.getByLabel(/^month/).fill('2026-11');
@@ -1892,6 +2614,847 @@ describe('console in the browser', () => {
     await page.getByText('This needs a permission that you do not have: zelkova:schedules.').waitFor();
     expect(await page.getByRole('table').count()).toBe(0);
     expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('administrators: an owner makes a member an admin and then a member again, each after a confirmation that names the person', async () => {
+    const vera = await invitePerson('vera@example.com', 'Vera');
+    await instance.activate(vera);
+    const veraCookie = await instance.sessionCookie(vera);
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Administrators', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Administrators', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/owner/admins');
+    // The page names the rule of the last owner and the end of the sessions.
+    expect(await page.locator('[data-admins-rule="last-owner"]').textContent()).toContain('at least one active owner');
+    expect(await page.locator('[data-admins-rule="sessions"]').textContent()).toContain('ends each session');
+
+    const row = page.locator(`[data-account-id="${vera.id}"]`);
+    await row.locator('[data-system-role="member"]').waitFor();
+    await row.getByLabel('New system role for Vera').selectOption('admin');
+    await row.getByRole('button', { name: 'Change the system role of Vera' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Change the system role of Vera?' });
+    expect(await dialog.textContent()).toContain('The system role of Vera (vera@example.com) changes from member to admin.');
+    expect(await dialog.textContent()).toContain('Each session of Vera ends now');
+    await dialog.getByRole('button', { name: 'Make Vera admin' }).click();
+    await row.locator('[data-system-role="admin"]').waitFor();
+    await page.getByRole('status').getByText('The system role of Vera is now admin.').waitFor();
+    // The promotion ended the session of Vera.
+    expect((await fetch(`${instance.url}/v1/me`, { headers: { cookie: veraCookie } })).status).toBe(401);
+
+    await row.getByLabel('New system role for Vera').selectOption('member');
+    await row.getByRole('button', { name: 'Change the system role of Vera' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Make Vera member' }).click();
+    await row.locator('[data-system-role="member"]').waitFor();
+    const { rows } = await instance.pg.query<{ meta: { before: string; after: string } }>(
+      "select meta from logs where kind = 'admin' and meta->>'action' = 'account.set-system-role' and meta->>'target' = $1 order by id",
+      [vera.id],
+    );
+    expect(rows.map((entry) => [entry.meta.before, entry.meta.after])).toEqual([
+      ['member', 'admin'],
+      ['admin', 'member'],
+    ]);
+
+    // Alice is the last active owner, so the API refuses her demotion, and the page shows the message.
+    const alice = page.locator(`[data-account-id="${instance.alice.id}"]`);
+    await alice.getByLabel('New system role for Alice').selectOption('member');
+    await alice.getByRole('button', { name: 'Change the system role of Alice' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Make Alice member' }).click();
+    await page.getByText('The account is the last active owner.', { exact: false }).waitFor();
+    expect(await alice.locator('[data-system-role="owner"]').count()).toBe(1);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('administrators: the Second factor column shows the passkeys and the authenticator app of each person, or None', async () => {
+    const faye = await invitePerson('faye@example.com', 'Faye');
+    await instance.activate(faye);
+    const gus = await invitePerson('gus@example.com', 'Gus');
+    await instance.activate(gus);
+    for (const id of ['pk-faye-1', 'pk-faye-2']) {
+      await instance.pg.query(
+        `insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up) values ($1, 'key', $2, $1, 0, 'singleDevice', false)`,
+        [id, faye.id],
+      );
+    }
+    for (const person of [faye, gus]) await instance.pg.query('update auth_users set two_factor_enabled = true where id = $1', [person.id]);
+
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/owner/admins');
+    await page.getByRole('columnheader', { name: 'Second factor' }).waitFor();
+    const factors = (person: Person) => page.locator(`[data-account-id="${person.id}"] [data-factors]`);
+    await factors(faye).getByText('Passkey (2), Authenticator app').waitFor();
+    expect(await factors(gus).textContent()).toBe('Authenticator app');
+    // The rule `identity.requireMfaForAdmins` is off on this instance, so the page marks no person.
+    expect(await factors(instance.bob).textContent()).toBe('None');
+    expect(await factors(instance.bob).getAttribute('data-factors')).toBe('none');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('administrators: an admin who is not an owner does not see the page, and the API refuses the change', async () => {
+    const wade = await invitePerson('wade@example.com', 'Wade', 'admin');
+    await instance.activate(wade);
+    const { page, problems } = await signedIn(wade);
+    const links = await navLinks(page).allTextContents();
+    expect(links).toContain('People');
+    expect(links).not.toContain('Administrators');
+    await page.goto('/owner/admins');
+    await page.getByText('This needs a permission that you do not have: zelkova:admins.').waitFor();
+    expect(await page.getByRole('table').count()).toBe(0);
+
+    const response = await fetch(`${instance.url}/v1/admin/accounts/${instance.bob.id}/system-role`, {
+      method: 'PUT',
+      headers: { cookie: await instance.sessionCookie(wade), origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error: { details: { missing: string[] } } }).error.details.missing).toEqual(['zelkova:admins']);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+/** Adds a CDP virtual authenticator of Chromium to the page (decision 0005). The page then does each passkey ceremony. */
+async function virtualAuthenticator(page: Page): Promise<() => Promise<{ rpId?: string }[]>> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return async () => (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials;
+}
+
+/** Invites a person through the API as Alice. */
+async function invitePerson(email: string, displayName: string, systemRole: 'member' | 'admin' = 'member'): Promise<Person> {
+  const response = await aliceRequest('POST', '/v1/admin/accounts', { email, displayName, systemRole });
+  expect(response.status).toBe(201);
+  const { account, inviteUrl } = (await response.json()) as { account: { id: Person['id'] }; inviteUrl: string };
+  return { id: account.id, email, displayName, inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1) };
+}
+
+async function signOut(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.waitForURL((url) => url.pathname === '/sign-in');
+}
+
+describe('console in the browser: passkeys and two-factor', () => {
+  it('acceptance 13: an administrator accepts her invitation with a passkey, and then signs in with it, with no password and no TOTP', async () => {
+    const pia = await invitePerson('pia@example.com', 'Pia', 'admin');
+    const { page, problems } = await newTab();
+    const credentials = await virtualAuthenticator(page);
+    await page.goto(`/invite/${pia.inviteToken}`);
+    await expect.poll(() => page.getByText('pia@example.com', { exact: false }).count(), PAGE_WAIT).toBe(1);
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await landingHeading(page).waitFor();
+    // The RP ID is the host of server.publicUrl, and the account has no password.
+    expect((await credentials()).map((c) => c.rpId)).toEqual(['localhost']);
+    expect((await instance.pg.query('select id from auth_credentials where user_id = $1', [pia.id])).rows).toEqual([]);
+    expect((await instance.pg.query('select id from auth_passkeys where user_id = $1', [pia.id])).rows).toHaveLength(1);
+
+    await signOut(page);
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await landingHeading(page).waitFor();
+    await page.goto('/account');
+    await page.getByRole('region', { name: 'Profile' }).getByText('pia@example.com', { exact: true }).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: a person adds a passkey after a new sign-in when the session is old, and removes it after the confirmation', async () => {
+    const quinn = await invitePerson('quinn@example.com', 'Quinn');
+    await instance.activate(quinn);
+    const { page, problems } = await signedIn(quinn);
+    await virtualAuthenticator(page);
+    // The session started 11 minutes ago, so it cannot add a passkey.
+    await instance.pg.query("update auth_sessions set created_at = now() - interval '11 minutes' where user_id = $1", [quinn.id]);
+    await page.goto('/account');
+    const passkeys = page.getByRole('region', { name: 'Passkeys' });
+    await passkeys.getByText('You have no passkey.').waitFor();
+    await passkeys.getByRole('button', { name: 'Add a passkey' }).click();
+    await passkeys.getByText('To add a passkey, sign in again.', { exact: false }).waitFor();
+    await passkeys.getByRole('button', { name: 'Sign in again' }).click();
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    await signIn(page, quinn);
+    await page.waitForURL((url) => url.pathname === '/account');
+
+    await passkeys.getByRole('button', { name: 'Add a passkey' }).click();
+    await passkeys.getByText('You added a passkey.').waitFor();
+    const row = passkeys.locator('[data-passkey-id]');
+    // The list loads again after the message shows, so the test waits for the row.
+    await row.waitFor();
+    expect(await row.count()).toBe(1);
+    expect((await instance.pg.query('select id from auth_passkeys where user_id = $1', [quinn.id])).rows).toHaveLength(1);
+
+    await row.getByRole('button', { name: 'Remove the passkey Passkey' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove the passkey' }).click();
+    await passkeys.getByText('You removed a passkey.').waitFor();
+    await row.waitFor({ state: 'detached' });
+    expect(await row.count()).toBe(0);
+    expect((await instance.pg.query('select id from auth_passkeys where user_id = $1', [quinn.id])).rows).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('my account: a person turns on TOTP with an SVG QR code, then signs in with a code and with a backup code', async () => {
+    const tess = await invitePerson('tess@example.com', 'Tess');
+    await instance.activate(tess);
+    const tab = await newTab();
+    const { page, problems } = tab;
+    await page.addInitScript(
+      "window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI));",
+    );
+    await page.goto('/sign-in');
+    await signIn(page, tess);
+    await landingHeading(page).waitFor();
+    await page.goto('/account');
+    const twoFactor = page.getByRole('region', { name: 'Two-factor sign-in' });
+    await twoFactor.locator('[data-two-factor="off"]').waitFor();
+    await twoFactor.getByLabel('Password').fill(PASSWORD);
+    await twoFactor.getByRole('button', { name: 'Turn on' }).click();
+
+    // The QR code is an SVG element, not a data: image.
+    await twoFactor.locator('svg[data-qr-code]').waitFor();
+    expect(await page.locator('img').count()).toBe(0);
+    const key = (await twoFactor.locator('[data-totp-key]').textContent()) ?? '';
+    const uri = `otpauth://totp/Zelkova:tess?secret=${key}`;
+    const backupCodes = await twoFactor.getByRole('list', { name: 'Backup codes' }).getByRole('listitem').allTextContents();
+    expect(backupCodes).toHaveLength(10);
+    await twoFactor.getByLabel('Code from the app').fill(totpCode(uri));
+    await twoFactor.getByRole('button', { name: 'Confirm' }).click();
+    await twoFactor.getByText('Two-factor sign-in is now on.').waitFor();
+    await twoFactor.locator('[data-two-factor="on"]').waitFor();
+    expect(await page.evaluate('window.violations')).toEqual([]);
+
+    // A password sign-in now asks for the code.
+    await signOut(page);
+    await signIn(page, tess);
+    await page.getByLabel('Code', { exact: true }).fill(totpCode(uri));
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await landingHeading(page).waitFor();
+
+    await signOut(page);
+    await signIn(page, tess);
+    await page.getByRole('button', { name: 'Use a backup code' }).click();
+    await page.getByLabel('Backup code').fill(backupCodes[0] ?? '');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await landingHeading(page).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+describe('console in the browser: the factor rule for administrators', () => {
+  let ruled: Instance;
+  let owner: Caller;
+
+  beforeAll(async () => {
+    ruled = await startInstance(consoleRoot, { requireMfaForAdmins: true });
+    owner = { accountId: ruled.alice.id, accountKind: 'person', via: { kind: 'session' } };
+  }, BROWSER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await ruled?.close();
+  }, BROWSER_TIMEOUT_MS);
+
+  /** A new browser context on the instance with the rule, and one page with a CSP violation list. */
+  async function ruledTab(): Promise<Tab> {
+    const context = await browser.newContext({ baseURL: ruled.url });
+    contexts.push(context);
+    const page = await context.newPage();
+    const tab: Tab = { page, problems: [], dialogs: [] };
+    page.on('console', (message) => {
+      if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) tab.problems.push(message.text());
+    });
+    page.on('pageerror', (error) => tab.problems.push(error.message));
+    await page.addInitScript(
+      "window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI));",
+    );
+    return tab;
+  }
+
+  /** Invites a member as the owner, and accepts the invitation through the API. */
+  async function activeMember(email: string, displayName: string): Promise<Person> {
+    const { account, inviteUrl } = await ruled.identity.admin.invite(owner, { email, displayName });
+    const person = { id: account.id, email, displayName, inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1) };
+    await ruled.activate(person);
+    return person;
+  }
+
+  it('acceptance 11: an owner makes a member an administrator on the Administrators page, and the next sign-in asks for a factor, and the pages change', async () => {
+    const mona = await activeMember('mona@example.com', 'Mona');
+    const { page, problems } = await ruledTab();
+    await virtualAuthenticator(page);
+    await page.goto('/sign-in');
+    await signIn(page, mona);
+    await landingHeading(page).waitFor();
+    await page.goto('/home');
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    expect(await navLinks(page).getByText('People').count()).toBe(0);
+
+    // The owner Alice has no factor yet, so she enrolls a passkey at her sign-in. Then she changes the role on the page.
+    const ownerTab = await ruledTab();
+    await virtualAuthenticator(ownerTab.page);
+    await ownerTab.page.goto('/sign-in');
+    await signIn(ownerTab.page, ruled.alice);
+    await ownerTab.page.waitForURL((url) => url.pathname === '/enroll');
+    await ownerTab.page.getByRole('button', { name: 'Add a passkey' }).click();
+    await landingHeading(ownerTab.page).waitFor();
+    await navLinks(ownerTab.page).getByText('Administrators', { exact: true }).click();
+    const row = ownerTab.page.locator(`[data-account-id="${mona.id}"]`);
+    // Alice has the new passkey. Mona is a member, so the rule does not mark her "None".
+    expect(await ownerTab.page.locator(`[data-account-id="${ruled.alice.id}"] [data-factors]`).textContent()).toBe('Passkey (1)');
+    await row.locator('[data-factors="none"]').getByText('None', { exact: true }).waitFor();
+    await row.getByLabel('New system role for Mona').selectOption('admin');
+    await row.getByRole('button', { name: 'Change the system role of Mona' }).click();
+    await ownerTab.page.getByRole('dialog').getByRole('button', { name: 'Make Mona admin' }).click();
+    await row.locator('[data-system-role="admin"]').waitFor();
+    // Now the rule applies to Mona, and she has no factor.
+    await row.locator('[data-factors="missing"]').getByText('None: Must enroll at the next sign-in').waitFor();
+    // The People page shows the same mark.
+    await navLinks(ownerTab.page).getByText('People', { exact: true }).click();
+    await ownerTab.page.getByRole('columnheader', { name: 'Application roles' }).waitFor();
+    await row.locator('[data-factors="missing"]').getByText('None: Must enroll at the next sign-in').waitFor();
+    expect(ownerTab.problems).toEqual([]);
+    // The promotion ended the session, so the next page goes to sign-in.
+    await navLinks(page).getByText('Runs').click();
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    await signIn(page, mona);
+    await page.waitForURL((url) => url.pathname === '/enroll');
+    expect(new URL(page.url()).searchParams.get('return')).toBe('/runs');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    expect((await ruled.pg.query('select id from auth_passkeys where user_id = $1', [mona.id])).rows).toHaveLength(1);
+    await navLinks(page).getByText('People').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 14: an administrator with no factor signs in with a password and enrolls TOTP on /enroll with an SVG QR code', async () => {
+    const nora = await activeMember('nora@example.com', 'Nora');
+    await ruled.identity.admin.setSystemRole(owner, nora.id, 'admin');
+    const { page, problems } = await ruledTab();
+    await page.goto('/sign-in');
+    await signIn(page, nora);
+    await page.waitForURL((url) => url.pathname === '/enroll');
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Use an authenticator app' }).click();
+
+    // The QR code is an SVG element, not a data: image.
+    await page.locator('svg[data-qr-code]').waitFor();
+    expect(await page.locator('img').count()).toBe(0);
+    const key = (await page.locator('[data-totp-key]').textContent()) ?? '';
+    expect(await page.getByRole('list', { name: 'Backup codes' }).getByRole('listitem').count()).toBe(10);
+    await page.getByLabel('Code from the app').fill(totpCode(`otpauth://totp/Zelkova:nora?secret=${key}`));
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await landingHeading(page).waitFor();
+    await navLinks(page).getByText('People').waitFor();
+    expect(await page.evaluate('window.violations')).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('an invited administrator who chooses a password goes to /enroll, and a sign-in with a passkey and no TOTP asks for the passkey', async () => {
+    const { account, inviteUrl } = await ruled.identity.admin.invite(owner, { email: 'olga@example.com', displayName: 'Olga', systemRole: 'admin' });
+    const { page, problems } = await ruledTab();
+    await virtualAuthenticator(page);
+    await page.goto(new URL(inviteUrl).pathname);
+    await page.getByLabel('New password').fill(PASSWORD);
+    await page.getByLabel('Type the password again').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Accept and sign in' }).click();
+    await page.waitForURL((url) => url.pathname === '/enroll');
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await landingHeading(page).waitFor();
+
+    await signOut(page);
+    await signIn(page, { id: account.id, email: 'olga@example.com', displayName: 'Olga', inviteToken: '' });
+    await page.getByText('Your account signs in with a passkey. Use your passkey.').waitFor();
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await landingHeading(page).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+// SPECS.md, section "Browser connections", part "7. Acceptance tests", tests 47 to 49, and
+// section "Console". No browser adapter runs. The tests set each status through the
+// browser module of the instance.
+describe('console in the browser: browser connections', () => {
+  let alice: Caller;
+  let dana: Person;
+
+  /** A session of the site. No page or response may hold its cookie value. */
+  const SESSION = {
+    cookies: [{ name: 'sid', value: 'cookie-4d1c', domain: 'portal.example.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }],
+    origins: [],
+  };
+
+  /** Saves a session for the connection as Alice, then lets the session check fail. The status becomes `expired`. */
+  async function expire(name: string): Promise<void> {
+    await instance.browser.connections.upload(alice, name, SESSION);
+    const session = await instance.browser.sessions.read(name);
+    if (session === null) throw new Error(`The connection ${name} has no session.`);
+    await instance.browser.sessions.markExpired(name, session.version);
+  }
+
+  /** Alice starts `monthly-sales-report`, and the run opens a re-login wait of the connection. */
+  async function aliceReloginRun(connection: string): Promise<{ id: string; waitId: WaitId }> {
+    const cookie = await instance.sessionCookie(instance.alice);
+    const response = await fetch(`${instance.url}/v1/workflows/monthly-sales-report/runs`, {
+      method: 'POST',
+      headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ input: { month: '2026-11' } }),
+    });
+    expect(response.status).toBe(202);
+    const { id } = (await response.json()) as { id: string };
+    await instance.start(id);
+    return { id, waitId: await instance.openRelogin(id, connection) };
+  }
+
+  beforeAll(async () => {
+    alice = { accountId: instance.alice.id, accountKind: 'person', via: { kind: 'session' } };
+    const { account, inviteUrl } = await instance.identity.admin.invite(alice, { email: 'dana@example.com', displayName: 'Dana' });
+    dana = { id: account.id, email: 'dana@example.com', displayName: 'Dana', inviteToken: inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1) };
+    await instance.activate(dana);
+    await instance.browser.connections.setOwner(alice, 'portal', dana.id);
+    await expire('portal');
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 47: the owner sees the status of her connection, and an expired connection shows a clear expired state', async () => {
+    const { page, problems } = await signedIn(dana);
+    await navLinks(page).getByText('Connections', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
+    const row = page.locator('[data-browser-connection="portal"]');
+    await row.locator('[data-browser-status="expired"]').waitFor();
+    expect(await row.textContent()).toContain('Expired');
+    expect(await row.textContent()).toContain('https://portal.example.test');
+    expect(await row.textContent()).toContain('Dana');
+    // Dana owns only portal.
+    expect(await page.locator('[data-browser-connection]').count()).toBe(1);
+
+    await row.getByRole('link', { name: 'portal' }).click();
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+    await page.locator('[data-connection-expired]').getByText('The session of portal expired at', { exact: false }).waitFor();
+    // The owner logs out and creates an upload code. Only an administrator changes the owner and the check setting.
+    expect(await page.getByRole('button', { name: 'Log in with the command line' }).count()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Log out' }).count()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Save the owner' }).count()).toBe(0);
+    // The owner also opens the login view (#417).
+    expect(await page.getByRole('link', { name: 'Log in in the console' }).getAttribute('href')).toBe('/connections/portal/login');
+
+    // The Inbox lists the expired connection with a link to its login view.
+    await navLinks(page).getByText('Inbox', { exact: true }).click();
+    const listed = page.locator('[data-inbox-connection="portal"]');
+    await listed.waitFor();
+    expect(await listed.getByRole('link', { name: 'Log in to portal' }).getAttribute('href')).toBe('/connections/portal/login');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 47: a member who owns no connection opens /connections and sees a message that names zelkova:adapters', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    await page.goto('/connections');
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
+    await page.locator('[data-connections-empty]').getByText('zelkova:adapters', { exact: false }).waitFor();
+    expect(await page.locator('[data-browser-connection]').count()).toBe(0);
+    expect(await navLinks(page).allTextContents()).not.toContain('Connections');
+    // The API refuses the page of a connection that Bob does not own.
+    await page.goto('/connections/portal');
+    await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('connections: an administrator changes the owner and the check setting, and the page shows that a check with no owner does not run', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/connections');
+    // An administrator sees each connection.
+    await page.locator('[data-browser-connection="crm-web"]').waitFor();
+    expect(await page.locator('[data-browser-connection]').count()).toBe(2);
+    await page.locator('[data-browser-connection="crm-web"]').getByRole('link', { name: 'crm-web' }).click();
+    await page.getByRole('heading', { name: 'crm-web', level: 1 }).waitFor();
+    await expect.poll(() => page.locator('[data-connection-owner]').textContent(), PAGE_WAIT).toBe('No owner');
+
+    await page.getByLabel('New owner').selectOption({ label: 'Dana (dana@example.com)' });
+    await page.getByRole('button', { name: 'Save the owner' }).click();
+    await expect.poll(() => page.locator('[data-connection-owner]').textContent(), PAGE_WAIT).toBe('Dana');
+    expect((await instance.browser.connections.get(alice, 'crm-web')).owner).toBe(dana.id);
+
+    await page.getByLabel('Cron expression').fill('0 7 * * *');
+    await page.getByLabel('Time zone').fill('Asia/Seoul');
+    await page.getByRole('button', { name: 'Save the check setting' }).click();
+    await expect.poll(() => page.locator('[data-connection-check]').textContent(), PAGE_WAIT).toBe('0 7 * * * (Asia/Seoul)');
+    expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul', paused: false });
+
+    // A suspension of the active owner Dana paused the check record, and her reactivation did not
+    // turn it on (#607). This instance keeps no record, so a route of the browser sets `paused`.
+    // check.test.ts tests the value of the API.
+    const paused = '**/v1/browser-connections/crm-web';
+    await page.route(paused, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { check: object | null };
+      await route.fulfill({ response, json: { ...body, check: body.check === null ? null : { ...body.check, paused: true } } });
+    });
+    await page.reload();
+    await page.locator('[data-connection-check]').getByText('a suspension of the owner paused it', { exact: false }).waitFor();
+    await page.unroute(paused);
+    await page.reload();
+    await expect.poll(() => page.locator('[data-connection-check]').textContent(), PAGE_WAIT).toBe('0 7 * * * (Asia/Seoul)');
+
+    // A wrong cron expression shows the error of the API, and nothing changes.
+    await page.getByLabel('Cron expression').fill('not a cron');
+    await page.getByRole('button', { name: 'Save the check setting' }).click();
+    await expect.poll(() => page.locator('[data-connection-notice]').count()).toBe(0);
+    expect((await instance.browser.connections.get(alice, 'crm-web')).check).toEqual({ cron: '0 7 * * *', timezone: 'Asia/Seoul', paused: false });
+
+    // With no owner, the check setting stays, and the page shows that the check does not run.
+    await page.getByLabel('New owner').selectOption({ label: 'No owner' });
+    await page.getByRole('button', { name: 'Save the owner' }).click();
+    await page.locator('[data-connection-check]').getByText('The check does not run', { exact: false }).waitFor();
+    await page.getByRole('button', { name: 'Remove the check setting' }).click();
+    await expect.poll(() => page.locator('[data-connection-check]').textContent(), PAGE_WAIT).toBe('None');
+    expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ owner: null, check: null });
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('adapters: the Adapters page links a browser adapter to the page of its connection', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/adapters');
+    await page.locator('[data-connection="portal-site"]').getByRole('link', { name: 'Open the connection portal' }).click();
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/connections/portal');
+    expect(await page.locator('[data-connection="crm-db"]').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 47: an administrator creates an upload code, it shows once, and no later network response holds it; a log out needs a confirmation', async () => {
+    const tab = await newTab();
+    const { page } = tab;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const bodies: Promise<string>[] = [];
+    let recording = false;
+    page.on('response', (response) => {
+      if (recording && new URL(response.url()).pathname.startsWith('/v1/')) bodies.push(response.text().catch(() => ''));
+    });
+    page.on('response', (response) => {
+      if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/browser-connections/portal/upload-codes') recording = true;
+    });
+    await page.goto('/sign-in');
+    await signIn(page, instance.alice);
+    await landingHeading(page).waitFor();
+    await page.goto('/connections/portal');
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+
+    await page.getByRole('button', { name: 'Log in with the command line' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Upload code for portal' });
+    await dialog.waitFor();
+    expect(await dialog.getByText('The console does not show it again.', { exact: false }).count()).toBe(1);
+    const code = await dialog.getByLabel('Upload code', { exact: true }).inputValue();
+    expect(code).toMatch(/^zbu_[A-Za-z0-9_-]+$/);
+    expect(await dialog.getByLabel('Command', { exact: true }).inputValue()).toBe(`zelkova-browser login portal --url ${instance.url}`);
+    await dialog.getByRole('button', { name: 'Copy the upload code' }).click();
+    await expect.poll(() => page.evaluate('navigator.clipboard.readText()')).toBe(code);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    expect(await page.content()).not.toContain(code);
+
+    // A reload and the list refresh read the connection again. No response holds the code.
+    await page.reload();
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+    await page.goto('/connections');
+    await page.locator('[data-browser-connection="portal"]').waitFor();
+    expect(await page.content()).not.toContain(code);
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of await Promise.all(bodies)) expect(body).not.toContain(code.slice('zbu_'.length));
+
+    // The log out needs a confirmation that names the connection. Cancel changes nothing.
+    await page.goto('/connections/portal');
+    await page.getByRole('button', { name: 'Log out' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Log out portal?' });
+    await confirm.waitFor();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    expect((await instance.browser.connections.get(alice, 'portal')).status).toBe('expired');
+    await page.getByRole('button', { name: 'Log out' }).click();
+    await page.getByRole('dialog', { name: 'Log out portal?' }).getByRole('button', { name: 'Log out portal' }).click();
+    await page.locator('[data-browser-status="needs-login"]').waitFor();
+    expect(await instance.browser.connections.get(alice, 'portal')).toMatchObject({ status: 'needs-login', session: null });
+    expect(tab.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 48: the starter of a run with a re-login wait sees the question and a "Log in" link, and no answer form', async () => {
+    await instance.browser.connections.setOwner(alice, 'crm-web', instance.alice.id);
+    await expire('crm-web');
+    const { id } = await aliceReloginRun('crm-web');
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    await page.locator('[data-wait-question]').getByText('Log in to crm-web again.', { exact: false }).waitFor();
+    expect(await page.locator('[data-relogin-link]').getAttribute('href')).toBe('/connections/crm-web/login');
+    expect(await page.getByRole('button', { name: 'Send the answer' }).count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('acceptance 49: after the owner is suspended, an administrator finds the connection in the Inbox, and her login ends the wait', async () => {
+    await expire('portal');
+    const { id, waitId } = await aliceReloginRun('portal');
+    // The wait keeps Dana as its rule. Then Dana is suspended.
+    await instance.identity.admin.suspend(alice, dana.id, 'Left the team.');
+
+    const { page, problems } = await signedIn(instance.alice);
+    await navLinks(page).getByText('Inbox', { exact: true }).click();
+    const listed = page.locator('[data-inbox-connection="portal"]');
+    await listed.waitFor();
+    expect(await listed.getByRole('link', { name: 'Log in to portal' }).getAttribute('href')).toBe('/connections/portal/login');
+    // The rule of the wait names Dana, but the run page also gives the administrator the "Log in" link.
+    await page.goto(`/runs/${encodeURIComponent(id)}`);
+    expect(await page.locator('[data-relogin-link]').getAttribute('href')).toBe('/connections/portal/login');
+
+    // Alice logs in with the command line: the upload of a new session.
+    const cookie = await instance.sessionCookie(instance.alice);
+    const response = await fetch(`${instance.url}/v1/browser-connections/portal/session`, {
+      method: 'PUT',
+      headers: { cookie, origin: instance.url, 'content-type': 'application/json' },
+      body: JSON.stringify(SESSION),
+    });
+    expect(response.status).toBe(200);
+    expect(await waitRow(waitId)).toEqual({ status: 'answered', answered_by: instance.alice.id });
+    // The connection is active, so the Inbox no longer lists it.
+    await page.goto('/inbox');
+    await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
+    await expect.poll(() => listed.count(), PAGE_WAIT).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+// The login view of SPECS.md, section "Browser connections", part 4 (#417), and section
+// "Console". The driver of the connection opens a page in a local Chromium, so the test
+// sees each key and each click that reaches the site. The test in
+// packages/adapter-browser/test/login-view.test.ts runs the view on the test worker.
+describe('console in the browser: the login view', () => {
+  let alice: Caller;
+  /** The pages of the site that the driver opened. */
+  const sites: Page[] = [];
+  /** The state that the session check gives after a login. */
+  const LOGGED_IN = { cookies: [{ name: 'sid', value: 'view-7c2e', domain: 'crm.example.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }], origins: [] };
+
+  beforeAll(async () => {
+    alice = { accountId: instance.alice.id, accountKind: 'person', via: { kind: 'session' } };
+    await instance.browser.connections.setOwner(alice, 'crm-web', instance.bob.id);
+    await instance.browser.connections.logOut(alice, 'crm-web');
+    instance.browser.drivers.set('crm-web', {
+      check: async () => null,
+      async openLoginView(_state, viewport) {
+        const context = await browser.newContext({ viewport });
+        contexts.push(context);
+        // The site of the connection: a form with two fields.
+        await context.route('**/*', (route) =>
+          route.fulfill({ contentType: 'text/html', body: '<form><input id="user" autocomplete="off"><input id="note" autocomplete="off"></form>' }),
+        );
+        const page = await context.newPage();
+        sites.push(page);
+        const cdp = await context.newCDPSession(page);
+        await page.goto('https://crm.example.test/');
+        return {
+          send: (method, params) => cdp.send(method as never, params as never) as Promise<unknown>,
+          onFrame: (listener) => cdp.on('Page.screencastFrame', (frame) => listener({ data: frame.data, sessionId: frame.sessionId })),
+          onNavigate: (listener) => page.on('framenavigated', () => listener()),
+          // The login is complete when both fields hold the values of the test.
+          loggedIn: async () =>
+            (await page.inputValue('#user')) === 'bob' && (await page.inputValue('#note')) === 'note 안녕' ? LOGGED_IN : null,
+          close: () => context.close(),
+        };
+      },
+    });
+  }, BROWSER_TIMEOUT_MS);
+
+  /** Clicks the screen of the view at the field of the site. */
+  async function clickField(view: Page, site: Page, selector: string): Promise<void> {
+    const field = await site.locator(selector).boundingBox();
+    const screen = await view.locator('canvas').boundingBox();
+    const size = site.viewportSize();
+    if (field === null || screen === null || size === null) throw new Error('The field or the screen has no box.');
+    await view.mouse.click(screen.x + ((field.x + 5) * screen.width) / size.width, screen.y + ((field.y + field.height / 2) * screen.height) / size.height);
+  }
+
+  it('the owner clicks and types in the view, an input method gives Korean text, and the saved session opens the connection page', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    await page.goto('/connections/crm-web');
+    await page.getByRole('link', { name: 'Log in in the console' }).click();
+    await page.getByRole('heading', { name: 'Log in to crm-web', level: 1 }).waitFor();
+    await page.locator('[data-login-view-size]').getByText('Screen size:', { exact: false }).waitFor();
+    const site = sites.at(-1)!;
+    expect(site.viewportSize()!.width).toBeLessThanOrEqual(1280);
+
+    await clickField(page, site, '#user');
+    await expect.poll(() => site.evaluate('document.activeElement?.id')).toBe('user');
+    await page.keyboard.type('bob');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('note ');
+    // An input method composition in the textarea of the view, as CDP emulates it. Decision
+    // 0008, check 6, used the same emulation. A person still checks a real input method.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: '안녕', selectionStart: 2, selectionEnd: 2 });
+    await cdp.send('Input.insertText', { text: '안녕' });
+    await expect.poll(() => site.inputValue('#user')).toBe('bob');
+    await expect.poll(() => site.inputValue('#note')).toBe('note 안녕');
+
+    // The view runs the session check at most every 5 seconds, then saves the session.
+    await page.locator('[data-connection-notice]').getByText('The login is complete.', { exact: false }).waitFor({ timeout: 20_000 });
+    expect(new URL(page.url()).pathname).toBe('/connections/crm-web');
+    expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ status: 'active', session: { updatedBy: instance.bob.id } });
+    expect(site.isClosed()).toBe(true);
+    // The console draws on a canvas and keeps the keys in a textarea, so the Content-Security-Policy reports nothing.
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('a second person sees who has the view open; Cancel closes the view and saves nothing', async () => {
+    await instance.browser.connections.logOut(alice, 'crm-web');
+    const owner = await signedIn(instance.bob);
+    await owner.page.goto('/connections/crm-web/login');
+    await owner.page.locator('[data-login-view-size]').waitFor();
+    const site = sites.at(-1)!;
+
+    const admin = await signedIn(instance.alice);
+    await admin.page.goto('/connections/crm-web/login');
+    await admin.page.locator('[data-login-view-notice="busy"]').getByText(`${instance.bob.displayName} has the login view`, { exact: false }).waitFor();
+    expect(sites.at(-1)).toBe(site);
+
+    await owner.page.getByRole('button', { name: 'Cancel' }).click();
+    await owner.page.getByRole('heading', { name: 'crm-web', level: 1 }).waitFor();
+    await expect.poll(() => site.isClosed()).toBe(true);
+    expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ status: 'needs-login', session: null });
+
+    // After the cancel, the second person opens the view.
+    await admin.page.getByRole('button', { name: 'Open the login view again' }).click();
+    await admin.page.locator('[data-login-view-size]').waitFor();
+    // A person who leaves the page closes the view too.
+    await admin.page.goto('/connections');
+    await expect.poll(() => sites.at(-1)!.isClosed()).toBe(true);
+    expect(owner.problems).toEqual([]);
+    expect(admin.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+});
+
+// SPECS.md, section "Console", part "Secrets": with the `database` secret store, the form
+// has a write-only value field (#712). Test 6 of the console: no page and no response
+// holds a value after the save.
+describe('console in the browser: the database secret store', () => {
+  let stored: Instance;
+
+  beforeAll(async () => {
+    stored = await startInstance(consoleRoot, { secretStore: 'database' });
+  }, BROWSER_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await stored?.close();
+  }, BROWSER_TIMEOUT_MS);
+
+  it('secrets: an owner adds a secret and replaces the CRM password; the page sends each value once and never shows it after the save', async () => {
+    const ADDED = 'model-key-db-1';
+    const NEW_PASSWORD = 'crm-password-db-2';
+    expect(await stored.crmCredential()).toBe(CRM_PASSWORD);
+    const { page, problems } = await newTab(stored.url);
+    await page.goto('/sign-in');
+    await signIn(page, stored.alice);
+    await landingHeading(page).waitFor();
+    const bodies: Promise<string>[] = [];
+    page.on('response', (response) => bodies.push(response.text().catch(() => '')));
+    const puts: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PUT') puts.push(request.postDataJSON());
+    });
+
+    await page.goto('/admin/secrets');
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    expect(await page.locator('[data-store-id]').textContent()).toBe('database');
+    // The form has a password field for the value, and no field for a reference.
+    const value = page.getByLabel('Value', { exact: true });
+    expect(await value.getAttribute('type')).toBe('password');
+    expect(await page.getByLabel('Reference', { exact: true }).count()).toBe(0);
+
+    // A new secret.
+    await page.getByLabel('Name', { exact: true }).fill('model.extra');
+    await page.getByLabel('Kind', { exact: true }).selectOption('model');
+    await value.fill(ADDED);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the value of model.extra.').waitFor();
+    await page.locator('[data-secret="model.extra"]').waitFor();
+    expect(await value.inputValue()).toBe('');
+
+    // A new value for the CRM password. The next CRM operation uses it, with no restart.
+    const crm = page.locator('[data-secret="connection.crm-db"]');
+    await crm.getByRole('button', { name: 'Change the value of connection.crm-db' }).click();
+    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
+    expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
+    expect(await value.inputValue()).toBe('');
+    await value.fill(NEW_PASSWORD);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the value of connection.crm-db.').waitFor();
+    expect(await value.inputValue()).toBe('');
+    await expect.poll(() => stored.crmCredential(), PAGE_WAIT).toBe(NEW_PASSWORD);
+    // The page sent each value once, and no reference.
+    expect(puts).toEqual([
+      { kind: 'model', value: ADDED },
+      { kind: 'connection', value: NEW_PASSWORD },
+    ]);
+
+    // No page holds a value after the save, also after a reload. No response holds a value.
+    const values = [ADDED, NEW_PASSWORD, CRM_PASSWORD, FAKE_CLIENT_SECRET];
+    for (const item of values) expect(await page.content(), item).not.toContain(item);
+    await page.reload();
+    await crm.locator('[data-last-read="ok"]').waitFor();
+    expect(await value.inputValue()).toBe('');
+    const texts = await Promise.all(bodies);
+    const content = await page.content();
+    for (const item of values) {
+      expect(texts.filter((text) => text.includes(item)), item).toEqual([]);
+      expect(content, item).not.toContain(item);
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  // Issue 733: a value with more than one line, such as a PEM key, goes from a text area.
+  it('secrets: an owner saves a value with more than one line from the text area; the PUT body keeps each line break', async () => {
+    const LINES = ['-----BEGIN PRIVATE KEY-----', 'pem-line-db-1-MIIEvQIBADANBg', 'pem-line-db-2-kqhkiG9w0BAQEF', '-----END PRIVATE KEY-----'];
+    const PEM = `${LINES.join('\n')}\n`;
+    const { page, problems } = await newTab(stored.url);
+    await page.goto('/sign-in');
+    await signIn(page, stored.alice);
+    await landingHeading(page).waitFor();
+    const bodies: Promise<string>[] = [];
+    page.on('response', (response) => bodies.push(response.text().catch(() => '')));
+    const puts: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PUT') puts.push(request.postDataJSON());
+    });
+
+    await page.goto('/admin/secrets');
+    await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
+    const value = page.getByLabel('Value', { exact: true });
+    expect(await value.getAttribute('type')).toBe('password');
+    // The check box replaces the password field with a text area.
+    await page.getByRole('checkbox', { name: 'The value has more than one line' }).click();
+    const area = page.locator('textarea#secret-value');
+    await area.waitFor();
+    expect(await page.locator('input#secret-value').count()).toBe(0);
+    expect(await area.getAttribute('spellcheck')).toBe('false');
+    expect(await area.getAttribute('autocomplete')).toBe('off');
+
+    await page.getByLabel('Name', { exact: true }).fill('adapter.pem');
+    await page.getByLabel('Kind', { exact: true }).selectOption('adapter');
+    await area.fill(PEM);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('Zelkova saved the value of adapter.pem.').waitFor();
+    await page.locator('[data-secret="adapter.pem"]').waitFor();
+    expect(await area.inputValue()).toBe('');
+    expect(puts).toEqual([{ kind: 'adapter', value: PEM }]);
+
+    // No page holds a line of the value after the save, also after a reload. No response holds one.
+    const items = LINES.slice(1, 3);
+    for (const item of items) expect(await page.content(), item).not.toContain(item);
+    await page.reload();
+    await page.locator('[data-secret="adapter.pem"]').waitFor();
+    const texts = await Promise.all(bodies);
+    const content = await page.content();
+    for (const item of items) {
+      expect(texts.filter((text) => text.includes(item)), item).toEqual([]);
+      expect(content, item).not.toContain(item);
+    }
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 });

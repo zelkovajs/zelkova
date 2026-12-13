@@ -86,7 +86,7 @@ In a shared drive, the adapter then finds the shared drive. It first tries the v
 | Google rejects the key or the refresh token | The open step fails: source unavailable, "credential rejected" |
 | No shared drive with the value | The open step fails: source unavailable, "shared drive not found" |
 | Two shared drives with the name | The open step fails: conflict |
-| Drive is down or limits the rate | The open step ends. The first call finds the drive |
+| Drive is down, limits the rate or answers 408 | The open step ends. The first call finds the drive |
 
 ### Path resolution
 
@@ -144,6 +144,7 @@ The browser of a remote person cannot reach `127.0.0.1` of the computer that run
 | The storage of the account is full | source unavailable, with the reason "storage quota exceeded" |
 | Drive answers 403 for other reasons | source unavailable, with the reason "access refused" |
 | Drive answers 5xx, or the network fails | source unavailable |
+| Drive answers 408 | source unavailable, with the reason "request timeout" |
 | The abort signal aborts | cancelled |
 
 The adapter turns off the retries of the Google client. The runtime retries a transient error by its own rules.

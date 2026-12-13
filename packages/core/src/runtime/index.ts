@@ -7,12 +7,12 @@ export type {
   WorkflowInstance,
   WorkflowOptions,
 } from './workflow.js';
-export type { ApprovalAnswer, RunHooks, ToolCaller } from './hooks.js';
+export type { ApprovalAnswer, Restriction, RunHooks, ToolCaller } from './hooks.js';
 // Access management defines `AnswerRule`. The runtime exports it again, so that a
 // workflow can import it from the runtime.
 export type { AnswerRule } from '../access/index.js';
 export { defineWorkflows } from './registry.js';
-export type { DefineWorkflowsOptions, WorkflowDefinition, WorkflowRegistry } from './registry.js';
+export type { BuiltInWorkflow, DefineWorkflowsOptions, WorkflowDefinition, WorkflowRegistry } from './registry.js';
 export {
   IDEMPOTENCY_SECRET,
   RUNTIME_MODULE,
@@ -24,6 +24,7 @@ export {
 } from './migrations.js';
 export type { InstancesTable, RunUnsafeCallsTable, RunWaitsTable, RunsTable, WaitStatus } from './migrations.js';
 export { checkAnswer, waitEncContext, waitTopic } from './waits.js';
+export { loginViewUrl, reloginConnection } from './relogins.js';
 export { FINISHED_STATUSES, RUNS_CHANNEL, TRANSITIONS } from './records.js';
 export type { RunRecords, RunRow, Transition } from './records.js';
 export type { EngineStep, Executor, ExecutorFactory, ExecutorHost, QueuedRun } from './executor.js';
@@ -54,5 +55,5 @@ export {
   loadDbos,
 } from './dbos-executor.js';
 export type { DbosApi, DbosConfigUsed, DbosExecutorOptions, DbosRunInput } from './dbos-executor.js';
-export { UPGRADE_REASON, cancelOutdatedRuns, withUpgradeCancel } from './upgrade.js';
-export type { CancelOutdatedRunsOptions, RuntimeUpgrade, UpgradeWorkflow } from './upgrade.js';
+export { UPGRADE_REASON, cancelOutdatedRuns, cancelRunRows, withUpgradeCancel } from './upgrade.js';
+export type { CancelOutdatedRunsOptions, CancelRunRowsOptions, RuntimeUpgrade, UpgradeWorkflow } from './upgrade.js';

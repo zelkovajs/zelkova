@@ -1,19 +1,9 @@
-export type ErrorCode =
-  | 'invalid_input' | 'unauthenticated' | 'permission_denied' | 'not_found' | 'conflict'
-  | 'budget_exceeded' | 'model_not_allowed' | 'approval_refused'
-  | 'source_unavailable' | 'rate_limited' | 'timeout'
-  | 'cancelled' | 'non_retryable' | 'unsupported_client' | 'internal';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import type { ErrorCode } from '@zelkovajs/adapter-kit/contracts';
 
-export class ZelkovaError extends Error {
-  constructor(
-    readonly code: ErrorCode,
-    message: string,                       // may hold organization data: stored encrypted
-    readonly details?: Record<string, unknown>, // safe metadata only, e.g. { missing: ['crm:read'] }
-    options?: { cause?: unknown },
-  ) { super(message, options); }
-}
-
-ZelkovaError.prototype.name = 'ZelkovaError';
+// `@zelkovajs/adapter-kit` owns `ZelkovaError`, so an adapter and the core share one class.
+export { ZelkovaError };
+export type { ErrorCode };
 
 /**
  * When a step retries an error with this code.

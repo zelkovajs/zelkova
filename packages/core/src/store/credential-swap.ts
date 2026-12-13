@@ -29,6 +29,18 @@ export interface CredentialSwapOptions<T extends CredentialInstance> {
   drainTimeoutMs: number;
   clock: Clock;
   /**
+   * The longest time to wait for the first open. After this time, `openCredentialSwap`
+   * returns with no instance, and the open continues in the background. The default is
+   * no limit.
+   */
+  firstOpenWaitMs?: number;
+  /**
+   * The wait before the next try of a failed open. It takes the number of failed opens in
+   * a row, from 1. Without it, a failed open waits for the next `replace`. A failed read
+   * of the secret gets no retry. A `replace` and `close` stop the retries.
+   */
+  openRetryDelayMs?: (failures: number) => number;
+  /**
    * Receives each failure. `replacing` is false at the first open. The error can hold
    * the credential or a vendor reply, so do not write its message.
    */
@@ -56,7 +68,10 @@ export interface CredentialSwap<T extends CredentialInstance> {
    * drain of the old one. If the read or the open fails, the old instance stays in use.
    */
   replace(): Promise<void>;
-  /** Closes each instance at once, also an instance with running calls. Used at shutdown. */
+  /**
+   * Closes each instance at once, also an instance with running calls. Used at shutdown.
+   * It does not wait for an open that runs. That open closes its instance when it ends.
+   */
   close(): Promise<void>;
 }
 
@@ -73,6 +88,8 @@ interface Entry<T> {
 /**
  * Opens the first instance, and returns the swap. A missing secret or a failed open
  * goes to `onFailure`, and the swap then has no instance until a `replace` succeeds.
+ * With `firstOpenWaitMs`, the swap can return before the first open ends. It then has
+ * no instance until that open ends.
  */
 export async function openCredentialSwap<T extends CredentialInstance>(options: CredentialSwapOptions<T>): Promise<CredentialSwap<T>> {
   const { secret, secrets, create, drainTimeoutMs, clock } = options;
@@ -81,6 +98,9 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
   let closed = false;
   let running: Promise<void> | undefined;
   let again = false;
+  // The retry of a failed open, and the number of failed opens in a row.
+  let retry: Timer | undefined;
+  let failures = 0;
 
   const report = (stage: CredentialFailureStage, error: unknown, replacing: boolean): void => {
     try {
@@ -113,8 +133,8 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
     entry.timer = clock.setTimeout(() => void closeEntry(entry), drainTimeoutMs);
   };
 
-  /** Reads the secret and opens a fresh instance. Returns `undefined` after a failure. */
-  const openFresh = async (replacing: boolean, skipDigest?: string): Promise<Entry<T> | 'same' | undefined> => {
+  /** Reads the secret and opens a fresh instance. Returns `undefined` or `'failed'` after a failure. */
+  const openFresh = async (replacing: boolean, skipDigest?: string): Promise<Entry<T> | 'same' | 'failed' | undefined> => {
     let credential: string | null;
     try {
       credential = secret === undefined ? null : await secrets.use(secret);
@@ -122,6 +142,8 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
       report('secret', error, replacing);
       return undefined;
     }
+    // close() does not wait for an open that runs, so a read that ends after close() opens nothing.
+    if (closed) return undefined;
     const digest = createHash('sha256').update(credential ?? '').digest('hex');
     if (digest === skipDigest) return 'same';
     let instance: T | undefined;
@@ -134,25 +156,62 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
       await Promise.resolve()
         .then(() => instance?.close())
         .catch(() => {});
-      return undefined;
+      return 'failed';
     }
     return { instance: instance!, digest, leases: 0, draining: false, closed: false, timer: undefined };
   };
 
-  const swapOnce = async (): Promise<void> => {
-    const fresh = await openFresh(true, current?.digest);
-    if (fresh === undefined || fresh === 'same') return;
+  // False until the first open ends. `onFailure` gets it as `replacing`.
+  let attempted = false;
+  /** Returns true if the open failed. */
+  const swapOnce = async (): Promise<boolean> => {
+    const fresh = await openFresh(attempted, current?.digest);
+    attempted = true;
+    if (fresh === 'failed') return true;
+    if (fresh === undefined || fresh === 'same') return false;
     if (closed) {
       await closeEntry(fresh);
-      return;
+      return false;
     }
     const old = current;
     current = fresh;
     if (old !== undefined) drain(old);
+    return false;
   };
 
-  const first = await openFresh(false);
-  if (first !== undefined && first !== 'same') current = first;
+  const run = (): Promise<void> => {
+    if (closed) return Promise.resolve();
+    // Two changes can arrive close together. The second change waits, and then it reads the latest value.
+    if (running !== undefined) {
+      again = true;
+      return running;
+    }
+    retry?.cancel();
+    retry = undefined;
+    running = (async () => {
+      let failed: boolean;
+      do {
+        again = false;
+        failed = await swapOnce();
+      } while (again && !closed);
+      failures = failed ? failures + 1 : 0;
+      const delayMs = options.openRetryDelayMs;
+      if (failed && delayMs !== undefined && !closed) retry = clock.setTimeout(() => void run(), delayMs(failures));
+    })().finally(() => {
+      running = undefined;
+    });
+    return running;
+  };
+
+  const first = run();
+  const waitMs = options.firstOpenWaitMs;
+  if (waitMs === undefined) {
+    await first;
+  } else {
+    let timer: Timer | undefined;
+    await Promise.race([first, new Promise<void>((resolve) => (timer = clock.setTimeout(resolve, waitMs)))]);
+    timer?.cancel();
+  }
 
   return {
     get available() {
@@ -178,27 +237,18 @@ export async function openCredentialSwap<T extends CredentialInstance>(options: 
     },
 
     replace() {
-      if (closed) return Promise.resolve();
-      // Two changes can arrive close together. The second change waits, and then it reads the latest value.
-      if (running !== undefined) {
-        again = true;
-        return running;
-      }
-      running = (async () => {
-        do {
-          again = false;
-          await swapOnce();
-        } while (again && !closed);
-      })().finally(() => {
-        running = undefined;
-      });
-      return running;
+      // A new value starts a new count of failed opens.
+      failures = 0;
+      return run();
     },
 
     async close() {
       if (closed) return;
       closed = true;
-      await running?.catch(() => {});
+      retry?.cancel();
+      retry = undefined;
+      // An open to a host that gives no answer can run until its connection timeout, so
+      // the close does not wait for it. `swapOnce` closes the instance of that open (#690).
       const entries = [...draining];
       if (current !== undefined) entries.push(current);
       current = undefined;

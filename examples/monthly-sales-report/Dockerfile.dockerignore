@@ -1,0 +1,12 @@
+# The build context of the example image is the root of the repository. Docker reads
+# this file in place of a .dockerignore in that root.
+**/node_modules/
+**/dist/
+**/coverage/
+**/*.tsbuildinfo
+**/.zelkova/
+.git/
+.worktrees/
+trials/
+tarballs/
+docs/site/.vitepress/cache/

@@ -1,5 +1,5 @@
-import { ZelkovaError } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext } from '@zelkovajs/adapter-kit/contracts';
 
 // The three adapters of this package reach one outside system: the example service.
 // The service has an HTTP API with a key-value store, a file store and a model. This

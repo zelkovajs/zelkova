@@ -1,4 +1,4 @@
-import { ZelkovaError } from '../contracts/index.js';
+import { ZelkovaError, isReloginFailure } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
 import { currentAdapterSet } from '../access/index.js';
 import type { AccessManagement } from '../access/index.js';
@@ -22,6 +22,12 @@ export interface DataOptions {
   access: Pick<AccessManagement, 'operation' | 'connections'>;
   /** The `data` section of the configuration. */
   settings?: DataSettingsInput;
+  /**
+   * `RunHooks.restrictModels` of the runtime. It narrows the models of the current run,
+   * records the context, and resolves after the change commits. Each operation of a
+   * restricted context calls it.
+   */
+  restrictModels?: (context: string, models: readonly string[]) => Promise<void>;
 }
 
 /** The data contexts of a running instance. */
@@ -38,7 +44,7 @@ export interface DataModule {
  * and one proxy for each instance. Contexts are singletons.
  */
 export function createData(options: DataOptions): DataModule {
-  const { contexts, access } = options;
+  const { contexts } = options;
   const settings = resolveDataSettings(options.settings);
   const proxies = new Map<string, Record<string, unknown>>();
 
@@ -51,7 +57,7 @@ export function createData(options: DataOptions): DataModule {
     const instance = new (definition.target as unknown as new (...a: unknown[]) => object)(...args);
     const methods = new Map<string, (input: unknown) => Promise<unknown>>();
     for (const operation of definition.operations.values()) {
-      methods.set(operation.name, (input) => invoke(access, definition, operation, instance, input));
+      methods.set(operation.name, (input) => invoke(options, definition, operation, instance, input));
     }
     const proxy = new Proxy(instance, {
       get(target, property) {
@@ -89,7 +95,7 @@ export function createData(options: DataOptions): DataModule {
 
 /** One call of an operation: steps 1 to 6 of "Calling an operation" in the spec. */
 async function invoke(
-  access: DataOptions['access'],
+  { access, restrictModels }: DataOptions,
   context: ContextDefinition,
   operation: OperationDefinition,
   instance: object,
@@ -119,6 +125,13 @@ async function invoke(
   const parsed = operation.input.safeParse(input);
   if (!parsed.success) {
     throw new ZelkovaError('invalid_input', `The input of the operation "${ref}" is not valid:\n${issuesOf(parsed.error)}`, {
+      operation: ref,
+    });
+  }
+
+  // Without the hook, no data of a restricted context may leave an operation.
+  if (context.restrictedModels !== null && restrictModels === undefined) {
+    throw new ZelkovaError('internal', `The data module has no hook to restrict the models, so the restricted context "${context.name}" cannot run.`, {
       operation: ref,
     });
   }
@@ -158,7 +171,14 @@ async function invoke(
       };
       // 4. The method. Calls through `this` reach the instance, so they are part of this operation.
       const method = (instance as Record<string, (input: unknown, ctx: OperationContext) => unknown>)[operation.name]!;
-      const value = await withOperationFrame(frame, async () => method.call(instance, parsed.data, ctx));
+      let value: unknown;
+      try {
+        value = await withOperationFrame(frame, async () => method.call(instance, parsed.data, ctx));
+      } finally {
+        // 5. The method possibly read restricted data, also when it failed. So the restriction
+        // commits before the operation returns or throws.
+        if (context.restrictedModels !== null) await restrictModels!(context.name, context.restrictedModels);
+      }
       // 6. The output.
       if (operation.output !== undefined && !operation.output.safeParse(value).success) {
         throw new ZelkovaError('internal', `The result of the operation "${ref}" does not match its output schema.`, { operation: ref });
@@ -217,7 +237,9 @@ function dataClient(context: string, adapter: string): DataAdapterClient {
           idempotencyKey: frame.scope.idempotencyKey,
         });
       } catch (error) {
-        if (partial && error instanceof ZelkovaError && PARTIAL_CODES.includes(error.code)) {
+        // A failed session check of a browser adapter fails the operation, so the step can
+        // open a re-login wait. One login then gives the full data, not a partial result.
+        if (partial && error instanceof ZelkovaError && PARTIAL_CODES.includes(error.code) && !isReloginFailure(error.code, error.details)) {
           frame.unavailable.add(adapter);
           return null as T;
         }

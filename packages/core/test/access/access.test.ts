@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
 import type { Permission } from '../../src/contracts/index.js';
 
 import { accessContribution, defineRoles } from '../../src/access/index.js';
 import type { OperationRef } from '../../src/access/index.js';
+import { manualClock } from '../logger/support/clock.js';
 import {
   ALICE,
   BOB,
   FakeRoles,
+  changingSecrets,
   declared,
   fakeBinding,
   fakeSecrets,
@@ -17,6 +19,7 @@ import {
   sessionCaller,
   startAccess,
 } from './support/fakes.js';
+import type { FakeInstance } from './support/fakes.js';
 
 const roles = defineRoles({
   'sales-analyst': ['crm:read', 'reports:run', 'reports:read', 'reports:write', 'model:default'],
@@ -241,6 +244,232 @@ describe('access management acceptance tests', () => {
   });
 });
 
+describe('the open of an adapter whose host gives no answer (#690)', () => {
+  /** A crm-db binding whose open waits until the test calls `end`. Each other binding opens at once. */
+  function hangingCrm(fail = false) {
+    const crm = fakeBinding('crm-db');
+    const open = crm.open.bind(crm);
+    let end!: () => void;
+    const answer = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    let started = false;
+    crm.open = async (credential) => {
+      started = true;
+      await answer;
+      crm.failOpen = fail;
+      return open(credential);
+    };
+    return { crm, end, started: () => started };
+  }
+
+  async function startWithHangingCrm(fail = false) {
+    const clock = manualClock();
+    const hanging = hangingCrm(fail);
+    const warehouse = fakeBinding('warehouse');
+    const pending = startAccess({
+      roles,
+      declared: declaredPermissions,
+      bindings: [hanging.crm, warehouse],
+      secrets: fakeSecrets({ 'connection.crm-db': 'pw-1', 'connection.warehouse': 'pw-2' }),
+      clock,
+    });
+    await vi.waitFor(() => expect(hanging.started()).toBe(true));
+    return { clock, hanging, warehouse, pending };
+  }
+
+  it('acceptance 18: startup waits 5 seconds, crm-db is unavailable, and it opens when its open ends', async () => {
+    const { clock, hanging, pending } = await startWithHangingCrm();
+    let ready = false;
+    void pending.then(() => {
+      ready = true;
+    });
+    clock.advance(4_999);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ready).toBe(false);
+    clock.advance(1);
+    const f = await pending;
+
+    expect(f.access.connections().map((c) => [c.adapter, c.status, c.lastErrorCode])).toEqual([
+      ['crm-db', 'unavailable', null],
+      ['warehouse', 'available', null],
+    ]);
+    expect(f.lines.filter((line) => line.level === 'warn' && line.module === 'access')).toEqual([
+      expect.objectContaining({ adapter: 'crm-db', msg: expect.stringContaining('did not open in 5 seconds') }),
+    ]);
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+    const bob = sessionCaller(BOB);
+    const error = await f.access.scope(() => rejection(f.access.operation(bob, crmFind, async () => 'rows')));
+    expect(error.code).toBe('source_unavailable');
+    expect(error.details).toEqual({ source: 'crm-db' });
+
+    hanging.end();
+    await vi.waitFor(() => expect(f.access.connections()[0]?.status).toBe('available'));
+    const credential = await f.access.scope(() =>
+      f.access.operation(bob, crmFind, async (adapters) => adapters.get<FakeInstance>('crm-db').credential),
+    );
+    expect(credential).toBe('pw-1');
+    expect(f.lines.filter((line) => line.level === 'error')).toEqual([]);
+    await f.access.close();
+    expect(hanging.crm.closed).toHaveLength(1);
+  });
+
+  it('logs a first open that fails after the wait as a failed open, and the adapter stays unavailable', async () => {
+    const { clock, hanging, pending } = await startWithHangingCrm(true);
+    clock.advance(5_000);
+    const f = await pending;
+
+    hanging.end();
+    await vi.waitFor(() => expect(f.access.connections()[0]?.lastErrorCode).toBe('source_unavailable'));
+    expect(f.access.connections()[0]?.status).toBe('unavailable');
+    expect(f.lines).toContainEqual(
+      expect.objectContaining({ level: 'error', msg: 'An adapter did not open. The adapter is unavailable.', adapter: 'crm-db' }),
+    );
+    await f.access.close();
+  });
+});
+
+describe('connection credentials', () => {
+  /** Starts an operation on crm-db that waits until the test calls `finish`. */
+  function heldOperation(f: Awaited<ReturnType<typeof startAccess>>) {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let used: FakeInstance | undefined;
+    const done = f.access.scope(() =>
+      f.access.operation(sessionCaller(BOB), crmFind, async (adapters) => {
+        await gate;
+        used = adapters.get<FakeInstance>('crm-db');
+        return used.credential;
+      }),
+    );
+    return { finish, done, used: () => used };
+  }
+
+  async function crmCredential(f: Awaited<ReturnType<typeof startAccess>>): Promise<string | null> {
+    return f.access.scope(() =>
+      f.access.operation(sessionCaller(BOB), crmFind, async (adapters) => adapters.get<FakeInstance>('crm-db').credential),
+    );
+  }
+
+  it('acceptance 12: a running operation finishes on the old instance, a later one uses the new one, and the old one then closes', async () => {
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
+    const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+
+    const held = heldOperation(f);
+    secrets.change('connection.crm-db', 'pw-2');
+    await vi.waitFor(() => expect(crm.opened).toEqual(['pw-1', 'pw-2']));
+    expect(await crmCredential(f)).toBe('pw-2');
+    expect(crm.closed).toEqual([]);
+
+    held.finish();
+    expect(await held.done).toBe('pw-1');
+    await vi.waitFor(() => expect(crm.closed).toEqual([expect.objectContaining({ credential: 'pw-1' })]));
+    expect(f.access.connections()[0]).toMatchObject({ status: 'available', lastErrorCode: null });
+    expect(JSON.stringify(f.lines)).not.toContain('pw-');
+
+    await f.access.close();
+    expect(crm.closed).toEqual([expect.objectContaining({ credential: 'pw-1' }), expect.objectContaining({ credential: 'pw-2' })]);
+    // After the close, a change opens no adapter.
+    secrets.change('connection.crm-db', 'pw-3');
+    await Promise.resolve();
+    expect(crm.opened).toEqual(['pw-1', 'pw-2']);
+  });
+
+  it('closes the old instance after access.credentialDrainTimeout, also while an operation runs on it', async () => {
+    const clock = manualClock();
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
+    const f = await startAccess({
+      roles,
+      declared: declaredPermissions,
+      bindings: [crm],
+      secrets,
+      clock,
+      settings: { credentialDrainTimeout: '5s' },
+    });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+
+    const held = heldOperation(f);
+    secrets.change('connection.crm-db', 'pw-2');
+    await vi.waitFor(() => expect(crm.opened).toEqual(['pw-1', 'pw-2']));
+    clock.advance(4_999);
+    expect(crm.closed).toEqual([]);
+    clock.advance(1);
+    await vi.waitFor(() => expect(crm.closed).toEqual([expect.objectContaining({ credential: 'pw-1' })]));
+
+    held.finish();
+    await held.done;
+    expect(crm.closed).toHaveLength(1);
+    await f.access.close();
+  });
+
+  it('keeps the old instance when the new credential does not open, and logs an error without the credential', async () => {
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
+    const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+
+    crm.failOpen = true;
+    secrets.change('connection.crm-db', 'pw-2');
+    await vi.waitFor(() => expect(f.access.connections()[0]?.lastErrorCode).toBe('source_unavailable'));
+
+    expect(crm.opened).toEqual(['pw-1', 'pw-2']);
+    expect(await crmCredential(f)).toBe('pw-1');
+    expect(crm.closed).toEqual([]);
+    expect(f.access.connections()[0]).toMatchObject({ status: 'available', lastErrorAt: expect.any(String) });
+    expect(f.lines).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        module: 'access',
+        msg: 'An adapter did not open with the new credential. The adapter keeps its current instance.',
+        adapter: 'crm-db',
+        errorCode: 'source_unavailable',
+      }),
+    );
+    expect(JSON.stringify(f.lines)).not.toContain('pw-');
+    await f.access.close();
+  });
+
+  it('opens an adapter with no restart when its secret gets its first value', async () => {
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({});
+    const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+    expect(f.access.connections()[0]?.status).toBe('unavailable');
+
+    secrets.change('connection.crm-db', 'pw-1');
+    await vi.waitFor(() => expect(f.access.connections()[0]?.status).toBe('available'));
+    expect(await crmCredential(f)).toBe('pw-1');
+    await f.access.close();
+  });
+
+  it('opens the adapter again when its credential changes while startup opens it', async () => {
+    const crm = fakeBinding('crm-db');
+    const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
+    const open = crm.open.bind(crm);
+    crm.open = async (credential) => {
+      // The value changes after the first open read it, and before access management ends its startup.
+      if (credential === 'pw-1') secrets.change('connection.crm-db', 'pw-2');
+      return open(credential);
+    };
+    const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+
+    await vi.waitFor(() => expect(crm.opened).toEqual(['pw-1', 'pw-2']));
+    expect(await crmCredential(f)).toBe('pw-2');
+    await f.access.close();
+  });
+
+  it('refuses an access.credentialDrainTimeout that is not longer than 0ms', async () => {
+    const error = await rejection(startAccess({ roles, declared: declaredPermissions, settings: { credentialDrainTimeout: '0s' } }));
+    expect(error.code).toBe('invalid_input');
+  });
+});
+
 describe('access management', () => {
   it('computes the union of the roles, intersected with the grant scope', async () => {
     const f = await startAccess({ roles, declared: declaredPermissions });
@@ -267,6 +496,40 @@ describe('access management', () => {
     expect(f.entries.map((e) => [e.kind, e.accountId])).toEqual([
       ['access.denied', BOB],
       ['access.denied', ALICE],
+    ]);
+  });
+
+  it('requireAdministrator passes an admin in a session, and refuses a member and an OAuth token of an owner', async () => {
+    const f = await startAccess({ roles, declared: declaredPermissions });
+    f.roles.set(ALICE, { systemRole: 'admin' });
+    f.roles.set(BOB, { appRoles: ['sales-analyst'] });
+    await f.access.scope(() => f.access.requireAdministrator(sessionCaller(ALICE)));
+    expect(f.entries).toEqual([]);
+
+    const member = await f.access.scope(() =>
+      rejection(f.access.requireAdministrator(sessionCaller(BOB), { attempt: 'admin:contexts' })),
+    );
+    expect(member.code).toBe('permission_denied');
+    expect(member.details).toBeUndefined();
+    const token = await f.access.scope(() => rejection(f.access.requireAdministrator(grantCaller(ALICE, ['crm:read']))));
+    expect(token.details).toEqual({ reason: 'session_required' });
+
+    expect(f.entries).toEqual([
+      {
+        kind: 'access.denied',
+        accountId: BOB,
+        outcome: 'error',
+        errorCode: 'permission_denied',
+        name: 'admin:contexts',
+        meta: { via: 'session' },
+      },
+      {
+        kind: 'access.denied',
+        accountId: ALICE,
+        outcome: 'error',
+        errorCode: 'permission_denied',
+        meta: { via: 'grant', reason: 'session_required' },
+      },
     ]);
   });
 

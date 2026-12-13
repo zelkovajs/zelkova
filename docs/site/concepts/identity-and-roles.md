@@ -15,9 +15,67 @@ It can also hold application roles.
 | system role | `owner`, `admin`, `member` |
 | application roles | the names from the roles file |
 
-A person signs in to the console with an email and a password. A session lasts 7
-days by default. After 10 failed sign-ins in 15 minutes, identity refuses each
-sign-in for that email for 15 minutes.
+A person signs in to the console with an email and a password, or with a passkey. A
+person can also turn on two-factor sign-in. A sign-in with the password then also
+asks for a code from an authenticator app (TOTP), or for a backup code. A session
+lasts 7 days by default. After 10 failed sign-ins in 15 minutes, identity refuses each
+sign-in for that email for 15 minutes. A wrong password on **My account**, for example
+to turn on two-factor sign-in, counts as a failed sign-in.
+
+Each person adds passkeys and turns on two-factor sign-in on **My account**.
+[The console](./console.md#passkeys) states the steps. A person adds a passkey only
+with a session younger than 10 minutes, so an old session that someone stole cannot
+add one. The admin log records each added or removed passkey and TOTP, and each new
+set of backup codes. No entry holds a secret or a code.
+
+### A second factor for administrators
+
+An owner or an administrator needs a passkey or TOTP. A password alone gives such a
+person no session. The setting `identity.requireMfaForAdmins` turns this rule on, and
+its default is `true`. [Configuration](../reference/configuration.md#identity) lists
+the setting.
+
+- If the person has no passkey and no TOTP, a sign-in with the password gets `403`
+  with the code `enrollment_required`. The console then opens `/enroll`. There, the
+  person adds a passkey or an authenticator app, and the sign-in ends.
+- If the person has a passkey and no TOTP, a sign-in with the password gets `403`
+  with the code `passkey_required`. The person signs in with the passkey.
+- An invited owner or administrator who chooses a password also goes to `/enroll`.
+- A change of the system role to `admin` or `owner` ends each session of the person.
+  So the next sign-in asks for a factor.
+- When an instance starts with the rule on, it ends each session of an owner or an
+  administrator with no factor. Such a session started before the rule applied, for
+  example before an upgrade. The person signs in again and goes to `/enroll`. The
+  admin log records an `account.end-sessions` entry for each person.
+- On **My account**, an owner or an administrator cannot remove the last passkey or
+  turn off the last TOTP. The answer is `409 conflict`. Add a different factor first.
+
+`/enroll` works for 10 minutes after the sign-in. After that time, sign in again. Only
+a person with no factor can use `/enroll`, so a password alone cannot add a factor to
+an account that has one.
+
+### Recover a lost factor
+
+A person who lost each passkey and the authenticator app gets a new invitation. An
+owner clicks **New invitation** on the People page. The acceptance of the invitation
+deletes each passkey and the TOTP of the account. The person then chooses a password,
+and an owner or an administrator adds a factor at `/enroll`. Until the acceptance, the
+old factors stay in force. The `invitation.accept` entry of the admin log records the
+reset.
+
+A new invitation resets each account in the same way, a member too. A member then
+gets a session with the password only.
+
+If the only owner lost each factor, no owner can issue the invitation. Run this
+command with access to the database:
+
+```sh
+zelkova accounts reset-factors --email <email>
+```
+
+The command prints a new invitation URL for the active account. The URL stays valid
+for 24 hours. The command writes the `account.reset-factors` entry to the admin log.
+[The zelkova command](../reference/cli.md) lists its options and its exit codes.
 
 ## Permissions
 
@@ -57,7 +115,8 @@ caller with an OAuth token gets `403` with `details.reason = 'session_required'`
 | `PUT /v1/admin/models/<name>` | Allows or disallows the model. The body is `{"allowed": true}` or `{"allowed": false}`. The answer is `204`. | `zelkova:models` |
 
 Each change writes an `admin` log entry. [Allow the models](../guides/deploy.md#allow-the-models)
-in the deploy guide shows the request.
+in the deploy guide shows the request. The same permission `zelkova:models` sets the
+budgets and reads the usage. [Model budgets and usage](./model-budgets.md) explains them.
 
 ## System roles
 
@@ -68,6 +127,24 @@ in the deploy guide shows the request.
 | `owner` | the permissions of `admin`, and the permission to manage the administrators |
 
 An administrative permission applies only to a person who signed in with a session.
+
+An owner changes the system role of an account with
+`PUT /v1/admin/accounts/<id>/system-role`. [Administer accounts](#administer-accounts) lists the request.
+These rules apply to the change:
+
+- Only an owner can change a system role. An administrator gets `403` with
+  `details.missing = ['zelkova:admins']`.
+- The instance always keeps one active owner. A change of the last active owner
+  gets `409 conflict`. Make a different owner first.
+- An owner can change their own role when a second active owner exists.
+- A change to `admin` or `owner` ends each session of the account. The person must
+  sign in again. A change to `member` ends no session, and the new role applies at
+  the next request.
+- A service account always has the system role `member`. A different role gets
+  `400 invalid_input`.
+- An invited or a suspended account can get a new system role too.
+- Each change writes an `admin` log entry with the action `account.set-system-role`
+  and the role before and after. A role equal to the current role writes no entry.
 
 ## Application roles
 
@@ -102,9 +179,11 @@ A caller with an OAuth token gets `403` with `details.reason = 'session_required
 | `POST /v1/admin/accounts/<id>/invitation` | Ends the open invitations and issues a new one. The answer holds `inviteUrl`. | `zelkova:accounts` |
 | `PUT /v1/admin/accounts/<id>/roles/<role>` | Gives the account an application role from the roles file | `zelkova:roles` |
 | `DELETE /v1/admin/accounts/<id>/roles/<role>` | Removes an application role from the account | `zelkova:roles` |
+| `PUT /v1/admin/accounts/<id>/system-role` | Gives the account a system role. The body is `{"role": "admin"}`, with `owner`, `admin` or `member`. The answer is `204`. | `zelkova:admins` |
 | `GET /v1/admin/roles` | Lists each role of the roles file with its permissions and the accounts that hold it | `zelkova:roles` and `zelkova:accounts` |
 | `GET /v1/admin/accounts/<id>/links` | Lists the chat accounts that are linked to the account, the newest first | `zelkova:accounts` |
 | `DELETE /v1/admin/links/<id>` | Removes the link of a chat account, and answers `204`. The removal also blocks the automatic link by email of that chat account. | `zelkova:accounts` |
+| `GET /v1/admin/link-blocks` | Lists the blocks of the automatic link by email, the newest first, one page at a time. The query takes `cursor` and `limit`. Each item holds the chat account, its `displayName`, the `account` of the removed link, `blockedBy` and `createdAt`. | `zelkova:accounts` |
 | `DELETE /v1/admin/link-blocks` | Removes the block of the automatic link by email, and answers `204`. The query takes `provider`, `tenant` and `externalId`. A chat account without a block does not change. | `zelkova:accounts` |
 
 A change to an account with the system role `admin` or `owner` also needs the
@@ -133,7 +212,7 @@ You need the permission `zelkova:accounts`. To assign a role, you also need
 
 To invite a person, do these steps:
 
-1. Open **People** in the header of the console.
+1. Open **People** in the sidebar of the console.
 2. Under **Invite a person**, type the email and the name of the person.
 3. Select the system role. Keep `member` for a person who only runs workflows.
 4. Click **Invite**.
@@ -144,7 +223,9 @@ The dialog shows the invitation URL only once. After you close the dialog, you c
 see the URL again. The person opens the URL, chooses a password and signs in.
 
 If the URL is lost, click **New invitation** in the row of the person. The old URL then
-stops. A person who forgets the password gets a new invitation in the same way.
+stops. A person who forgets the password gets a new invitation in the same way. The
+acceptance of the new invitation also deletes the passkeys and the TOTP of the person.
+[Recover a lost factor](#recover-a-lost-factor) states the rule.
 
 To assign an application role, do these steps:
 
@@ -235,9 +316,9 @@ gets `403` with `details.reason = 'suspended'`. After a reactivation, the same t
 works again. A valid request sets the last use time of the grant, at most once a
 minute.
 
-## User adapters
+## Chat service adapters
 
-A user adapter, such as a Slack bot, lets a person use Zelkova from a chat platform.
+A chat service adapter, such as a Slack bot, lets a person use Zelkova from a chat platform.
 An administrator registers each adapter, and identity gives it a credential. The
 adapter then acts for each platform user that has a link to an account.
 
@@ -296,6 +377,43 @@ A code from a different platform user does not link. After five wrong codes, the
 stops, and the person must ask the bot for a new URL. Identity stores only a hash of
 the token and of the code.
 
+A person can also link a chat account from the console. The section **Chat accounts**
+of **My account** shows a button for each chat service of the setting
+`identity.linkProviders`, such as **Connect Slack for chat**. Without the setting, the
+section shows no button.
+
+1. Select the button. The console opens the sign-in page of the chat service.
+2. Sign in to the chat service.
+3. The chat service returns to `<publicUrl>/account/link-callback`. The console then
+   opens My account, which shows the new link.
+
+This link has `verifiedVia: 'oauth'`. The sign-in stays valid for 10 minutes, and the
+console can use it only one time. Only the same Zelkova account can end it.
+[Connect Slack](../guides/slack.md#connect-slack-from-my-account) states the setup.
+
+#### Chat services for the link from My account
+
+Each entry of `identity.linkProviders` has the keys `provider`, `issuer`, `clientId`
+and `clientSecret`. `clientSecret` names a stored secret of kind `adapter`, such as
+`identity.link.discord`. Never put the client secret itself in the configuration. In
+each service, add the redirect URL `<publicUrl>/account/link-callback`.
+
+| `provider` | Sign-in | `issuer` | The link that the sign-in gives |
+| --- | --- | --- | --- |
+| `slack` | Sign in with Slack, scopes `openid profile` | Optional. The default is `https://slack.com` | The Slack user ID, and the team ID as tenant |
+| `discord` | Discord OAuth2, scope `identify` | Optional. The default is `https://discord.com` | The Discord user ID, and no tenant |
+| `oidc` | A generic OpenID Connect provider, scopes `openid profile` | Required. The issuer URL of the provider | The `sub` claim, and the `iss` claim, the issuer URL, as tenant |
+
+Each provider occurs one time in the list. An adapter registration matches a link
+only with the same provider and tenant. So register a Discord adapter with the
+provider `discord` and no tenant. Register the adapter of a chat service with a
+generic OpenID Connect sign-in with the provider `oidc` and the `iss` value as tenant.
+The `sub` claim is unique only inside one issuer, so the link keeps the issuer.
+
+For an `oidc` entry, set the client authentication method of the provider to
+`client_secret_basic`. Zelkova sends the client ID and the client secret in an HTTP
+Basic header.
+
 A registration with `autoLinkByEmail` links a platform user without these steps. The
 adapter sends the email that the platform verified in the `Zelkova-Verified-Email`
 header. If one active person account has that email, identity links the platform user
@@ -310,6 +428,8 @@ A person reads and removes their own links through the HTTP API:
 | Route | What it does |
 | --- | --- |
 | `GET /v1/me/links` | Lists the links of the caller, the newest first |
+| `POST /v1/me/links` | Starts a link from the console. The body is `{ "provider": "slack" }`. The answer holds the `url` of the sign-in page. It needs a session. |
+| `POST /v1/me/links/callback` | Ends the link with the `state` and the `code` of the sign-in, and returns the link. A wrong, used or expired `state` gives `404`. It needs a session. |
 | `DELETE /v1/me/links/<id>` | Removes the link, and answers `204`. A link of a different person gives `404`. |
 | `GET /v1/me/link-challenges/<token>` | Reads the chat account of a link URL. It needs a session. |
 | `POST /v1/me/link-challenges/<token>/confirm` | Confirms the link, and returns the six-digit code. It needs a session. |
@@ -320,9 +440,10 @@ email for that chat account. So on a registration with `autoLinkByEmail`, a requ
 with a verified email that matches does not make a new link. The chat account gets
 the reply for a chat account without a link.
 
-The link with the six-digit code still works, because the person starts it. That link
-removes the block. An administrator can also remove the block, with
-`DELETE /v1/admin/link-blocks` or on the People page of the console. Application code
+The link with the six-digit code and the link from My account still work, because the
+person starts them. Each one removes the block. An administrator can also remove the block, with
+`DELETE /v1/admin/link-blocks` or on the People page of the console. The People page
+lists each block with `GET /v1/admin/link-blocks`. Application code
 can call `app.modules().identity.links.unblock`. Identity writes an `admin` log entry
 for each link, for each removal and for each removal of a block.
 

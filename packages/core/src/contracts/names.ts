@@ -10,6 +10,17 @@ export function isValidName(value: string): boolean {
 }
 
 /**
+ * The pattern for a workflow name in a run, a log entry or a filter: an application
+ * workflow, or a built-in workflow of a module such as `zelkova.browser.check-session`.
+ */
+export const WORKFLOW_NAME_PATTERN = /^(?:[a-z][a-z0-9_-]{0,62}|zelkova(?:\.[a-z][a-z0-9_-]{0,62}){1,2})$/;
+
+/** Returns true if the value matches `WORKFLOW_NAME_PATTERN`. */
+export function isWorkflowName(value: string): boolean {
+  return WORKFLOW_NAME_PATTERN.test(value);
+}
+
+/**
  * The pattern for the name of a stored secret, such as `connection.crm-db` or
  * `identity.link.slack`. The name has one or more parts with a dot between them.
  * Each part matches `NAME_PATTERN`.

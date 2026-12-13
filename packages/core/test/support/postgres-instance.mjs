@@ -1,10 +1,13 @@
-// One Zelkova instance with the real DBOS, for `sweeper-postgres.test.ts`. DBOS is one
-// static class in each process, so each instance of that test is a child process.
+// One Zelkova instance with the real DBOS, for `sweeper-postgres.test.ts` and
+// `migrate-postgres.test.ts`. DBOS is one static class in each process, so each instance
+// of those tests is a child process.
 //
 // The script imports the build of `@zelkovajs/core`. So run `pnpm build` before the test.
 // The script uses no decorator syntax, because Node.js does not compile decorators.
 //
-// Arguments: `migrate`, or `start`. The parent gives each value in the environment:
+// Arguments: `migrate`, or `start`. With `migrate`, the script prints `{"lockWait": true}`
+// when it waits for the lock `zelkova.migrate`, and `{"applied": <count>}` at the end.
+// The parent gives each value in the environment:
 //
 // - ZELKOVA_DATABASE_URL and ZELKOVA_MASTER_KEY: the store.
 // - ZELKOVA_INSTANCE_ID: the ID of the instance.
@@ -12,6 +15,8 @@
 // - BLOCK_STEP_B=1: the first call of step `b` never returns.
 // - RUN_ACCOUNT: with `start`, the instance starts one run for this account. It prints
 //   `{"runId": "..."}` on one line of standard output.
+// - NO_ENQUEUE=1: each enqueue of the instance fails, as if the instance stopped after it
+//   recorded the run.
 import { appendFileSync } from 'node:fs';
 
 import { z } from 'zod';
@@ -26,6 +31,7 @@ import {
   moduleContributions,
   storeAccess,
 } from '../../dist/index.js';
+import { dbosExecutor } from '../../dist/runtime/index.js';
 
 const env = process.env;
 const config = {
@@ -61,18 +67,35 @@ const silent = () => {};
 
 if (process.argv[2] === 'migrate') {
   const loaded = await loadConfig({ cwd: process.cwd(), env, values: config });
-  await migrateApplication({
+  const { applied } = await migrateApplication({
     config: loaded,
-    access: storeAccess(loaded, env),
+    access: await storeAccess(loaded, env),
     contributions: moduleContributions({ databaseUrl: env.ZELKOVA_DATABASE_URL }),
     env,
     out: silent,
+    onLockWait: () => process.stdout.write(`${JSON.stringify({ lockWait: true })}\n`),
   });
+  process.stdout.write(`${JSON.stringify({ applied: applied.length })}\n`);
   process.exit(0);
 }
 
 // The application handles SIGTERM: it stops, and the process exits.
-const app = await Zelkova.create(SlowModule, { env, config, consoleRoot: null, host: '127.0.0.1' });
+const noEnqueue = (deps) => async (host) => {
+  const executor = await dbosExecutor({ ...deps, out: silent })(host);
+  return {
+    ...executor,
+    enqueue: async () => {
+      throw new Error('The instance stopped.');
+    },
+  };
+};
+const app = await Zelkova.create(SlowModule, {
+  env,
+  config,
+  consoleRoot: null,
+  host: '127.0.0.1',
+  ...(env.NO_ENQUEUE === '1' ? { executor: noEnqueue } : {}),
+});
 await app.start();
 if (env.RUN_ACCOUNT !== undefined) {
   const modules = app.modules();

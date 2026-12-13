@@ -1,4 +1,4 @@
-import { ZelkovaError } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 
 import { retryAfterSeconds } from './errors.js';
 

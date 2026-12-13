@@ -2,8 +2,10 @@ import { z } from 'zod';
 
 import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, AdapterRegistrationId, Caller, IncomingMessage, Reply, ThreadRef } from '../../../src/contracts/index.js';
-import { ModelAdapterKind, NonRetryableError, Workflow, Zelkova, ZelkovaModule, defineRoles } from '../../../src/index.js';
-import type { ModelRequest, ModelResponse, RunningModules, StartedApplication, WorkflowContext } from '../../../src/index.js';
+import { NonRetryableError, Workflow, Zelkova, ZelkovaModule, defineRoles } from '../../../src/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { RunningModules, StartedApplication, WorkflowContext } from '../../../src/index.js';
+import type { ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import { RUNS_CHANNEL } from '../../../src/runtime/index.js';
 import type { StoreConnection } from '../../../src/store/index.js';
 import { stepClock } from '../../identity/support/harness.js';
@@ -132,7 +134,8 @@ export const say = (action: Record<string, unknown>): string =>
     payroll: ['finance:run', 'model:default'],
     'no-model': ['reports:run'],
   }),
-  models: { default: { target: ScriptedChatModel, config: {} } },
+  // The price makes the budgets apply. The scripted model reports zero tokens, so each call costs 0.
+  models: { default: { target: ScriptedChatModel, config: { price: { inputPerMTok: 1, outputPerMTok: 2 } } } },
 })
 class ChatModule {}
 
@@ -147,7 +150,7 @@ export interface ChatHarness {
   alice: Caller;
   /** The session cookie of Alice. */
   aliceCookie: string;
-  /** A user adapter of Slack, and its credential. */
+  /** A chat service adapter of Slack, and its credential. */
   adapterId: AdapterRegistrationId;
   credential: string;
   /** Sends a message to the chat session manager. */
@@ -168,7 +171,13 @@ export async function newChatHarness(config: Record<string, unknown> = {}): Prom
   script.requests.length = 0;
   const db = await newDatabase();
   const project: Project = await newProject({
-    'zelkova.config.ts': configFile({ server: { publicUrl: PUBLIC_URL, port: 0 }, logs: { stdout: false }, ...config }),
+    // The owner Alice signs in with a password only.
+    'zelkova.config.ts': configFile({
+      server: { publicUrl: PUBLIC_URL, port: 0 },
+      logs: { stdout: false },
+      identity: { requireMfaForAdmins: false },
+      ...config,
+    }),
   });
   await migrated(db, project.dir);
   const clock = stepClock();

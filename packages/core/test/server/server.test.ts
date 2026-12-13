@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 
 import inject from 'light-my-request';
+import { z } from 'zod';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -20,21 +21,33 @@ import type {
   HttpRequestRecord,
   InvitedAccount,
   IssuedServiceCredential,
+  LinkBlock,
+  LinkBlockPage,
+  ListedAdminAccount,
   LogPage,
   ReissuedInvitation,
   RoleList,
   RunId,
   RunPage,
   StepList,
+  SystemInfo,
+  ToolsDescription,
   WaitId,
 } from '../../src/contracts/index.js';
 import type { NewLogEntry } from '../../src/logger/index.js';
-import { ModelAdapterKind, createLlm } from '../../src/llm/index.js';
-import type { ConfigurableModel, ModelConfig, ModelResponse, RunningLlm } from '../../src/llm/index.js';
+import { DataContext, Operation, fromOperation } from '../../src/index.js';
+import { createData, defineAdapters, defineContexts } from '../../src/data/index.js';
+import { runHooks } from '../../src/runtime/index.js';
+import { createTools, defineTools } from '../../src/tools/index.js';
+import { createLlm } from '../../src/llm/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { RunningLlm } from '../../src/llm/index.js';
+import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import { createIdentity } from '../../src/identity/index.js';
 import { stepEncContext } from '../../src/runtime/index.js';
 import type { Router } from '../../src/runtime/index.js';
 import { createWaitStore } from '../../src/runtime/waits.js';
+import { openSystemStore } from '../../src/store/index.js';
 
 import { CONSOLE_SETTING_DEFAULTS, INTERNAL_MESSAGE, MAX_WAIT_SECONDS, resolveConsoleSettings, resolveServerSettings } from '../../src/server/index.js';
 import type { RunningServer, ServerOptions } from '../../src/server/index.js';
@@ -207,6 +220,21 @@ describe('entry points acceptance tests', () => {
     } finally {
       clearTimeout(timer);
     }
+  });
+
+  it('Tools acceptance 19: GET /v1/runs/{id} shows runs.restricted_models and runs.restricted_contexts', async () => {
+    const h = await open();
+    const id = await startRun(h);
+    const before = await send(h, `/v1/runs/${id}`, { cookie: h.alice.cookie });
+    expect(before.json()).toMatchObject({ id, restrictedModels: null, restrictedContexts: null });
+
+    await h.pg.query(
+      `update runs set restricted_models = '{private}', restricted_contexts = '[{"name":"crm","models":["private"]}]' where id = $1`,
+      [id],
+    );
+    const after = await send(h, `/v1/runs/${id}`, { cookie: h.alice.cookie });
+    expect(after.statusCode).toBe(200);
+    expect(after.json()).toMatchObject({ id, restrictedModels: ['private'], restrictedContexts: [{ name: 'crm', models: ['private'] }] });
   });
 
   it('acceptance 19: GET /v1/runs/{id}?wait=30&status=queued answers soon after a queued run starts', async () => {
@@ -651,7 +679,7 @@ describe('GET /v1/me', () => {
     ];
     const server = h.serverWith({ console: { links } });
     const response = await send(h, '/v1/me', { cookie: h.alice.cookie, server });
-    expect(response.json<{ console: unknown }>().console).toEqual({ links });
+    expect(response.json<{ console: unknown }>().console).toEqual({ links, linkProviders: [] });
   });
 
   it('returns no field that the Account of the spec does not list', async () => {
@@ -731,13 +759,14 @@ describe('the grant endpoints of /v1/me', () => {
 });
 
 describe('the secrets endpoints', () => {
-  it('stores, lists and deletes a secret, and never returns a value', async () => {
+  it('stores the reference, lists, reloads and deletes a secret, and never returns a value', async () => {
     const h = await open();
     const cookie = h.alice.cookie;
+    h.secretStore.set('vault/crm', 'postgres-password-123');
     const put = await send(h, '/v1/admin/secrets/connection.crm-db', {
       method: 'PUT',
       cookie,
-      body: { kind: 'connection', value: 'postgres-password-123' },
+      body: { kind: 'connection', ref: 'vault/crm' },
     });
     expect(put.statusCode).toBe(204);
     expect(await h.store.secrets.use('connection.crm-db')).toBe('postgres-password-123');
@@ -745,13 +774,106 @@ describe('the secrets endpoints', () => {
     const list = await send(h, '/v1/admin/secrets', { cookie });
     expect(list.statusCode).toBe(200);
     expect(list.body).not.toContain('postgres-password-123');
-    const items = list.json<{ items: { name: string; kind: string; updatedBy: string }[] }>().items;
-    expect(items.find((item) => item.name === 'connection.crm-db')).toMatchObject({ kind: 'connection', updatedBy: h.alice.id });
+    const body = list.json<{ items: { name: string }[]; store: unknown }>();
+    expect(body.items.find((item) => item.name === 'connection.crm-db')).toMatchObject({
+      kind: 'connection',
+      ref: 'vault/crm',
+      updatedBy: h.alice.id,
+      hasValue: true,
+      lastRead: { code: null },
+    });
+    expect(body.store).toMatchObject({ id: 'fake', state: 'ok', code: null });
+
+    h.secretStore.set('vault/crm', 'postgres-password-456');
+    const reload = await send(h, '/v1/admin/secrets/reload', { method: 'POST', cookie });
+    expect(reload.statusCode).toBe(200);
+    expect(reload.json()).toEqual({ changed: ['connection.crm-db'] });
+    expect(reload.body).not.toContain('postgres-password');
 
     const removed = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'DELETE', cookie });
     expect(removed.statusCode).toBe(204);
     const again = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'DELETE', cookie });
     expect(again.statusCode).toBe(404);
+  });
+
+  it('refuses a body with a value, and says that the value goes in the secret store', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/secrets/connection.crm-db', {
+      method: 'PUT',
+      cookie: h.alice.cookie,
+      body: { kind: 'connection', value: 'postgres-password-123' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input', message: expect.stringContaining('secret store') } });
+    expect(response.body).not.toContain('postgres-password-123');
+    expect((await h.store.secrets.list()).map((secret) => secret.name)).not.toContain('connection.crm-db');
+  });
+
+  it('refuses a body with both a ref and a value, or with neither', async () => {
+    const h = await open();
+    for (const body of [{ kind: 'connection', ref: 'vault/crm', value: 'postgres-password-123' }, { kind: 'connection' }]) {
+      const response = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'PUT', cookie: h.alice.cookie, body });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+      expect(response.body).not.toContain('postgres-password-123');
+    }
+  });
+
+  it('system store acceptance 34: the database store takes the value, never returns it, and refuses a ref', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    const marker = 'MARKER-api-db-password';
+    const store = await openSystemStore({ ...h.storeOptions, secretStore: 'database' });
+    store.attachLogger(h.logger);
+    const server = h.serverWith({ store });
+    try {
+      const refused = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'PUT', server, cookie, body: { kind: 'connection', ref: 'vault/api' } });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toMatchObject({ error: { code: 'invalid_input', message: expect.stringContaining('keeps the value') } });
+      expect((await store.secrets.list()).map((secret) => secret.name)).not.toContain('connection.api-db');
+
+      const put = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'PUT', server, cookie, body: { kind: 'connection', value: marker } });
+      expect(put.statusCode).toBe(204);
+      expect(put.body).not.toContain(marker);
+      expect(await store.secrets.use('connection.api-db')).toBe(marker);
+
+      const list = await send(h, '/v1/admin/secrets', { server, cookie });
+      expect(list.body).not.toContain(marker);
+      const body = list.json<{ items: { name: string }[]; store: unknown }>();
+      expect(body.items.find((item) => item.name === 'connection.api-db')).toMatchObject({
+        ref: 'connection.api-db',
+        hasValue: true,
+        lastRead: { code: null, reason: null },
+      });
+      expect(body.store).toMatchObject({ id: 'database', state: 'ok' });
+      await h.logger.flush();
+      expect(JSON.stringify((await h.pg.query('select * from logs')).rows)).not.toContain(marker);
+
+      const removed = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'DELETE', server, cookie });
+      expect(removed.statusCode).toBe(204);
+      expect((await h.pg.query(`select name from secrets where name = 'connection.api-db'`)).rows).toEqual([]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('answers the code of a reload that fails as a whole', async () => {
+    const h = await open();
+    const cookie = h.alice.cookie;
+    h.secretStore.set('vault/billing', 'billing-password');
+    const put = await send(h, '/v1/admin/secrets/connection.billing-db', { method: 'PUT', cookie, body: { kind: 'connection', ref: 'vault/billing' } });
+    expect(put.statusCode).toBe(204);
+    h.secretStore.reachable = false;
+    try {
+      const response = await send(h, '/v1/admin/secrets/reload', { method: 'POST', cookie });
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toMatchObject({ error: { code: 'source_unavailable' } });
+      // The old value stays in use.
+      expect(await h.store.secrets.use('connection.billing-db')).toBe('billing-password');
+    } finally {
+      h.secretStore.reachable = true;
+      await send(h, '/v1/admin/secrets/connection.billing-db', { method: 'DELETE', cookie });
+    }
   });
 
   it('refuses a member without zelkova:secrets', async () => {
@@ -776,26 +898,28 @@ describe('the secrets endpoints', () => {
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
   });
 
-  it('refuses the kind internal, and refuses to change or delete an internal secret', async () => {
+  it('refuses the kind internal, and lists no internal key', async () => {
     const h = await open();
     const cookie = h.alice.cookie;
-    const kind = await send(h, '/v1/admin/secrets/model.default', { method: 'PUT', cookie, body: { kind: 'internal', value: 'x' } });
+    const kind = await send(h, '/v1/admin/secrets/model.default', { method: 'PUT', cookie, body: { kind: 'internal', ref: 'x' } });
     expect(kind.statusCode).toBe(400);
-    const replace = await send(h, '/v1/admin/secrets/identity.auth-secret', {
-      method: 'PUT',
-      cookie,
-      body: { kind: 'model', value: 'x' },
-    });
-    expect(replace.statusCode).toBe(403);
-    expect(replace.json()).toMatchObject({ error: { details: { reason: 'internal_secret' } } });
+    const list = await send(h, '/v1/admin/secrets', { cookie });
+    expect(list.body).not.toContain('identity.auth-secret');
     const remove = await send(h, '/v1/admin/secrets/identity.auth-secret', { method: 'DELETE', cookie });
-    expect(remove.statusCode).toBe(403);
+    expect(remove.statusCode).toBe(404);
   });
 });
 
 describe('GET /v1/admin/logs', () => {
-  /** Writes entries for this test only. Each one commits at once, so the query sees it. */
+  /**
+   * Writes entries for this test only. Each one commits at once, so the query sees it.
+   * Returns a `since` after each earlier entry of the shared harness.
+   */
   async function entries(h: ServerHarness, list: NewLogEntry[]): Promise<string> {
+    // `since` includes its millisecond, and an earlier entry, such as the request entry
+    // of `startRun`, can have that millisecond. So wait for the next millisecond first.
+    const earlier = Date.now();
+    while (Date.now() <= earlier) await new Promise((resolve) => setTimeout(resolve, 1));
     const since = new Date().toISOString();
     for (const entry of list) await h.store.transaction((tx) => h.logger.writeInTx(tx, entry));
     return since;
@@ -833,6 +957,24 @@ describe('GET /v1/admin/logs', () => {
     const second = await read(`kind=admin,step,request&limit=2&cursor=${first.next!}`);
     expect(second.items.map((item) => item.kind)).toEqual(['admin']);
     expect(second.next).toBeUndefined();
+  });
+
+  it('acceptance 14: the workflow filter gives the entries of the runs of one workflow, with the entries that the router writes', async () => {
+    const h = await open();
+    const since = new Date().toISOString();
+    const run = await startRun(h);
+    await entries(h, [{ kind: 'step', runId: run, workflow: 'invoice-reminder', outcome: 'ok' }]);
+    await h.logger.flush();
+    const read = async (workflow: string) => {
+      const response = await send(h, `/v1/admin/logs?since=${encodeURIComponent(since)}&workflow=${workflow}`, { cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(200);
+      return response.json<LogPage>().items;
+    };
+
+    const report = await read('monthly-sales-report');
+    expect(report.map((item) => item.kind)).toEqual(expect.arrayContaining(['request', 'run.state']));
+    expect(report.every((item) => item.runId === run && item.workflow === 'monthly-sales-report')).toBe(true);
+    expect((await read('invoice-reminder')).map((item) => item.kind)).toEqual(['step']);
   });
 
   it('refuses a member without zelkova:logs, and records the denial as an access.denied entry', async () => {
@@ -877,7 +1019,7 @@ describe('GET /v1/admin/logs', () => {
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
   });
 
-  it.each(['kind=nope', 'kind=', 'since=yesterday', 'limit=0', 'limit=201', 'account=run_x', 'cursor=abc'])(
+  it.each(['kind=nope', 'kind=', 'since=yesterday', 'limit=0', 'limit=201', 'account=run_x', 'cursor=abc', 'workflow=Not%20a%20name'])(
     'answers 400 invalid_input for %s',
     async (query) => {
       const h = await open();
@@ -1288,8 +1430,8 @@ describe('the account administration endpoints', () => {
   }
 
   /** The account as `GET /v1/admin/accounts` gives it to Alice. */
-  async function listed(h: ServerHarness, id: string): Promise<AdminAccount | undefined> {
-    const items: AdminAccount[] = [];
+  async function listed(h: ServerHarness, id: string): Promise<ListedAdminAccount | undefined> {
+    const items: ListedAdminAccount[] = [];
     let cursor: string | undefined;
     do {
       const response = await send(h, `/v1/admin/accounts?limit=200${cursor !== undefined ? `&cursor=${cursor}` : ''}`, {
@@ -1336,6 +1478,45 @@ describe('the account administration endpoints', () => {
     const removed = await send(h, `/v1/admin/accounts/${account.id}/roles/retired`, { method: 'DELETE', cookie: h.alice.cookie });
     expect(removed.statusCode).toBe(204);
     expect(await listed(h, account.id)).toMatchObject({ appRoles: ['analyst'], unknownRoles: [] });
+  });
+
+  it('GET /v1/admin/accounts gives the second factors of each person as counts and flags, and null for a service account', async () => {
+    const h = await open();
+    // The harness is shared, so the test adds the factors to new people, not to Alice or Bob.
+    const { account: keys } = await invite(h);
+    const { account: app } = await invite(h);
+    const { account: invited } = await invite(h);
+    for (const [account, totp] of [[keys, false], [app, true]] as const) {
+      await h.pg.query('insert into auth_users (id, name, email, email_verified, two_factor_enabled) values ($1, $2, $3, true, $4)', [
+        account.id,
+        account.displayName,
+        account.email,
+        totp,
+      ]);
+    }
+    for (const id of ['pk-one', 'pk-two']) {
+      await h.pg.query(
+        `insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up) values ($1, 'key', $2, $3, 0, 'singleDevice', false)`,
+        [id, keys.id, `credential-${id}`],
+      );
+    }
+    const created = await send(h, '/v1/admin/service-accounts', {
+      method: 'POST',
+      cookie: h.alice.cookie,
+      body: { serviceName: 'factor-job', displayName: 'Factor job' },
+    });
+    expect(created.statusCode).toBe(201);
+    const service = created.json<AdminAccount>();
+
+    // The rule `identity.requireMfaForAdmins` is off in this harness, so no factor is required.
+    expect((await listed(h, keys.id))?.factors).toEqual({ passkeys: 2, totp: false, required: false });
+    expect((await listed(h, app.id))?.factors).toEqual({ passkeys: 0, totp: true, required: false });
+    expect((await listed(h, invited.id))?.factors).toEqual({ passkeys: 0, totp: false, required: false });
+    expect((await listed(h, service.id))?.factors).toBeNull();
+
+    const body = (await send(h, '/v1/admin/accounts?limit=200', { cookie: h.alice.cookie })).body;
+    expect(body).not.toContain('pk-one');
+    expect(body).not.toContain('credential-pk-one');
   });
 
   it('POST /v1/admin/accounts invites a person, and only its response holds the URL', async () => {
@@ -1430,6 +1611,58 @@ describe('the account administration endpoints', () => {
     expect(await listed(h, account.id)).toMatchObject({ appRoles: [] });
   });
 
+  /** Invites a person through the API and accepts the invitation. Returns the account ID and the session cookie. */
+  async function signedIn(h: ServerHarness, body: Record<string, unknown> = {}): Promise<{ id: string; cookie: string }> {
+    const { account, inviteUrl } = await invite(h, body);
+    const accepted = await send(h, `/auth/invite/${inviteUrl.slice(inviteUrl.lastIndexOf('/') + 1)}`, {
+      method: 'POST',
+      body: { password: PASSWORD },
+    });
+    expect(accepted.statusCode).toBe(200);
+    return { id: account.id, cookie: cookiesOf(accepted.headers['set-cookie']) };
+  }
+
+  it('acceptance 22: an owner makes a member an administrator: 204, the session of the member ends, and one entry holds the change', async () => {
+    const h = await open();
+    const member = await signedIn(h);
+    expect((await send(h, '/v1/me', { cookie: member.cookie })).statusCode).toBe(200);
+    const response = await send(h, `/v1/admin/accounts/${member.id}/system-role`, {
+      method: 'PUT',
+      cookie: h.alice.cookie,
+      body: { role: 'admin' },
+    });
+    expect(response.statusCode).toBe(204);
+    expect((await send(h, '/v1/me', { cookie: member.cookie })).statusCode).toBe(401);
+    expect(await listed(h, member.id)).toMatchObject({ systemRole: 'admin' });
+    const { rows } = await h.pg.query<{ meta: Record<string, unknown> }>(
+      "select meta from logs where kind = 'admin' and meta->>'action' = 'account.set-system-role' and meta->>'target' = $1",
+      [member.id],
+    );
+    expect(rows.map((row) => row.meta)).toEqual([{ action: 'account.set-system-role', target: member.id, before: 'member', after: 'admin' }]);
+  });
+
+  it('PUT /v1/admin/accounts/{id}/system-role refuses a member, an administrator, a bad body, an unknown account and the last active owner', async () => {
+    const h = await open();
+    const { account } = await invite(h);
+    const url = `/v1/admin/accounts/${account.id}/system-role`;
+    expectDenied(await send(h, url, { method: 'PUT', cookie: h.bob.cookie, body: { role: 'admin' } }), ['zelkova:admins']);
+    // An administrator holds zelkova:accounts but not zelkova:admins.
+    const admin = await signedIn(h, { systemRole: 'admin' });
+    expectDenied(await send(h, url, { method: 'PUT', cookie: admin.cookie, body: { role: 'admin' } }), ['zelkova:admins']);
+    expect(await listed(h, account.id)).toMatchObject({ systemRole: 'member' });
+
+    const bad = await send(h, url, { method: 'PUT', cookie: h.alice.cookie, body: { role: 'boss' } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'body' } } });
+    const missing = await send(h, `/v1/admin/accounts/${ids('acc')}/system-role`, { method: 'PUT', cookie: h.alice.cookie, body: { role: 'admin' } });
+    expect(missing.statusCode).toBe(404);
+    // Alice is the only active owner of the shared harness.
+    const last = await send(h, `/v1/admin/accounts/${h.alice.id}/system-role`, { method: 'PUT', cookie: h.alice.cookie, body: { role: 'member' } });
+    expect(last.statusCode).toBe(409);
+    expect(last.json()).toMatchObject({ error: { code: 'conflict', details: { reason: 'last_owner' } } });
+    expect(await listed(h, h.alice.id)).toMatchObject({ systemRole: 'owner' });
+  });
+
   it('GET /v1/admin/roles lists each role of the roles file with its accounts for an administrator and refuses a member', async () => {
     const h = await open();
     const { account } = await invite(h, { appRoles: ['payroll'] });
@@ -1469,6 +1702,7 @@ describe('the account administration endpoints', () => {
       ['POST', `/v1/admin/accounts/${id}/invitation`],
       ['PUT', `/v1/admin/accounts/${id}/roles/analyst`],
       ['DELETE', `/v1/admin/accounts/${id}/roles/reporter`],
+      ['PUT', `/v1/admin/accounts/${id}/system-role`, { role: 'admin' }],
       ['GET', '/v1/admin/roles'],
     ];
     for (const [method, url, body] of routes) {
@@ -1585,6 +1819,128 @@ describe('the model administration endpoints', () => {
     expect(response.json()).toEqual({ items: [] });
     const put = await send(h, '/v1/admin/models/default', { cookie: h.alice.cookie, method: 'PUT', body: { allowed: true } });
     expect(put.statusCode).toBe(404);
+  });
+});
+
+describe('the budget and usage endpoints', () => {
+  let provider: RunningLlm | undefined;
+  afterAll(async () => {
+    await provider?.close();
+  });
+
+  /** A server with an LLM provider of one model. The budget and usage tables start empty. */
+  const withBudgets = async (h: ServerHarness): Promise<RunningServer> => {
+    provider ??= await createLlm({
+      models: { default: StillModel.configure({ price: { inputPerMTok: 1, outputPerMTok: 2 } }) },
+      secrets: h.store.secrets,
+      store: h.store,
+      access: h.access,
+      workflows: new Set(['monthly-sales-report']),
+      logger: h.logger,
+      out: () => {},
+    });
+    await h.pg.query('delete from model_budgets');
+    await h.pg.query('delete from model_calls');
+    return h.serverWith({ llm: provider });
+  };
+
+  /** The `budget.*` admin entries of the account, in order. */
+  const budgetEntries = async (h: ServerHarness, accountId: string) => {
+    await h.logger.flush();
+    const { rows } = await h.pg.query<{ meta: Record<string, unknown> }>(
+      "select meta from logs where kind = 'admin' and account_id = $1 and meta->>'action' like 'budget.%' order by id",
+      [accountId],
+    );
+    return rows.map((row) => row.meta);
+  };
+
+  it('acceptance 16: an administrator puts a budget at /v1/admin/budgets/account/%2A, then lists, reads and removes it', async () => {
+    const h = await open();
+    const server = await withBudgets(h);
+    const cookie = h.alice.cookie;
+    const before = (await budgetEntries(h, h.alice.id)).length;
+
+    const put = await send(h, '/v1/admin/budgets/account/%2A', { server, cookie, method: 'PUT', body: { limitUsd: 10 } });
+    expect(put.statusCode).toBe(204);
+    const budget = { scope: 'account', target: '*', limitUsd: 10, updatedBy: h.alice.id, updatedAt: expect.any(String) };
+    expect((await send(h, '/v1/admin/budgets', { server, cookie })).json()).toEqual({ items: [budget] });
+    expect((await budgetEntries(h, h.alice.id)).slice(before)).toEqual([{ action: 'budget.set', scope: 'account', target: '*', after: 10 }]);
+
+    const one = await send(h, '/v1/admin/budgets/account/*', { server, cookie });
+    expect(one.statusCode).toBe(200);
+    expect(one.json()).toEqual(budget);
+
+    expect((await send(h, '/v1/admin/budgets/account/%2A', { server, cookie, method: 'DELETE' })).statusCode).toBe(204);
+    expect((await send(h, '/v1/admin/budgets/account/%2A', { server, cookie })).statusCode).toBe(404);
+    // A removal of a budget that does not exist answers 204 and writes no entry.
+    expect((await send(h, '/v1/admin/budgets/account/%2A', { server, cookie, method: 'DELETE' })).statusCode).toBe(204);
+    expect((await budgetEntries(h, h.alice.id)).slice(before).map((meta) => meta['action'])).toEqual(['budget.set', 'budget.remove']);
+  });
+
+  it('answers 400 for an unknown scope or a limit outside the rules, and 404 for an unknown workflow or account', async () => {
+    const h = await open();
+    const server = await withBudgets(h);
+    const cookie = h.alice.cookie;
+    const put = (path: string, body: unknown) => send(h, `/v1/admin/budgets/${path}`, { server, cookie, method: 'PUT', body });
+
+    expect((await send(h, '/v1/admin/budgets/team/%2A', { server, cookie })).statusCode).toBe(400);
+    for (const body of [{ limitUsd: -1 }, { limitUsd: 1.234 }, { limitUsd: 10_000_000_000 }, { limitUsd: '10' }, {}, { limitUsd: 1, extra: true }]) {
+      expect((await put('account/%2A', body)).statusCode, JSON.stringify(body)).toBe(400);
+    }
+    expect((await put('workflow/payroll-v2', { limitUsd: 1 })).statusCode).toBe(404);
+    expect((await put('account/acc_unknown', { limitUsd: 1 })).statusCode).toBe(404);
+    expect((await put('run/monthly-sales-report', { limitUsd: 0 })).statusCode).toBe(204);
+    expect((await put(`account/${h.bob.id}`, { limitUsd: 9_999_999_999.99 })).statusCode).toBe(204);
+  });
+
+  it('acceptance 17: the usage of a month has one row for a model with two successful calls and one failed call', async () => {
+    const h = await open();
+    const server = await withBudgets(h);
+    const cookie = h.alice.cookie;
+    const month = new Date().toISOString().slice(0, 7);
+    const call = async (cost: number, errorCode: string | null) =>
+      h.pg.query(
+        `insert into model_calls (id, account_id, purpose, model, input_tokens, output_tokens, cost_usd, duration_ms, error_code, created_at, purge_after)
+         values ($1, $2, 'chat', 'default', $3, $3, $4, 1, $5, now(), now() + interval '13 months')`,
+        [ids('mcall'), h.alice.id, errorCode === null ? 100 : 0, cost, errorCode],
+      );
+    await call(0.25, null);
+    await call(0.5, null);
+    await call(0, 'rate_limited');
+
+    const response = await send(h, `/v1/admin/usage?month=${month}&groupBy=model`, { server, cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      month,
+      groupBy: 'model',
+      items: [{ key: 'default', costUsd: 0.75, inputTokens: 200, outputTokens: 200, cachedInputTokens: 0, calls: 3, failedCalls: 1 }],
+    });
+    // The default month is the current month, and the default group is account.
+    expect((await send(h, '/v1/admin/usage', { server, cookie })).json()).toMatchObject({ month, groupBy: 'account', items: [{ key: h.alice.id, calls: 3 }] });
+    const now = new Date();
+    const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+    for (const query of [`month=${next}`, 'month=2026-13', 'groupBy=run']) {
+      expect((await send(h, `/v1/admin/usage?${query}`, { server, cookie })).statusCode, query).toBe(400);
+    }
+  });
+
+  it('refuses a member without zelkova:models, and answers an empty list without models', async () => {
+    const h = await open();
+    const server = await withBudgets(h);
+    for (const [method, url, body] of [
+      ['GET', '/v1/admin/budgets', undefined],
+      ['GET', '/v1/admin/budgets/account/%2A', undefined],
+      ['PUT', '/v1/admin/budgets/account/%2A', { limitUsd: 1 }],
+      ['DELETE', '/v1/admin/budgets/account/%2A', undefined],
+      ['GET', '/v1/admin/usage', undefined],
+    ] as const) {
+      const response = await send(h, url, { server, cookie: h.bob.cookie, method, ...(body !== undefined ? { body } : {}) });
+      expect(response.statusCode, `${method} ${url}`).toBe(403);
+      expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:models'] } } });
+    }
+    expect((await send(h, '/v1/admin/budgets', { cookie: h.alice.cookie })).json()).toEqual({ items: [] });
+    expect((await send(h, '/v1/admin/usage', { cookie: h.alice.cookie })).json()).toMatchObject({ items: [] });
+    expect((await send(h, '/v1/admin/budgets/account/%2A', { cookie: h.alice.cookie, method: 'PUT', body: { limitUsd: 1 } })).statusCode).toBe(404);
   });
 });
 
@@ -1834,6 +2190,7 @@ describe('resolveConsoleSettings', () => {
     const csp = {
       connectSrc: ['https://api.example.com', 'wss://events.example.com:8443'],
       fontSrc: ['https://fonts.gstatic.com', 'data:'],
+      mediaSrc: ['https://storage.googleapis.com', 'data:'],
       imgSrc: ['https://*.images.example.com/avatars/', 'data:'],
       styleSrc: ['https://fonts.googleapis.com', "'sha256-AbC+/12_-xyz='"],
       scriptSrc: ["'sha384-q1w2e3=='"],
@@ -1842,6 +2199,7 @@ describe('resolveConsoleSettings', () => {
       "default-src 'self'; script-src 'self' 'sha384-q1w2e3=='; " +
         "style-src 'self' https://fonts.googleapis.com 'sha256-AbC+/12_-xyz='; " +
         "img-src 'self' https://*.images.example.com/avatars/ data:; font-src 'self' https://fonts.gstatic.com data:; " +
+        "media-src 'self' https://storage.googleapis.com data:; " +
         "connect-src 'self' https://api.example.com wss://events.example.com:8443; frame-ancestors 'none'; base-uri 'none'",
     );
   });
@@ -1866,6 +2224,9 @@ describe('resolveConsoleSettings', () => {
     ['imgSrc', 'blob:'],
     ['imgSrc', "'sha256-abc='"],
     ['fontSrc', 'wss://fonts.example.com'],
+    ['mediaSrc', 'blob:'],
+    ['mediaSrc', 'http://media.example.com'],
+    ['mediaSrc', 'wss://media.example.com'],
     ['connectSrc', 'ws://events.example.com'],
     ['connectSrc', ''],
   ])('refuses the source %s %j', (key, source) => {
@@ -2020,7 +2381,7 @@ describe('OAuth access tokens on /v1', () => {
   });
 });
 
-describe('user adapters on /v1', () => {
+describe('chat service adapters on /v1', () => {
   /** A request of an adapter: its credential and the platform user, no cookie and no Origin header. */
   function adapter(h: ServerHarness, url: string, credential: string, user: string | null, options: Omit<Send, 'cookie' | 'origin'> = {}) {
     return send(h, url, {
@@ -2142,6 +2503,22 @@ describe('user adapters on /v1', () => {
     expect(after.json()).toMatchObject({ error: { details: { reason: 'not_linked' } } });
   });
 
+  it('passes the link from Zelkova to identity, and refuses it without a session', async () => {
+    const h = await open();
+    const { credential } = await register(h, 'slack-start');
+    await link(h, h.bob.id, 'slack-start', 'U-start');
+    // The harness sets no identity.linkProviders, so identity refuses each provider.
+    const start = await send(h, '/v1/me/links', { method: 'POST', cookie: h.bob.cookie, body: { provider: 'slack' } });
+    expect(start.statusCode).toBe(400);
+    expect(start.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'provider' } } });
+    const callback = await send(h, '/v1/me/links/callback', { method: 'POST', cookie: h.bob.cookie, body: { state: 'unknown', code: 'c' } });
+    expect(callback.statusCode).toBe(404);
+    const byAdapter = await adapter(h, '/v1/me/links', credential, 'U-start', { method: 'POST', body: { provider: 'slack' } });
+    expect(byAdapter.statusCode).toBe(403);
+    const noBody = await send(h, '/v1/me/links/callback', { method: 'POST', cookie: h.bob.cookie, body: { state: 'unknown' } });
+    expect(noBody.statusCode).toBe(400);
+  });
+
   /** The blocks of the automatic link by email for the tenant. */
   async function blocks(h: ServerHarness, tenant: string): Promise<string[]> {
     const { rows } = await h.pg.query<{ external_id: string }>('select external_id from link_blocks where tenant = $1', [tenant]);
@@ -2168,16 +2545,61 @@ describe('user adapters on /v1', () => {
     const again = await send(h, `/v1/admin/links/${items[0]!.id}`, { method: 'DELETE', cookie: h.alice.cookie });
     expect(again.statusCode).toBe(404);
 
+    // The list names the account of the removed link and the administrator who removed it.
+    const blockList = async (): Promise<LinkBlock[]> => {
+      const response = await send(h, '/v1/admin/link-blocks?limit=200', { cookie: h.alice.cookie });
+      expect(response.statusCode).toBe(200);
+      return response.json<LinkBlockPage>().items.filter((item) => item.tenant === 'slack-admin-links');
+    };
+    expect(await blockList()).toEqual([
+      {
+        provider: 'slack',
+        tenant: 'slack-admin-links',
+        externalId: 'U-admin-links',
+        displayName: null,
+        account: { id: h.bob.id, displayName: expect.any(String), email: expect.any(String) },
+        blockedBy: { id: h.alice.id, displayName: expect.any(String), email: expect.any(String) },
+        createdAt: expect.any(String),
+      },
+    ]);
+
     const url = '/v1/admin/link-blocks?provider=slack&tenant=slack-admin-links&externalId=U-admin-links';
     const unblocked = await send(h, url, { method: 'DELETE', cookie: h.alice.cookie });
     expect(unblocked.statusCode).toBe(204);
     expect(await blocks(h, 'slack-admin-links')).toEqual([]);
+    expect(await blockList()).toEqual([]);
     // A chat account without a block does not change.
     expect((await send(h, url, { method: 'DELETE', cookie: h.alice.cookie })).statusCode).toBe(204);
 
     const noTenant = await send(h, '/v1/admin/link-blocks?provider=slack&externalId=U-admin-links', { method: 'DELETE', cookie: h.alice.cookie });
     expect(noTenant.statusCode).toBe(400);
     expect(noTenant.json()).toMatchObject({ error: { code: 'invalid_input', details: { part: 'query' } } });
+  });
+
+  it('pages the blocks, the newest first, with the cursor of the page before', async () => {
+    const h = await open();
+    // A time in the future puts the blocks of this test before the blocks of the other tests.
+    const later = Date.now() + 24 * 60 * 60_000;
+    for (const [user, offset] of [['U-page-1', 0], ['U-page-2', 1], ['U-page-3', 1]] as const) {
+      await h.pg.query(`insert into link_blocks (provider, tenant, external_id, blocked_by, created_at) values ('slack', 'slack-page', $1, $2, $3)`, [
+        user,
+        h.alice.id,
+        new Date(later + offset),
+      ]);
+    }
+    const first = await send(h, '/v1/admin/link-blocks?limit=2', { cookie: h.alice.cookie });
+    expect(first.statusCode).toBe(200);
+    const page = first.json<LinkBlockPage>();
+    expect(page.items.map((item) => item.externalId)).toEqual(['U-page-3', 'U-page-2']);
+    const second = await send(h, `/v1/admin/link-blocks?limit=2&cursor=${page.next!}`, { cookie: h.alice.cookie });
+    expect(second.json<LinkBlockPage>().items[0]).toMatchObject({ externalId: 'U-page-1', account: null, displayName: null });
+
+    for (const query of ['limit=0', 'limit=201', 'cursor=x']) {
+      const bad = await send(h, `/v1/admin/link-blocks?${query}`, { cookie: h.alice.cookie });
+      expect(bad.statusCode, query).toBe(400);
+      expect(bad.json()).toMatchObject({ error: { code: 'invalid_input' } });
+    }
+    await h.pg.query(`delete from link_blocks where tenant = 'slack-page'`);
   });
 
   it('refuses the link admin routes to a member, also for the own links, and to a caller without a session', async () => {
@@ -2189,6 +2611,7 @@ describe('user adapters on /v1', () => {
     const { rows } = await h.pg.query<{ id: string }>(`select id from linked_identities where tenant = 'slack-member-links'`);
     const routes: [NonNullable<Send['method']>, string][] = [
       ['GET', `/v1/admin/accounts/${h.bob.id}/links`],
+      ['GET', '/v1/admin/link-blocks'],
       ['DELETE', `/v1/admin/links/${rows[0]!.id}`],
       ['DELETE', '/v1/admin/link-blocks?provider=slack&tenant=slack-member-links&externalId=U-blocked'],
     ];
@@ -2242,7 +2665,7 @@ describe('GET /v1/admin/connections', () => {
         { ...view, name: 'default', kind: 'anthropic', available: true, lastErrorCode: null, lastErrorAt: null },
         { ...view, name: 'fast', kind: 'openai', available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z' },
       ],
-      admin: { setAllowed: async () => {} },
+      admin: { setAllowed: async () => {}, setBudget: async () => {}, budgets: async () => [], usage: async () => [] },
     };
     const response = await send(h, '/v1/admin/connections', { server: withConnections(h, { llm }), cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
@@ -2266,6 +2689,191 @@ describe('GET /v1/admin/connections', () => {
     const response = await send(h, '/v1/admin/connections', { server });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+});
+
+@DataContext('crm', { restricted: { models: ['private'] } })
+class RestrictedCrm {
+  @Operation({ input: z.object({ email: z.string() }), permissions: ['crm:read'] })
+  async customerByEmail(input: { email: string }) {
+    return { email: input.email };
+  }
+}
+
+@DataContext('archive')
+class OpenArchive {
+  @Operation({ input: z.object({}), permissions: ['archive:read'], onSourceFailure: 'partial' })
+  async files() {
+    return [];
+  }
+}
+
+describe('GET /v1/admin/contexts', () => {
+  /** A server with a real tools module over two contexts. `describe()` calls no operation, so it needs no access management. */
+  const withContexts = (h: ServerHarness, changes: Partial<ServerOptions> = {}): RunningServer => {
+    const contexts = defineContexts([RestrictedCrm, OpenArchive], { adapters: defineAdapters({}), models: ['private'] });
+    const tools = createTools({
+      tools: defineTools(
+        [
+          fromOperation('crm.customerByEmail', { name: 'lookup_customer', description: 'Find a customer by email address' }),
+          fromOperation('archive.files', { name: 'archive_files', description: 'List the archived files' }),
+        ],
+        { contexts },
+      ),
+      data: createData({ contexts, access: {} as never }),
+      access: {} as never,
+      hooks: runHooks,
+      logger: { write() {} },
+    });
+    return h.serverWith({ tools, ...changes });
+  };
+
+  it('Entry points acceptance 21: an owner sees the restricted crm context with its models, and a member gets 403', async () => {
+    const h = await open();
+    const server = withContexts(h);
+    const response = await send(h, '/v1/admin/contexts', { server, cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<ToolsDescription>();
+    // Both lists are in name order.
+    expect(body.contexts.map((context) => context.name)).toEqual(['archive', 'crm']);
+    expect(body.contexts[1]).toEqual({
+      name: 'crm',
+      restrictedModels: ['private'],
+      adapters: [],
+      operations: [{ name: 'customerByEmail', permissions: ['crm:read'], effect: 'read', onSourceFailure: 'fail' }],
+    });
+    expect(body.contexts[0]).toMatchObject({ restrictedModels: null, operations: [{ name: 'files', onSourceFailure: 'partial' }] });
+    expect(body.tools.map((tool) => tool.name)).toEqual(['archive_files', 'lookup_customer']);
+    expect(body.tools[1]).toEqual({ name: 'lookup_customer', description: 'Find a customer by email address', effect: 'read', permissions: ['crm:read'], repeatSafe: true });
+
+    const member = await send(h, '/v1/admin/contexts', { server, cookie: h.bob.cookie });
+    expect(member.statusCode).toBe(403);
+    expect(member.json()).toMatchObject({ error: { code: 'permission_denied' } });
+  });
+
+  it('answers an admin who is not the owner', async () => {
+    const h = await open();
+    // The harness is shared, so Bob becomes a member again at the end.
+    await h.pg.query(`update accounts set system_role = 'admin' where id = $1`, [h.bob.id]);
+    try {
+      const response = await send(h, '/v1/admin/contexts', { server: withContexts(h), cookie: h.bob.cookie });
+      expect(response.statusCode).toBe(200);
+    } finally {
+      await h.pg.query(`update accounts set system_role = 'member' where id = $1`, [h.bob.id]);
+    }
+  });
+
+  it('records the refusal of a member as an access.denied entry with the attempt admin:contexts', async () => {
+    const h = await open();
+    const since = new Date().toISOString();
+    const response = await send(h, '/v1/admin/contexts', { server: withContexts(h), cookie: h.bob.cookie });
+    expect(response.statusCode).toBe(403);
+    expect(response.json<{ error: { details?: unknown } }>().error.details).toBeUndefined();
+
+    await h.logger.flush();
+    const denied = await send(h, `/v1/admin/logs?kind=access.denied&account=${h.bob.id}&since=${encodeURIComponent(since)}`, {
+      cookie: h.alice.cookie,
+    });
+    expect(denied.json<LogPage>().items).toEqual([
+      expect.objectContaining({ kind: 'access.denied', accountId: h.bob.id, name: 'admin:contexts', meta: { via: 'session' } }),
+    ]);
+  });
+
+  it('answers empty lists without a tools module', async () => {
+    const h = await open();
+    const response = await send(h, '/v1/admin/contexts', { cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ contexts: [], tools: [] });
+  });
+
+  it('gives 403 with session_required to an OAuth token of an owner', async () => {
+    const h = await open();
+    const grant: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' } };
+    const server = withContexts(h, { identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
+    const response = await send(h, '/v1/admin/contexts', { server });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+});
+
+describe('GET /v1/admin/system', () => {
+  it('gives the provider, the last migration, the run counts and the instances, and refuses a member', async () => {
+    const h = await open();
+    // The harness is shared, so the test reads the counts before its own runs.
+    const before = (await send(h, '/v1/admin/system', { cookie: h.alice.cookie })).json<SystemInfo>().stats!.byStatus;
+    await startRun(h);
+    await startRun(h);
+    // Three rows of the instances table: a live one, a lost one and a stopped one.
+    const prefix = ids('req');
+    const health = { status: 'degraded', buffered: 3, droppedLast5m: 7, lastWriteError: { at: '2026-12-01T00:00:00.000Z', error: 'timeout' } };
+    await h.pg.query(
+      `insert into instances (id, host, version, started_at, last_seen_at, stopped_at, running, logger) values
+        ($1 || '-a', 'host-a', '1.2.0', now() - interval '1 hour', now(), null, 2, $2::jsonb),
+        ($1 || '-b', 'host-b', '1.1.0', now() - interval '2 hours', now() - interval '10 minutes', null, 1, null),
+        ($1 || '-c', 'host-c', '1.0.0', now() - interval '3 hours', now() - interval '2 hours', now() - interval '2 hours', 0, null)`,
+      [prefix, JSON.stringify(health)],
+    );
+    const { rows } = await h.pg.query<{ id: string; applied_at: Date }>('select id, applied_at from schema_migrations order by applied_at desc, id desc limit 1');
+
+    const oldest = await h.pg.query<{ created_at: Date }>(`select created_at from runs where status = 'queued' order by id limit 1`);
+    const createdAt = new Date(oldest.rows[0]!.created_at).getTime();
+    const sentAt = Date.now();
+    const response = await send(h, '/v1/admin/system', { cookie: h.alice.cookie });
+    const receivedAt = Date.now();
+    expect(response.statusCode).toBe(200);
+    // The harness opens the store with the env provider. The body holds no key, no key reference and no data key.
+    const body = response.json<SystemInfo>();
+    expect(Object.keys(body).sort()).toEqual(['lastMigration', 'masterKeyProvider', 'stats']);
+    expect(body.masterKeyProvider).toBe('env');
+    expect(body.lastMigration).toEqual({ id: rows[0]!.id, appliedAt: new Date(rows[0]!.applied_at).toISOString() });
+    expect(body.stats?.byStatus).toEqual({ ...before, queued: before.queued + 2 });
+    // The age of the oldest queued run, in seconds, from the system clock of the harness.
+    expect(body.stats?.oldestQueuedSeconds).toBeGreaterThanOrEqual((sentAt - createdAt) / 1_000);
+    expect(body.stats?.oldestQueuedSeconds).toBeLessThanOrEqual((receivedAt - createdAt) / 1_000);
+    const mine = body.stats!.instances.filter((i) => i.id.startsWith(prefix));
+    expect(mine.map((i) => [i.id, i.host, i.version, i.running, i.state])).toEqual([
+      [`${prefix}-a`, 'host-a', '1.2.0', 2, 'live'],
+      [`${prefix}-b`, 'host-b', '1.1.0', 1, 'lost'],
+      [`${prefix}-c`, 'host-c', '1.0.0', 0, 'stopped'],
+    ]);
+    expect(mine[0]!.logger).toEqual(health);
+    expect(Date.parse(mine[0]!.lastSeenAt)).toBeGreaterThan(Date.parse(mine[0]!.startedAt));
+    expect(mine[1]!.logger).toBeNull();
+
+    const since = new Date().toISOString();
+    const member = await send(h, '/v1/admin/system', { cookie: h.bob.cookie });
+    expect(member.statusCode).toBe(403);
+    expect(member.json()).toMatchObject({ error: { code: 'permission_denied' } });
+    await h.logger.flush();
+    const denied = await send(h, `/v1/admin/logs?kind=access.denied&account=${h.bob.id}&since=${encodeURIComponent(since)}`, {
+      cookie: h.alice.cookie,
+    });
+    expect(denied.json<LogPage>().items).toEqual([expect.objectContaining({ kind: 'access.denied', accountId: h.bob.id, name: 'admin:system' })]);
+  });
+
+  it('gives an administrator without zelkova:runs-all no run counts and no instances, and writes no access.denied entry', async () => {
+    const h = await open();
+    await startRun(h);
+    // An administrator with zelkova:logs only. The built-in roles give each administrator zelkova:runs-all.
+    const server = h.serverWith({
+      access: { ...h.access, effectivePermissions: async () => new Set(['zelkova:logs']), requireAdministrator: async () => {} },
+    });
+    const since = new Date().toISOString();
+    const response = await send(h, '/v1/admin/system', { cookie: h.alice.cookie, server });
+    expect(response.statusCode).toBe(200);
+    expect(response.json<SystemInfo>()).toMatchObject({ masterKeyProvider: 'env', stats: null });
+    expect(response.json<SystemInfo>().lastMigration).not.toBeNull();
+    await h.logger.flush();
+    const denied = await send(h, `/v1/admin/logs?kind=access.denied&since=${encodeURIComponent(since)}`, { cookie: h.alice.cookie });
+    expect(denied.json<LogPage>().items).toEqual([]);
+  });
+
+  it('refuses runs.stats without zelkova:runs-all', async () => {
+    const h = await open();
+    const bob: Caller = { accountId: h.bob.id, accountKind: 'person', via: { kind: 'session' } };
+    await expect(h.access.scope(() => h.runtime.runs.stats(bob))).rejects.toMatchObject({ code: 'permission_denied' });
+    const alice: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'session' } };
+    await expect(h.access.scope(() => h.runtime.runs.stats(alice))).resolves.toHaveProperty('byStatus');
   });
 });
 

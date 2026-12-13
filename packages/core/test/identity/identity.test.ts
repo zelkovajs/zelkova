@@ -84,7 +84,7 @@ describe('identity acceptance tests', () => {
     expect(response.status).toBe(404);
 
     // Without the path filter of the handler, Better Auth itself refuses the sign-up.
-    const secret = await h.store.secrets.use(AUTH_SECRET);
+    const secret = await h.store.internalKeys.use(AUTH_SECRET);
     const deps = {
       store: h.store,
       logger: h.logger,
@@ -580,22 +580,31 @@ describe('the limit of failed sign-ins', () => {
     expect((await signIn(h, 'wrong password 2')).status).toBe(401);
     expect((await signIn(h, PASSWORD)).status).toBe(429);
   });
+
+  it('checks no more than identity.signIn.maxFailures passwords of parallel sign-ins for one email (#539)', async () => {
+    const h = await open({ settings: { signIn: { maxFailures: 3 } } });
+    await activeAlice(h);
+    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => signIn(h, `wrong password ${i}`)));
+    const statuses = results.map((r) => r.status).sort();
+    // A `401` is a checked password. The limit refuses each other request before the check.
+    expect(statuses).toEqual([...Array<number>(3).fill(401), ...Array<number>(9).fill(429)]);
+    expect((await signIn(h, PASSWORD)).status).toBe(429);
+  });
 });
 
 describe('the auth secret', () => {
-  it('is created by the first migrate as an internal secret that nobody can delete, and kept by later migrates', async () => {
+  it('is created by the first migrate as an internal key that no secret API lists, and kept by later migrates', async () => {
     const h = await open();
-    const [info] = (await h.store.secrets.list()).filter((s) => s.name === AUTH_SECRET);
-    expect(info).toMatchObject({ kind: 'internal', usedBy: ['identity'] });
-    const value = await h.store.secrets.use(AUTH_SECRET);
+    expect((await h.store.secrets.list()).map((s) => s.name)).not.toContain(AUTH_SECRET);
+    const value = await h.store.internalKeys.use(AUTH_SECRET);
     expect(Buffer.from(value, 'base64')).toHaveLength(32);
     await expect(h.store.secrets.delete(AUTH_SECRET, 'acc_01JD3Q0000000000000000000A' as AccountId)).rejects.toMatchObject({
-      code: 'conflict',
+      code: 'not_found',
     });
 
     const { cookie } = await activeAlice(h);
     await migrate({ ...h.storeOptions, logger: h.logger });
-    expect(await h.store.secrets.use(AUTH_SECRET)).toBe(value);
+    expect(await h.store.internalKeys.use(AUTH_SECRET)).toBe(value);
     expect(await h.identity.authenticate.session(new Headers({ cookie }))).not.toBeNull();
   });
 });
@@ -735,6 +744,7 @@ describe('retention', () => {
       { module: 'identity', table: 'service_credentials', batches: 0, deleted: 0, end: 'done' },
       { module: 'identity', table: 'adapter_registrations', batches: 0, deleted: 0, end: 'done' },
       { module: 'identity', table: 'link_challenges', batches: 0, deleted: 0, end: 'done' },
+      { module: 'identity', table: 'link_states', batches: 0, deleted: 0, end: 'done' },
     ]);
     expect((await rows(h, 'select id from auth_sessions')).map((r) => r.id)).toEqual([live.id]);
     expect((await rows(h, 'select id from auth_verifications')).map((r) => r.id)).toEqual(['ver_new']);

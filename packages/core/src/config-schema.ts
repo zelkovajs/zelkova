@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+import { ACCESS_SETTING_DEFAULTS } from './access/index.js';
+import type { AccessSettingsInput } from './access/index.js';
+import { BROWSER_SETTING_DEFAULTS } from './browser/index.js';
+import type { BrowserSettingsInput } from './browser/index.js';
 import { CHAT_SETTING_DEFAULTS } from './chat/index.js';
 import type { ChatSettingsInput } from './chat/index.js';
 import { DATA_SETTING_DEFAULTS } from './data/index.js';
@@ -49,6 +53,7 @@ export interface ZelkovaConfigInput {
   identity?: Omit<IdentitySettingsInput, 'publicUrl'>;
   runtime?: Omit<RuntimeSettingsInput, 'startRate'>;
   router?: { startRate?: number };
+  access?: AccessSettingsInput;
   llm?: LlmSettingsInput;
   tools?: ToolSettingsInput;
   data?: DataSettingsInput;
@@ -57,6 +62,7 @@ export interface ZelkovaConfigInput {
   mcp?: McpSettingsInput;
   chat?: ChatSettingsInput;
   scheduler?: SchedulerSettingsInput;
+  browser?: BrowserSettingsInput;
   telemetry?: TelemetrySettingsInput;
   app?: AppSettingsInput;
 }
@@ -98,7 +104,8 @@ export const CONFIG_SCHEMA = z.strictObject({
       .strictObject({ max: optional(count, 'The most connections in the database pool of one instance. Use 2 or more.') })
       .optional(),
     statementTimeout: optional(duration, 'The longest time of one SQL statement of the store.'),
-    secretCacheTtl: optional(duration, 'How long an instance keeps a secret value in its cache.'),
+    secretCheckInterval: optional(duration, 'The time between two checks of the secret store for a changed value. Use 5m or more.'),
+    dataKeyRotation: optional(duration, 'The age of the active data key that makes an instance make a new data key.'),
     retention: z
       .strictObject({
         interval: optional(duration, 'The time between two runs of the retention job.'),
@@ -127,6 +134,10 @@ export const CONFIG_SCHEMA = z.strictObject({
       })
       .optional(),
     password: z.strictObject({ minLength: optional(count, 'The fewest characters in a password.') }).optional(),
+    requireMfaForAdmins: optional(
+      z.boolean(),
+      'If true, an owner or an administrator gets a session only with a passkey or a TOTP code. A person with neither enrolls one at `/enroll`.',
+    ),
     signIn: z
       .strictObject({
         maxFailures: optional(
@@ -152,6 +163,20 @@ export const CONFIG_SCHEMA = z.strictObject({
         ),
       })
       .optional(),
+    linkProviders: optional(
+      z.array(
+        z.strictObject({
+          provider: z.enum(['slack', 'discord', 'oidc']),
+          issuer: z.string().optional(),
+          clientId: z.string(),
+          clientSecret: z.string(),
+        }),
+      ),
+      'The chat services that a person can link from My account, each with the client of its sign-in. ' +
+        '`oidc` is a generic OpenID Connect provider and needs `issuer`. ' +
+        '`clientSecret` names a stored secret of kind `adapter`, such as `identity.link.slack`. ' +
+        'The redirect URL of the client is `<publicUrl>/account/link-callback`.',
+    ),
   }),
   runtime: z.strictObject({
     maxRunning: optional(count, 'The most runs that execute on one instance at the same time.'),
@@ -178,6 +203,12 @@ export const CONFIG_SCHEMA = z.strictObject({
   }),
   router: z.strictObject({
     startRate: optional(count, 'The most runs that one account can start in one minute on one instance.'),
+  }),
+  access: z.strictObject({
+    credentialDrainTimeout: optional(
+      duration,
+      'The longest time that an old data or storage adapter stays open for its operations after a credential changes.',
+    ),
   }),
   llm: z.strictObject({
     defaultModel: optional(z.string(), 'The registered model that a call uses when it names no model.'),
@@ -248,6 +279,7 @@ export const CONFIG_SCHEMA = z.strictObject({
         styleSrc: optional(z.array(z.string()), `More sources for \`style-src\`. ${CSP_HTTPS} A hash such as \`'sha256-<base64>'\` is also valid.`),
         imgSrc: optional(z.array(z.string()), `More sources for \`img-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
         fontSrc: optional(z.array(z.string()), `More sources for \`font-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
+        mediaSrc: optional(z.array(z.string()), `More sources for \`media-src\`. ${CSP_HTTPS} \`data:\` is also valid.`),
         connectSrc: optional(
           z.array(z.string()),
           'More sources for `connect-src`. Use an `https` or `wss` source with a host, such as `https://api.example.com`.',
@@ -277,6 +309,16 @@ export const CONFIG_SCHEMA = z.strictObject({
     missedGrace: optional(positive, 'A due time older than this at a tick is missed. The `missed` policy of the schedule then applies.'),
     maxCatchUp: optional(count, 'The most missed due times of a `catch-up` schedule that one tick starts. The other missed due times are skipped.'),
     historyRetention: optional(positive, 'How long the scheduler keeps the record of a firing.'),
+  }),
+  browser: z.strictObject({
+    queueTimeout: optional(positive, 'How long a browser operation waits for a free browser context of its connection. Then it fails with `source_unavailable`, and the step retries.'),
+    leaseTtl: optional(positive, 'The life of a context lease that its instance does not renew, for example after a crash. At least `15s`.'),
+    loginViewTimeout: optional(positive, 'The longest life of a login view. While a login view is open, a browser operation waits up to this time for its context.'),
+    workerUrl: optional(
+      z.url({ protocol: /^wss?$/, error: 'Use a ws or wss URL.' }),
+      'The URL of the browser worker, for example `ws://browser-worker:3000/`. An application with a browser adapter needs it. `zelkova dev` starts a local worker when it is not set.',
+    ),
+    maxDownloadBytes: optional(count, 'The largest file that one browser operation downloads, in bytes. A larger download fails with `invalid_input`.'),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -329,7 +371,8 @@ export type LeafKind = 'string' | 'number' | 'boolean' | 'list' | 'boolean-or-li
 export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, LeafKind>([
   ['store.pool.max', 'number'],
   ['store.statementTimeout', 'string'],
-  ['store.secretCacheTtl', 'string'],
+  ['store.secretCheckInterval', 'string'],
+  ['store.dataKeyRotation', 'string'],
   ['store.retention.interval', 'string'],
   ['store.retention.batchSize', 'number'],
   ['store.retention.maxRuntime', 'string'],
@@ -343,11 +386,13 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['identity.session.lifetime', 'string'],
   ['identity.session.extendAfter', 'string'],
   ['identity.password.minLength', 'number'],
+  ['identity.requireMfaForAdmins', 'boolean'],
   ['identity.signIn.maxFailures', 'number'],
   ['identity.invitationTtl', 'string'],
   ['identity.linkChallengeTtl', 'string'],
   ['identity.oauth.accessTokenTtl', 'string'],
   ['identity.oauth.refreshTokenTtl', 'string'],
+  ['identity.linkProviders', 'object-list'],
   ['runtime.maxRunning', 'number'],
   ['runtime.heartbeat', 'string'],
   ['runtime.instanceTimeout', 'string'],
@@ -363,6 +408,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['runtime.defaultRetention', 'string'],
   ['runtime.maxInputBytes', 'number'],
   ['router.startRate', 'number'],
+  ['access.credentialDrainTimeout', 'string'],
   ['llm.defaultModel', 'string'],
   ['llm.defaultMaxOutputTokens', 'number'],
   ['llm.defaultMaxTurns', 'number'],
@@ -389,6 +435,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['console.csp.styleSrc', 'list'],
   ['console.csp.imgSrc', 'list'],
   ['console.csp.fontSrc', 'list'],
+  ['console.csp.mediaSrc', 'list'],
   ['console.csp.connectSrc', 'list'],
   ['mcp.quickRunWait', 'string'],
   ['mcp.toolsListTtl', 'string'],
@@ -404,8 +451,13 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['scheduler.missedGrace', 'string'],
   ['scheduler.maxCatchUp', 'number'],
   ['scheduler.historyRetention', 'string'],
+  ['browser.queueTimeout', 'string'],
+  ['browser.leaseTtl', 'string'],
+  ['browser.loginViewTimeout', 'string'],
   ['telemetry.otlpEndpoint', 'string'],
   ['telemetry.interval', 'string'],
+  ['browser.workerUrl', 'string'],
+  ['browser.maxDownloadBytes', 'number'],
   ['app.shutdownTimeout', 'string'],
 ]);
 
@@ -418,6 +470,7 @@ export function moduleDefaults(): Record<string, unknown> {
     identity: IDENTITY_SETTING_DEFAULTS,
     runtime,
     router: { startRate },
+    access: ACCESS_SETTING_DEFAULTS,
     llm: LLM_SETTING_DEFAULTS,
     tools: TOOL_SETTING_DEFAULTS,
     data: DATA_SETTING_DEFAULTS,
@@ -426,6 +479,7 @@ export function moduleDefaults(): Record<string, unknown> {
     mcp: MCP_SETTING_DEFAULTS,
     chat: CHAT_SETTING_DEFAULTS,
     scheduler: SCHEDULER_SETTING_DEFAULTS,
+    browser: BROWSER_SETTING_DEFAULTS,
     telemetry: TELEMETRY_SETTING_DEFAULTS,
     app: APP_SETTING_DEFAULTS,
   }) as Record<string, unknown>;

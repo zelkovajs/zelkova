@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { ZelkovaError, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { AccountId, Caller, Clock, ErrorCode, OutputLine, Permission, Timestamp } from '../contracts/index.js';
+import { ZelkovaError, isAdministrator, positiveDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
+import type { AccountId, Caller, Clock, Duration, ErrorCode, OutputLine, Permission, Timestamp } from '../contracts/index.js';
 import type { RoleReader, SystemRole } from '../identity/index.js';
 import type { Logger } from '../logger/index.js';
-import type { SecretStore, StoreContribution } from '../store/index.js';
+import { openCredentialSwap } from '../store/index.js';
+import type { CredentialFailureStage, CredentialInstance, CredentialLease, CredentialSwap, SecretStore, StoreContribution } from '../store/index.js';
 
 import { withAdapterSet } from './current.js';
 import { SYSTEM_PERMISSIONS, checkRoles, grantsOf, namespaceOf } from './roles.js';
@@ -24,6 +25,20 @@ export const ACCESS_MODULE = 'access';
 /** The most characters of `meta.missing` in an `access.denied` entry. The entry `data` holds the full list. */
 const MISSING_META_MAX = 256;
 
+/**
+ * The longest time that startup waits for the first open of an adapter. A host that
+ * gives no answer holds an open until the connection timeout of the adapter (#690).
+ */
+const ADAPTER_OPEN_WAIT_MS = 5_000;
+
+/** The settings of SPECS.md, section "Access management", part "6. Configuration". */
+export interface AccessSettingsInput {
+  /** `access.credentialDrainTimeout`: the longest time an old adapter stays open for its operations after a credential changes. */
+  credentialDrainTimeout?: Duration;
+}
+
+export const ACCESS_SETTING_DEFAULTS = { credentialDrainTimeout: '30s' } as const satisfies Required<AccessSettingsInput>;
+
 export interface AccessOptions {
   /** The roles file: the value of `defineRoles`. */
   roles: Readonly<Record<string, RoleDefinition>>;
@@ -33,10 +48,15 @@ export interface AccessOptions {
   identity: RoleReader;
   /** The logger, for the `access.denied` entries. */
   logger: Pick<Logger, 'write'>;
-  /** The secret store, for the connection credentials. */
-  secrets: Pick<SecretStore, 'use'>;
+  /**
+   * The secret store, for the connection credentials. With `onChange`, access
+   * management opens a fresh adapter when the credential of a binding changes.
+   */
+  secrets: Pick<SecretStore, 'use'> & Partial<Pick<SecretStore, 'onChange'>>;
   /** Each outbound data and storage adapter. The default is no adapter. */
   bindings?: readonly ConnectionBinding[];
+  /** The `access` section of the configuration. */
+  settings?: AccessSettingsInput;
   clock?: Clock;
   /** Receives each line for standard output. The default writes to standard output. */
   out?: OutputLine;
@@ -82,10 +102,31 @@ interface Resolution {
 
 type PermissionCache = Map<AccountId, Promise<RoleSnapshot>>;
 
+/** One adapter instance that `binding.open` made. The credential swap opens and closes it. */
+interface BoundInstance extends CredentialInstance {
+  value: unknown;
+}
+
+function boundInstance(binding: ConnectionBinding): BoundInstance {
+  let opened = false;
+  const bound: BoundInstance = {
+    value: undefined,
+    async open(credential) {
+      bound.value = await binding.open(credential);
+      opened = true;
+    },
+    async close() {
+      // A binding that did not open made no instance, so it has nothing to close.
+      if (opened) await binding.close(bound.value);
+    },
+  };
+  return bound;
+}
+
 interface AdapterState {
   binding: ConnectionBinding;
-  instance: unknown;
-  available: boolean;
+  /** Set after the first open. Until then, the adapter is unavailable. */
+  swap: CredentialSwap<BoundInstance> | undefined;
   lastErrorCode: ErrorCode | null;
   lastErrorAt: Timestamp | null;
 }
@@ -126,35 +167,69 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     });
   }
 
-  // Startup step 5: read each credential and open each adapter.
+  // Startup step 5: read each credential and open each adapter. Startup waits at most
+  // ADAPTER_OPEN_WAIT_MS for the opens. An adapter whose open has not ended then is
+  // unavailable until the open ends. A change of a credential later opens a fresh
+  // adapter, as part "Connection credentials" states.
+  const drainTimeoutMs = positiveDuration(
+    'access.credentialDrainTimeout',
+    options.settings?.credentialDrainTimeout ?? ACCESS_SETTING_DEFAULTS.credentialDrainTimeout,
+  );
+  const failure = (state: AdapterState) => (stage: CredentialFailureStage, error: unknown, replacing: boolean): void => {
+    // The message of the error can hold the credential, so the line holds the code only.
+    const code = toZelkovaError(error).code;
+    const fields = { adapter: state.binding.adapter, secret: state.binding.secret, errorCode: code };
+    if (stage === 'close') {
+      writeLine(out, 'access', 'error', 'An adapter did not close.', fields);
+      return;
+    }
+    state.lastErrorCode = code;
+    state.lastErrorAt = clock.now().toISOString();
+    const keeps = replacing && state.swap?.available === true;
+    const message =
+      stage === 'secret'
+        ? 'Access management cannot read the credential of an adapter.'
+        : replacing
+          ? 'An adapter did not open with the new credential.'
+          : 'An adapter did not open.';
+    writeLine(out, 'access', 'error', `${message} ${keeps ? 'The adapter keeps its current instance.' : 'The adapter is unavailable.'}`, fields);
+  };
   const adapters = new Map<string, AdapterState>();
+  const changedAtStartup = new Set<string>();
+  let opened = false;
+  const replaceAdapters = (name: string): void => {
+    for (const state of adapters.values()) {
+      if (state.binding.secret === name) void state.swap?.replace();
+    }
+  };
+  const unsubscribe = secrets.onChange?.((name) => {
+    if (opened) replaceAdapters(name);
+    else changedAtStartup.add(name);
+  });
   await Promise.all(
     bindings.map(async (binding) => {
-      const state: AdapterState = { binding, instance: undefined, available: false, lastErrorCode: null, lastErrorAt: null };
+      const state: AdapterState = { binding, swap: undefined, lastErrorCode: null, lastErrorAt: null };
       adapters.set(binding.adapter, state);
-      let stage: 'secret' | 'open' = 'secret';
-      try {
-        const credential = binding.secret === null ? null : await secrets.use(binding.secret);
-        stage = 'open';
-        state.instance = await binding.open(credential);
-        state.available = true;
-      } catch (error) {
-        // The message of the error can hold the credential, so the line holds the code only.
-        const code = toZelkovaError(error).code;
-        state.lastErrorCode = code;
-        state.lastErrorAt = clock.now().toISOString();
-        writeLine(
-          out,
-          'access',
-          'error',
-          stage === 'secret'
-            ? 'Access management cannot read the credential of an adapter. The adapter is unavailable.'
-            : 'An adapter did not open. The adapter is unavailable.',
-          { adapter: binding.adapter, secret: binding.secret, errorCode: code },
-        );
+      state.swap = await openCredentialSwap<BoundInstance>({
+        secret: binding.secret ?? undefined,
+        secrets,
+        create: () => boundInstance(binding),
+        drainTimeoutMs,
+        clock,
+        firstOpenWaitMs: ADAPTER_OPEN_WAIT_MS,
+        onFailure: failure(state),
+      });
+      // An open that still runs after the wait gives no failure line, so this line tells the operator.
+      if (!state.swap.available && state.lastErrorCode === null) {
+        writeLine(out, 'access', 'warn', `An adapter did not open in ${ADAPTER_OPEN_WAIT_MS / 1000} seconds. The adapter is unavailable until the open ends.`, {
+          adapter: binding.adapter,
+        });
       }
     }),
   );
+  // A change can arrive while the adapters open. Each such adapter reads its credential again.
+  opened = true;
+  for (const name of changedAtStartup) replaceAdapters(name);
 
   const storage = new AsyncLocalStorage<PermissionCache>();
 
@@ -213,6 +288,36 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     return { sessionPermissions: union, effective, fromRoles, sessionOnlyRemoved: sessionOnlyRemoved.sort(), ignoredRoles };
   };
 
+  /** Writes the `access.denied` entry, then throws `permission_denied`. `missing` is undefined for the administrator check. */
+  const deny = (caller: Caller, attempt: string | undefined, sessionRequired: boolean, missing?: Permission[]): never => {
+    const details: Record<string, unknown> = missing !== undefined ? { missing } : {};
+    if (sessionRequired) details.reason = 'session_required';
+
+    const meta: Record<string, string> = {
+      ...(missing !== undefined ? { missing: missing.join(' ').slice(0, MISSING_META_MAX) } : {}),
+      via: caller.via.kind,
+    };
+    if (sessionRequired) meta.reason = 'session_required';
+    logger.write({
+      kind: 'access.denied',
+      accountId: caller.accountId,
+      outcome: 'error',
+      errorCode: 'permission_denied',
+      ...(attempt !== undefined ? { name: attempt } : {}),
+      meta,
+      ...(missing !== undefined ? { data: { missing } } : {}),
+    });
+    throw new ZelkovaError(
+      'permission_denied',
+      sessionRequired
+        ? 'The caller holds this permission only in a signed-in session.'
+        : missing !== undefined
+          ? 'The caller does not have the permissions that this action needs.'
+          : 'Only an administrator can do this action.',
+      Object.keys(details).length > 0 ? details : undefined,
+    );
+  };
+
   const requirePermissions = async (
     caller: Caller,
     permissions: readonly Permission[],
@@ -225,27 +330,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     const sessionRequired =
       caller.via.kind !== 'session' &&
       missing.some((p) => namespaceOf(p) === 'zelkova' && resolution.sessionPermissions.has(p));
-    const details: Record<string, unknown> = { missing };
-    if (sessionRequired) details.reason = 'session_required';
-
-    const meta: Record<string, string> = { missing: missing.join(' ').slice(0, MISSING_META_MAX), via: caller.via.kind };
-    if (sessionRequired) meta.reason = 'session_required';
-    logger.write({
-      kind: 'access.denied',
-      accountId: caller.accountId,
-      outcome: 'error',
-      errorCode: 'permission_denied',
-      ...(attempt !== undefined ? { name: attempt } : {}),
-      meta,
-      data: { missing },
-    });
-    throw new ZelkovaError(
-      'permission_denied',
-      sessionRequired
-        ? 'The caller holds this permission only in a signed-in session.'
-        : 'The caller does not have the permissions that this action needs.',
-      details,
-    );
+    deny(caller, attempt, sessionRequired, missing);
   };
 
   const contribution = accessContribution(bindings);
@@ -263,19 +348,35 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
       return requirePermissions(caller, permissions, requireOptions?.attempt);
     },
 
+    async requireAdministrator(caller, requireOptions) {
+      const resolution = await resolve(caller);
+      if (isAdministrator(resolution.effective)) return;
+      deny(caller, requireOptions?.attempt, caller.via.kind !== 'session' && isAdministrator(resolution.sessionPermissions));
+    },
+
     async operation(caller, op, fn) {
       await requirePermissions(caller, op.requires, `operation:${op.context}.${op.operation}`);
       const declared = new Set(op.adapters);
+      // The operation holds a lease on each adapter until it ends. So a running
+      // operation finishes on the old instance after a credential change.
+      const leases = new Map<string, CredentialLease<BoundInstance>>();
+      const release = (): void => {
+        for (const lease of leases.values()) lease.release();
+      };
       for (const name of declared) {
         const state = adapters.get(name);
         if (state === undefined) {
+          release();
           throw new ZelkovaError('internal', `The context "${op.context}" declares the adapter "${name}", which has no binding.`, {
             source: name,
           });
         }
-        if (!state.available) {
+        const lease = state.swap?.acquire();
+        if (lease === undefined) {
+          release();
           throw new ZelkovaError('source_unavailable', `The adapter "${name}" is unavailable.`, { source: name });
         }
+        leases.set(name, lease);
       }
       const set: AdapterSet = {
         get<T>(name: string): T {
@@ -286,18 +387,27 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
               { context: op.context, adapter: name },
             );
           }
-          return adapters.get(name)?.instance as T;
+          return leases.get(name)?.instance.value as T;
         },
       };
-      return withAdapterSet(set, fn);
+      try {
+        return await withAdapterSet(set, fn, caller);
+      } finally {
+        release();
+      }
     },
 
     async mayAnswer(caller, rule, starter) {
-      // An approval comes from a person: a session or a user adapter. A client grant
+      // An approval comes from a person: a session or a chat service adapter. A client grant
       // can be a model, so it cannot approve the call that it made.
       if (rule.humanOnly === true && !isHuman(caller)) return false;
       if ('starter' in rule) {
         if (caller.accountId !== starter) return false;
+        return (await snapshotOf(caller.accountId)).active;
+      }
+      // The re-login wait of a browser connection: only that account, also when it did not start the run.
+      if ('account' in rule) {
+        if (caller.accountId !== rule.account) return false;
         return (await snapshotOf(caller.accountId)).active;
       }
       if (rule.excludeStarter === true && caller.accountId === starter) return false;
@@ -325,7 +435,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
         adapter: state.binding.adapter,
         kind: state.binding.kind,
         secret: state.binding.secret,
-        status: state.available ? 'available' : 'unavailable',
+        status: state.swap?.available === true ? 'available' : 'unavailable',
         lastErrorCode: state.lastErrorCode,
         lastErrorAt: state.lastErrorAt,
       }));
@@ -334,22 +444,14 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     store: contribution,
 
     async close() {
-      const open = [...adapters.values()].filter((state) => state.available);
-      for (const state of open) state.available = false;
-      const results = await Promise.allSettled(open.map((state) => state.binding.close(state.instance)));
-      results.forEach((result, i) => {
-        if (result.status === 'rejected') {
-          writeLine(out, 'access', 'error', 'An adapter did not close.', {
-            adapter: open[i]?.binding.adapter,
-            errorCode: toZelkovaError(result.reason).code,
-          });
-        }
-      });
+      unsubscribe?.();
+      // A close failure goes to `failure`, which writes the line.
+      await Promise.all([...adapters.values()].map((state) => state.swap?.close()));
     },
   };
 }
 
-/** Tells if a person sent the request: a person account through a session or a user adapter. */
+/** Tells if a person sent the request: a person account through a session or a chat service adapter. */
 function isHuman(caller: Caller): boolean {
   return caller.accountKind === 'person' && (caller.via.kind === 'session' || caller.via.kind === 'adapter');
 }

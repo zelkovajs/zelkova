@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
 
 import { SYSTEM_ROLES } from '../access/roles.js';
-import { ACCOUNTS_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADMINS_PERMISSION, ROLES_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
 import type { AccountId, Caller, Permission } from '../contracts/index.js';
 import { advisoryLockKey } from '../store/index.js';
 import type { Transaction } from '../store/index.js';
@@ -12,15 +12,12 @@ import type { AdapterAdminMethod } from './adapters.js';
 import type { ServiceAdminMethod } from './service-accounts.js';
 import type { AccountsTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
+import { factorRuleApplies } from './engine/factors.js';
 import { issueInvitation } from './invitations.js';
 import type { Account, AccountStatus, AdminAccess, IdentityAdmin, SystemRole } from './types.js';
 
-// The core contracts own the permission, because the console reads it.
-export { ACCOUNTS_PERMISSION };
-/** The permission to assign and remove application roles. */
-export const ROLES_PERMISSION: Permission = 'zelkova:roles';
-/** The permission to act on an `admin` or `owner` account. Only owners hold it. */
-export const ADMINS_PERMISSION: Permission = 'zelkova:admins';
+// The core contracts own the permissions, because the console reads them.
+export { ACCOUNTS_PERMISSION, ADMINS_PERMISSION, ROLES_PERMISSION };
 
 export const ACCOUNT_LIST_LIMIT_DEFAULT = 50;
 export const ACCOUNT_LIST_LIMIT_MAX = 200;
@@ -44,6 +41,26 @@ function invalid(field: string, message: string): never {
 
 function elevated(role: SystemRole): boolean {
   return role === 'admin' || role === 'owner';
+}
+
+/**
+ * The passkey count and the TOTP flag of each account with a factor, for one page of the
+ * account list. An account with no factor has no entry.
+ * Only counts and flags leave this function: no passkey ID, credential ID or TOTP data.
+ */
+async function factorCounts(deps: IdentityDeps, ids: string[]): Promise<Map<string, { passkeys: number; totp: boolean }>> {
+  const found = new Map<string, { passkeys: number; totp: boolean }>();
+  if (ids.length === 0) return found;
+  const passkeys = await deps.store.db
+    .selectFrom('auth_passkeys')
+    .select((eb) => ['user_id', eb.fn.countAll<string>().as('count')])
+    .where('user_id', 'in', ids)
+    .groupBy('user_id')
+    .execute();
+  const totp = await deps.store.db.selectFrom('auth_users').select('id').where('id', 'in', ids).where('two_factor_enabled', '=', true).execute();
+  for (const row of passkeys) found.set(row.user_id, { passkeys: Number(row.count), totp: false });
+  for (const row of totp) found.set(row.id, { passkeys: found.get(row.id)?.passkeys ?? 0, totp: true });
+  return found;
 }
 
 /** Checks the permissions of the actor in a fresh scope, so the check reads the current roles. */
@@ -91,7 +108,7 @@ function decodeCursor(cursor: unknown): string {
 }
 
 /**
- * `IdentityAdmin` of milestone 2. Each method checks the permissions first. Then one
+ * `IdentityAdmin` of milestones 2 and 5. Each method checks the permissions first. Then one
  * transaction makes the change and writes the `admin` entry. A failed change rolls
  * the entry back with it. `adapters.ts` builds the adapter methods, and
  * `service-accounts.ts` builds the service account methods.
@@ -276,6 +293,45 @@ export function createIdentityAdmin(context: AdminContext): Omit<IdentityAdmin, 
       });
     },
 
+    async setSystemRole(actor, accountId, role) {
+      if (!SYSTEM_ROLES.includes(role)) invalid('role', 'The system role is not owner, admin or member.');
+      // Only a session holds a `zelkova:` permission, so the check also refuses a caller without a session.
+      await requireOf(context, actor, [ADMINS_PERMISSION], 'admin.setSystemRole');
+      await deps.store.transaction(async (tx) => {
+        // The lock of create-owner serializes each change that can end the last active owner.
+        await sql`select pg_advisory_xact_lock(${advisoryLockKey(OWNER_LOCK)}::bigint)`.execute(tx);
+        const row = await lockedAccount(tx, accountId);
+        if (row.kind === 'service' && elevated(role)) {
+          invalid('role', 'A service account always has the system role member.');
+        }
+        // A role equal to the current role is no change, so no entry.
+        if (row.system_role === role) return;
+        if (row.status === 'active' && row.system_role === 'owner') {
+          const other = await tx
+            .selectFrom('accounts')
+            .select('id')
+            .where('system_role', '=', 'owner')
+            .where('status', '=', 'active')
+            .where('id', '!=', accountId)
+            .executeTakeFirst();
+          if (other === undefined) {
+            throw new ZelkovaError('conflict', 'The account is the last active owner. Make a different owner first.', {
+              reason: 'last_owner',
+            });
+          }
+        }
+        await tx.updateTable('accounts').set({ system_role: role, updated_at: deps.clock.now() }).where('id', '=', accountId).execute();
+        // A change to member ends no session, because access management reads the role at the next request.
+        if (elevated(role)) await tx.deleteFrom('auth_sessions').where('user_id', '=', accountId).execute();
+        await deps.logger.writeInTx(tx, {
+          kind: 'admin',
+          accountId: actor.accountId,
+          outcome: 'ok',
+          meta: { action: 'account.set-system-role', target: accountId, before: row.system_role, after: role },
+        });
+      });
+    },
+
     async assignRole(actor, accountId, role) {
       await requireOf(context, actor, [ROLES_PERMISSION], 'admin.assignRole');
       const name = roleName(context, role, true);
@@ -376,7 +432,14 @@ export function createIdentityAdmin(context: AdminContext): Omit<IdentityAdmin, 
               .execute();
       const rolesOf = new Map<string, string[]>();
       for (const a of assignments) (rolesOf.get(a.account_id) ?? rolesOf.set(a.account_id, []).get(a.account_id))?.push(a.role);
-      const items = page.map((row) => toAccount(row, rolesOf.get(row.id) ?? []));
+      const factorsOf = await factorCounts(deps, page.filter((row) => row.kind === 'person').map((row) => row.id));
+      const items = page.map((row) => ({
+        ...toAccount(row, rolesOf.get(row.id) ?? []),
+        factors:
+          row.kind === 'person'
+            ? { ...(factorsOf.get(row.id) ?? { passkeys: 0, totp: false }), required: factorRuleApplies(deps, row.system_role) }
+            : null,
+      }));
       const last = page[page.length - 1];
       return rows.length > limit && last !== undefined ? { items, next: encodeCursor(last.id) } : { items };
     },

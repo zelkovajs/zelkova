@@ -40,6 +40,10 @@ the browser: `ssh -N -L 8080:127.0.0.1:8080 <user>@<remote computer>`. If you ca
 SSH, serve port 8080 on a private network, for example with `tailscale serve`. Then set
 `ZELKOVA__SERVER__PUBLIC_URL` to that URL before you start the instance.
 
+Since milestone 5, the example drafts each report with the self-hosted model `private`.
+So start Ollama before the instance. Step 3 of `docs/milestones/5-safe-with-real-data.md`
+states the commands.
+
 ## 1. Do steps 1 to 6 of milestone 3
 
 Do steps 1 to 6 of `docs/milestones/3-from-an-ai-assistant.md`:
@@ -62,9 +66,9 @@ Do steps 1 to 6 of `docs/milestones/3-from-an-ai-assistant.md`:
    steps of the section "Create the Slack app" of `docs/site/guides/slack.md`.
 2. Write down the bot token (`xoxb-...`), the app-level token (`xapp-...`) and the
    team ID (`T...`).
-3. Sign in to the console as the owner, and open **Adapters**.
-4. Register a user adapter. Use the name `slack`, the provider `slack` and the team ID
-   as the tenant. Do not tick **Link by verified email automatically**.
+3. Sign in to the console as the owner, and open **Chat services**.
+4. Add a chat service. Use the name `slack`, the provider `slack` and the team ID as
+   the tenant. Do not tick **Link by verified email automatically**.
 5. Copy the credential (`zka_...`) of the dialog.
 6. In Slack, add the app to a channel, for example `#sales`: type `/invite @zelkova`
    in the channel.
@@ -81,7 +85,7 @@ The tokens and the credential give access to your workspace and to the instance.
 not put them in a file of the repository.
 
 - [ ] The service prints no error, and it keeps running.
-- [ ] The row `slack` on the page **Adapters** shows a time in **Last used**.
+- [ ] The row `slack` on the page **Chat services** shows a time in **Last used**.
 
 ## 3. Create the service account and the schedule in the console
 
@@ -245,7 +249,7 @@ Write a comment on issue #401 with these items:
 ## Clean up
 
 1. Stop the Slack adapter service and `pnpm run dev` with Ctrl+C.
-2. Revoke the adapter registration `slack` on the page **Adapters**.
+2. Revoke the adapter registration `slack` on the page **Chat services**.
 3. Delete `cookies.txt`. It holds a session cookie of the owner.
 4. Stop and delete the PostgreSQL container: `docker rm -f zelkova-m4-pg`.
 5. If you do not need the Slack app, delete it at <https://api.slack.com/apps>.

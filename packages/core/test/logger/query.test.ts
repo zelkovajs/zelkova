@@ -162,6 +162,28 @@ describe('Logger.query', () => {
     expect(await kinds({ since: '2026-11-26T00:00:02.000Z', until: '2026-11-26T00:00:04.000Z' })).toEqual(['step', 'step']);
   });
 
+  it('acceptance 14: the workflow filter gives only the entries of the runs of that workflow', async () => {
+    const reader = session(admin);
+    const report = 'run_01JD3Q0000000000000000000V' as RunId;
+    const reminder = 'run_01JD3Q0000000000000000000W' as RunId;
+    try {
+      await write({ kind: 'run.state', runId: report, workflow: 'monthly-sales-report', accountId: alice, outcome: 'ok', meta: { to: 'queued' } });
+      await write({ kind: 'step', runId: reminder, workflow: 'invoice-reminder', accountId: carol, name: 'send', outcome: 'ok' });
+      await write({ kind: 'step', runId: report, workflow: 'monthly-sales-report', accountId: alice, name: 'gather', outcome: 'ok' });
+      const page = await query(reader, { workflow: 'monthly-sales-report' });
+      expect(page.items.map((item) => [item.kind, item.runId, item.workflow])).toEqual([
+        ['step', report, 'monthly-sales-report'],
+        ['run.state', report, 'monthly-sales-report'],
+      ]);
+      // The filter adds to the other filters. It needs zelkova:logs, as each filter without a run does.
+      expect((await query(reader, { workflow: 'invoice-reminder', kind: ['run.state'] })).items).toEqual([]);
+      await expect(query(session(alice), { workflow: 'monthly-sales-report' })).rejects.toMatchObject({ code: 'permission_denied' });
+    } finally {
+      // The other tests count the six entries of `beforeAll`.
+      await h.store.db.deleteFrom('logs').where('run_id', 'in', [report, reminder]).execute();
+    }
+  });
+
   it('pages with an opaque cursor', async () => {
     const reader = session(admin);
     const first = await query(reader, { limit: 4 });
@@ -180,6 +202,7 @@ describe('Logger.query', () => {
     ['an unknown kind', { kind: ['nope' as 'step'] }],
     ['an empty kind list', { kind: [] }],
     ['an account that is not an account ID', { accountId: 'run_x' as AccountId }],
+    ['a workflow that is not a workflow name', { workflow: 'Monthly Report' }],
     ['a since that is not a time', { since: 'yesterday' }],
     ['a cursor that is not valid', { cursor: 'abc' }],
   ])('refuses %s with invalid_input', async (_, filter) => {

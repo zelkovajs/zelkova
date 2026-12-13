@@ -8,34 +8,84 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 
 | Page | Path | What it shows |
 | --- | --- | --- |
-| Sign in | `/sign-in` | The form for the email and the password |
-| Accept an invitation | `/invite/<token>` | The form for the password of a new account |
+| Sign in | `/sign-in` | The form for the email and the password, the code of two-factor sign-in, and the passkey button. The section [Sign in](#sign-in) states the page |
+| Accept an invitation | `/invite/<token>` | The form for the password of a new account, and the passkey button |
+| Add a factor | `/enroll` | The passkey button and the form for an authenticator app, for an owner or an administrator with no factor. The section [Sign in](#sign-in) states the page |
 | Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
 | Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
 | Landing page | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
 | Home | `/home` | The count of the runs that wait for your answer, the workflows and the recent runs |
-| Inbox | `/inbox` | The runs that wait for your answer |
+| Inbox | `/inbox` | The runs that wait for your answer, and the browser connections that you must log in to again |
 | Workflows | `/workflows` | Each workflow with its description and its version |
 | A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
-| Runs | `/runs` | The runs of the person, page by page |
-| A run | `/runs/<id>` | The status, the times, the cancel reason, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
-| My account | `/account` | Your profile, your permissions, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
-| People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the automatic link. Only for the permission `zelkova:accounts` |
+| Runs | `/runs` | The runs of the person, page by page. With the permission `zelkova:runs-all`, the field **Show** also gives **All runs** and each account. Those lists show the account and the trigger of each run, for example `schedule` |
+| Connections | `/connections`, `/connections/<name>` | The browser connections that you own. A person with `zelkova:adapters` sees each connection. The section [Connections](#connections) states the page |
+| Login view | `/connections/<name>/login` | The screen of the site of a browser connection, for a login in the console. The section [Log in in the console](#log-in-in-the-console) states the page |
+| A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
+| My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
+| People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the link by email. Only for the permission `zelkova:accounts` |
+| Roles | `/admin/roles` | Each role of the roles file with its permissions and the accounts that hold it. The page only shows the roles. Only for the permission `zelkova:roles` |
 | Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
-| Adapters | `/admin/adapters` | The user adapters, the data and storage connections and the models. An administrator registers, rotates and revokes a user adapter. Only for the permission `zelkova:adapters` |
+| Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
+| Adapters | `/admin/adapters` | The data and storage connections of the application, and a link to the Models page. Only for the permission `zelkova:adapters` |
+| Secrets | `/admin/secrets` | The secret store and the master key provider, and each secret with its reference, its users and its last read. An administrator sets, changes and deletes the reference of a secret, and reloads the secrets. The page never shows a value. Only for the permission `zelkova:secrets`. The section [Secrets](#secrets) states the page |
+| Data contexts | `/admin/contexts` | Each data context with its operations and its model restriction, and each tool. The page only shows them. For each administrator |
+| Models | `/admin/models` | The models with their allowed setting, the model budgets and the model usage of a month. An administrator allows a model and sets and removes a budget. Only for the permission `zelkova:models` |
 | Logs | `/admin/logs` | The log entries of the instance, newest first. Only for the permission `zelkova:logs` |
+| System | `/admin/system` | The master key provider, the last migration, the run counts and each instance with its state and the health of its logger. The page only shows them. For each administrator. The section [System](#system) states the page |
+| Administrators | `/owner/admins` | Each person with their system role and their second factor. An owner changes the system role of a person. Only for the permission `zelkova:admins`. The section [Administrators](#administrators) states the page |
 
-The header starts with the name of the console. The name links to `/`. Then the header
-shows Home, Inbox, Workflows and Runs.
+The header starts with the name of the console. The name links to `/`. The header
+also shows your display name and your email, the link **My account** and **Sign out**.
 
-The header shows People, Schedules, Adapters and Logs after Runs. The link **My
-account** is next to **Sign out**, for each person. It shows People only to a person
-with the permission `zelkova:accounts`. It shows Schedules only to a person with
-`zelkova:schedules`. It shows Adapters only to a person with `zelkova:adapters`, and
-Logs only to a person with `zelkova:logs`.
-The Workflows page shows only the workflows that the person may start. The console has
-no page for the roles file or for secrets. The `zelkova` command and the API do these
-tasks.
+The sidebar at the left of each page holds the navigation. Its first group holds Home,
+Inbox, Workflows and Runs. It also holds Connections when you see a browser connection.
+The group **Administration** holds People, Roles, Schedules, Chat services, Adapters,
+Secrets, Data contexts, Models, Logs, System and Administrators. The sidebar marks the
+page that is open.
+
+The group **Administration** shows only the pages that you can open. It shows People
+only to a person with the permission `zelkova:accounts`. It shows Roles only to a
+person with `zelkova:roles`. It shows Schedules only to a person with
+`zelkova:schedules`. It shows Chat services and Adapters only to a person
+with `zelkova:adapters`. It shows Secrets only to a person with `zelkova:secrets`. It shows Models only to a person with `zelkova:models`, and
+Logs only to a person with `zelkova:logs`. It shows Administrators only to a person
+with `zelkova:admins`: an owner. It shows Data contexts to each person with
+a `zelkova:` permission. A person without these permissions sees no Administration
+group.
+
+On a narrow screen, the sidebar hides, and the email hides. Click the menu button at
+the left of the header to open the sidebar. A click on a link, the close button or the
+Escape key closes it.
+
+The Workflows page shows only the workflows that the person may start. The console
+cannot change the roles file. The application code holds it.
+
+## Sign in
+
+The page `/sign-in` offers two ways to sign in:
+
+- Type your email and your password, and click **Sign in**. If your account has
+  two-factor sign-in, the page then asks for the code from your authenticator app.
+  Click **Use a backup code** to type a backup code in its place.
+- Click **Use a passkey**. Your browser then asks for the passkey. A passkey sign-in
+  needs no email, no password and no code.
+
+An invitation page offers the same two ways. Choose a password, or click **Use a
+passkey**. A passkey can be the only credential of your account. The section
+[My account](#my-account) states how to add a passkey or two-factor sign-in later.
+
+An owner or an administrator needs a passkey or an authenticator app. If you have
+neither, the sign-in with a password opens `/enroll`. An invitation with a password
+opens it too. On `/enroll`, do one of these steps:
+
+- Click **Add a passkey**. Your browser then asks you to create the passkey.
+- Type your password, and click **Use an authenticator app**. Scan the QR code, keep
+  the backup codes, and type the code from the app. Then click **Confirm**.
+
+The sign-in then ends. `/enroll` works for 10 minutes. After that time, the page opens
+`/sign-in` again. [Identity and roles](./identity-and-roles.md#a-second-factor-for-administrators)
+states the rule.
 
 ## Connect an MCP client
 
@@ -103,15 +153,17 @@ The page reads `GET /v1/me/link-challenges/<token>`, and it sends
 
 ## My account
 
-The page **My account** shows your account, your chat accounts and the MCP clients
-that have access to it. Each person sees the page. Click **My account** in the header to open it.
+The page **My account** shows your account, your sign-in methods, your chat accounts
+and the MCP clients that have access to it. Each person sees the page. Click **My account** in the header to open it.
 
-The page has four sections:
+The page has six sections:
 
 | Section | What it shows |
 | --- | --- |
 | Profile | Your name, your email, your system role and your application roles |
 | Permissions | Your permissions, grouped by namespace |
+| Passkeys | Each passkey of your account. The section [Passkeys](#passkeys) states it |
+| Two-factor sign-in | The state of two-factor sign-in. The section [Two-factor sign-in](#two-factor-sign-in) states it |
 | Chat accounts | Each chat account that has a link to your account |
 | Connected clients | Each client that has an active grant for your account |
 
@@ -168,6 +220,46 @@ The page reads `GET /v1/me`, `GET /v1/me/links` and `GET /v1/me/grants`. It send
 `DELETE /v1/me/links/<id>` and `DELETE /v1/me/grants/<id>`.
 [Consent and client grants](./identity-and-roles.md#consent-and-client-grants) states
 the routes. The page has no password change yet.
+
+### Passkeys
+
+A passkey signs you in with no password. Your device or your password manager keeps
+it. A passkey works only at the address in `server.publicUrl`. On `zelkova dev`,
+open the console at `http://localhost:8080`, not at `http://127.0.0.1:8080`. The
+browser refuses a passkey for `localhost` on `127.0.0.1`.
+
+To add a passkey, click **Add a passkey** in the section **Passkeys**. Your browser
+then asks you to create the passkey. If your session started more than 10 minutes
+ago, the page asks you to sign in again first. Click **Sign in again**. After the
+sign-in, the console opens **My account** again, and you can add the passkey.
+
+To remove a passkey, click **Remove** in its row. Then click **Remove the passkey** in
+the dialog.
+
+A passkey belongs to the host name of `server.publicUrl`. If an operator changes that
+host name, each passkey stops working. Then sign in with your password, or ask an
+administrator for a new invitation.
+
+### Two-factor sign-in
+
+With two-factor sign-in on, a sign-in with your password also asks for a code. An
+authenticator app, for example Google Authenticator or 1Password, makes the code. A
+sign-in with a passkey asks for no code.
+
+To turn on two-factor sign-in, follow these steps:
+
+1. In the section **Two-factor sign-in**, type your password. Click **Turn on**.
+2. Scan the QR code with your authenticator app. You can also type the key into the app.
+3. Keep the 10 backup codes in a safe place. The page shows them only one time.
+4. Type the code from the app, and click **Confirm**.
+
+Each backup code signs you in one time when you do not have your authenticator app.
+To get 10 new backup codes, type your password and click **Make new backup codes**.
+The old backup codes then stop working. To turn off two-factor sign-in, type your
+password and click **Turn off**.
+
+The section needs your password. An account that has only a passkey has no password,
+so it cannot turn on two-factor sign-in.
 
 ## The name of the console
 
@@ -231,15 +323,16 @@ such change. From 1.0, no breaking change comes inside one major version.
 ### Assets from a different origin
 
 The web server sends a Content-Security-Policy with each response. By default, the
-console can load scripts, styles, images and fonts only from its own origin. If a
+console can load scripts, styles, images, fonts and media only from its own origin. If a
 custom console loads assets from a CDN, add the sources to the setting `console.csp`
 in `zelkova.config.ts`.
 
-The setting has five lists: `scriptSrc`, `styleSrc`, `imgSrc`, `fontSrc` and
-`connectSrc`. Each list accepts an `https` source with a host, such as
+The setting has six lists: `scriptSrc`, `styleSrc`, `imgSrc`, `fontSrc`, `mediaSrc`
+and `connectSrc`. Each list accepts an `https` source with a host, such as
 `https://cdn.example.com` or `https://*.example.com`. `scriptSrc` and `styleSrc` also
-accept a hash, such as `'sha256-<base64>'`. `imgSrc` and `fontSrc` also accept
-`data:`, and `connectSrc` also accepts a `wss` source.
+accept a hash, such as `'sha256-<base64>'`. `imgSrc`, `fontSrc` and
+`mediaSrc` also accept `data:`, and `connectSrc` also accepts a `wss` source.
+`mediaSrc` adds sources for `<audio>` and `<video>`.
 
 Startup refuses each other value, for example `*`, `'unsafe-inline'` and
 `'unsafe-eval'`. The setting can only add sources. The policy always keeps
@@ -248,12 +341,16 @@ Startup refuses each other value, for example `*`, `'unsafe-inline'` and
 
 ## People
 
-The People page lists the people of the instance with their status, their system role
-and their application roles. An owner and an administrator have the permission
+The People page lists the people of the instance with their status, their system role,
+their second factor and their application roles. An owner and an administrator have the permission
 `zelkova:accounts`, so they see the page. If a person without the permission opens
 `/admin/people`, the page names the missing permission.
 [Identity and roles](./identity-and-roles.md#invite-a-person-in-the-console) states how
 to invite a person and assign a role.
+
+The **Second factor** column shows the same text as the column on the Administrators
+page. The section [Administrators](#administrators) states each text. The list of
+service accounts shows no such column.
 
 ### Chat accounts
 
@@ -268,21 +365,25 @@ To remove the link of a chat account:
 2. Click **Remove the link**.
 
 To close the dialog and change nothing, click **Cancel**. After the removal, the chat
-account cannot act as the person. The removal also blocks the automatic link by email
-of that chat account. The page then shows the provider, the tenant and the external ID
-of the block.
+account cannot act as the person. The removal also blocks the link by email of that
+chat account.
 
-To let Zelkova link the chat account by email again, remove the block:
+### Blocks of the link by email
 
-1. In the section **Allow the automatic link again**, type the provider, the tenant and
-   the external ID. If the tenant shows `(none)`, leave the tenant empty.
-2. Click **Remove the block**.
+The section **Chat accounts blocked from the link by email** lists each block, the
+newest first. Each row shows the chat account, the account of the removed link, the
+account that removed the link and the time of the removal. A block from an earlier
+version of Zelkova shows no name of the chat account. It shows "Not known" for the
+account of the removed link.
 
-The log entry `link.remove` also holds the three values. A chat account without a
-block does not change.
+To let Zelkova link a chat account by email again, remove its block:
 
-The page reads `GET /v1/admin/accounts/<id>/links`. It sends
-`DELETE /v1/admin/links/<id>` and `DELETE /v1/admin/link-blocks`.
+1. Click **Remove the block** in the row of the chat account. A dialog names the chat
+   account.
+2. Click **Remove the block** in the dialog.
+
+The page reads `GET /v1/admin/accounts/<id>/links` and `GET /v1/admin/link-blocks`.
+It sends `DELETE /v1/admin/links/<id>` and `DELETE /v1/admin/link-blocks`.
 
 ### Service accounts
 
@@ -329,6 +430,22 @@ request with a token of the credential fails. You cannot undo a revoke. Roles,
 The page reads `GET /v1/admin/accounts` and `GET /v1/admin/accounts/<id>/credentials`.
 It sends `POST /v1/admin/service-accounts`, `POST /v1/admin/accounts/<id>/credentials`
 and `DELETE /v1/admin/credentials/<id>`.
+
+## Roles
+
+The Roles page shows each role of the roles file, in name order. A row holds the role
+name, its description, its permissions and the accounts that hold the role. The page
+marks an account that is not active, and shows **Service account** for an account
+without an email. An owner and an administrator have the permission `zelkova:roles`,
+so they see the page. If a person without the permission opens `/admin/roles`, the page
+names the missing permission.
+
+The page only shows the roles. The roles file of the application defines them, so a
+change to a role needs a new deploy. To assign a role to an account, use the People
+page. [Identity and roles](identity-and-roles.md) states the roles file.
+
+The page reads `GET /v1/admin/roles`. That route needs a session, `zelkova:roles` and
+`zelkova:accounts`.
 
 ## Schedules
 
@@ -379,9 +496,18 @@ If a different change came first, or a firing has no run yet, the save fails wit
 message. Click **Reload the schedule**. The form then shows the current values. Make
 the change again, and click **Save**.
 
+After [`zelkova keys reset`](../guides/backup-and-restore.md#a-lost-master-key), nobody
+can read the input of an old schedule. The row of such a schedule states this. Click **Edit**, enter the input again, and click **Save**. A change
+without a new input fails, and so does **Pause**.
+
 A suspension of the account pauses each schedule that runs as that account. The row
 then shows the reason. A reactivation of the account does not resume the schedule.
 Reactivate the account or choose a different one. Then click **Resume**.
+
+The browser module keeps the schedule of the session check of each browser
+connection. Its row states this, and it has only the **Firings** button. Change the
+check setting or the owner of the connection instead. After the reactivation of a
+suspended owner, save the check setting of the connection again.
 
 ### Fire now and the firings
 
@@ -396,14 +522,14 @@ The page reads `GET /v1/admin/schedules`, `GET /v1/admin/schedules/<id>/firings`
 `GET /v1/workflows` and `GET /v1/admin/accounts`. It sends `POST`, `PATCH` and
 `DELETE` to `/v1/admin/schedules`, and `POST /v1/admin/schedules/<id>/fire`.
 
-## Adapters
+## Chat services
 
-The Adapters page shows the user adapters of the instance, such as a Slack bot. It also
-shows the state of each data and storage connection of the application. An owner and an
-administrator have the permission `zelkova:adapters`, so they see the page. If a person
-without the permission opens `/admin/adapters`, the page names the missing permission.
+The Chat services page shows the chat service adapters of the instance, such as a Slack
+bot. An owner and an administrator have the permission `zelkova:adapters`, so they see
+the page. If a person without the permission opens `/admin/chat-services`, the page
+names the missing permission.
 
-A row of **User adapters** shows these values:
+A row of **Chat services** shows these values:
 
 | Value | What it is |
 | --- | --- |
@@ -414,12 +540,12 @@ A row of **User adapters** shows these values:
 | Status | **Active** or **Revoked** |
 | Last used | The last time that the adapter called the instance, or **Never** |
 
-### Register a user adapter
+### Add a chat service
 
 1. Type the name and the provider. If the platform has a tenant, type it too.
 2. To link a platform user by a verified email, tick the box **Link by verified email
    automatically**.
-3. Click **Register**. A dialog shows the credential of the adapter.
+3. Click **Add**. A dialog shows the credential of the adapter.
 4. Click **Copy**, and put the credential in the configuration of the adapter.
 5. Click **Close**.
 
@@ -432,7 +558,7 @@ Click **Rotate** in the row of the adapter. The dialog shows the new credential 
 the same way. The old credential fails at the next request of the adapter. So give the
 new credential to the adapter at once.
 
-### Revoke a user adapter
+### Revoke a chat service adapter
 
 1. Click **Revoke** in the row of the adapter. A dialog names the adapter and its
    provider.
@@ -441,26 +567,207 @@ new credential to the adapter at once.
 To close the dialog and change nothing, click **Cancel**. After the revoke, the next
 request of the adapter fails. You cannot undo a revoke.
 
+The list refreshes every 15 seconds. If a refresh fails, the page keeps the last list
+and the values that you typed in the form. It shows the error above them.
+
+The page reads `GET /v1/admin/adapters`. It sends `POST /v1/admin/adapters`,
+`POST /v1/admin/adapters/<id>/rotate` and `DELETE /v1/admin/adapters/<id>`.
+[Identity and roles](./identity-and-roles.md#chat-service-adapters) states the adapter
+routes.
+
+## Adapters
+
+The Adapters page shows the state of each data and storage adapter of the application.
+The page only shows the state. An owner and an administrator have the
+permission `zelkova:adapters`, so they see the page. If a person without the permission
+opens `/admin/adapters`, the page names the missing permission.
+
 ### Data and storage connections
 
 The section **Data and storage connections** shows each data and storage adapter of the
 application. A row holds the adapter name, its kind and the name of its connection
 secret. It also holds the status, **Available** or **Unavailable**, and the last error
 code with its time. This section only shows the state. To change a connection
-credential, send `PUT /v1/admin/secrets/<name>` through the API.
+credential, change it in the secret store. Then click **Reload** on the
+[Secrets](#secrets) page, or set a new reference there.
 
 ### Models
 
-The section **Models** shows each registered model of the application. A row holds the
-model name, its kind, the status and the last error code with its time. A model is
-**Unavailable** when the secret store has no key for it, or its adapter did not open.
-To change a model key, send `PUT /v1/admin/secrets/<name>` through the API.
+The section **Models** shows no models. The Models page shows each model with its state.
+[Allow a model](#allow-a-model) describes that list. If the person has the permission
+`zelkova:models`, the section shows a link to the Models page. Otherwise, the section
+names `zelkova:models`.
 
-The page reads `GET /v1/admin/adapters` and `GET /v1/admin/connections`. It sends
-`POST /v1/admin/adapters`, `POST /v1/admin/adapters/<id>/rotate` and
-`DELETE /v1/admin/adapters/<id>`. [Identity and roles](./identity-and-roles.md#user-adapters)
-states the adapter routes. `GET /v1/admin/connections` needs a session and
-`zelkova:adapters`.
+The page reads `GET /v1/admin/connections`. That route needs a session and
+`zelkova:adapters`. The list refreshes every 15 seconds. If a refresh fails, the page
+keeps the last list and shows the error above it.
+
+## Secrets
+
+The Secrets page shows the secrets of the instance. An owner and an administrator have
+the permission `zelkova:secrets`, so they see the page. If a person without the
+permission opens `/admin/secrets`, the page names the missing permission.
+
+The form of the page depends on the secret store:
+
+- With the `database` store, the form has a **Value** field. It is a password field.
+  The page sends the value one time, and then clears the field. The page never
+  receives or shows a value. For a value with more than one line, such as a PEM key,
+  select **The value has more than one line**. A text area then replaces the
+  password field.
+- With each other store, such as `env` or `1password`, Zelkova keeps only the
+  reference of each secret, for example `op://Zelkova/crm-db/password`. The secret
+  store holds each value. The form has a **Reference** field. The page never sends,
+  receives or shows a value.
+
+The section **Secret store** shows the ID of the secret store and its status: **OK**,
+**Unavailable** or **Unknown**. After a failed call, it also shows the error code and
+the time. [Secrets and connections](./secrets-and-connections.md) states the secret
+store.
+
+The section also shows the master key provider, for example `env` or `gcp-kms`. The
+page shows only the ID of the provider. It never shows a key or a key reference.
+[The master key](../guides/master-key.md) states each provider.
+
+The table **Secrets** shows each secret with these columns:
+
+| Column | What it shows |
+| --- | --- |
+| Name | The name of the secret, for example `connection.crm-db` |
+| Kind | **Connection**, **Model** or **Adapter** |
+| Reference | The reference in the secret store. A reference is not a secret. With the `database` store, the reference is the name of the secret |
+| Used by | The parts that use the secret, for example `adapter:crm-db` |
+| Last change | The ID of the account that changed the secret last, and the time |
+| Last read on this instance | **OK** after a good read. After a failed read, the error code, such as `not_found`. The cell also says if the old value stays in use |
+
+### Set or change a secret
+
+With the `database` store, do these steps:
+
+1. In the section **Set a secret**, type the name of the secret.
+2. Choose the kind.
+3. Type the value in the **Value** field. If the value has more than one line, first
+   select **The value has more than one line**.
+4. Click **Save**.
+
+The text area shows the value while you type it, so make sure that nobody else can
+see your screen. The page sends each line break of the text area as it is. After the
+response, the page clears the text area, as it does for the password field.
+
+To replace the value of a secret, click **Change** in its row. The form then holds the
+name and the kind. Type the new value, and click **Save**. After the response, the page
+clears the **Value** field. If the save fails, type the value again.
+
+With each other store, do these steps:
+
+1. Put the value in the secret store.
+2. In the section **Set a secret**, type the name of the secret.
+3. Choose the kind.
+4. Type the reference of the value in the secret store.
+5. Click **Save**.
+
+To change the reference of a secret, click **Change** in its row. The form then holds
+the name, the kind and the reference. Type the new reference, and click **Save**.
+
+With each store, each instance reads the new value or the new reference at once. A
+part that uses the secret then opens with the new value, with no restart.
+
+### Reload the secrets
+
+After a change of a value in the secret store, click **Reload**. Each instance then
+reads each reference again. The page names each secret whose value changed on this
+instance. Without a reload, each instance finds the change at its next check.
+
+### Delete a secret
+
+Click **Delete** in the row of the secret. A dialog names the secret. Click the button
+that names the secret again to delete it. With the `database` store, Zelkova deletes
+the value too. With each other store, the value stays in the secret store. If a part
+uses the secret, Zelkova refuses the delete, and the page names each part that uses
+it.
+
+The page reads `GET /v1/admin/secrets`. The list refreshes every 15 seconds. The page
+reads the master key provider once from `GET /v1/admin/system`. Each administrator can
+read that route: a person with at least one `zelkova:` permission.
+
+## Data contexts
+
+The Data contexts page shows each data context and each tool of the application, in
+name order. The page only shows them. The application code defines them, so a change
+needs a new deploy. Each administrator sees the page: a person with at least one
+`zelkova:` permission. If a different person opens `/admin/contexts`, the page shows
+that the person does not have the permission.
+
+The section **Data contexts** shows each context with its models and its adapters.
+**Not restricted** means that each allowed model can read the results of the context.
+For a restricted context, the page names the models that can read its results.
+[Restricted contexts](restricted-contexts.md) states the rule. A table then shows
+each operation of the context. A row holds the operation name, its permissions, its
+effect and the result when a source fails: **Fail** or **Partial result**.
+
+The section **Tools** shows each tool. A row holds the tool name, its description, its
+effect, its permissions and whether the tool is safe to repeat.
+
+The page reads `GET /v1/admin/contexts`. That route needs a session and a `zelkova:`
+permission. The answer is the same for each administrator. The route records each
+refusal as an `access.denied` log entry with the name `admin:contexts`.
+
+## Models
+
+The Models page shows the models, the model budgets and the model usage. An owner and
+an administrator have the permission `zelkova:models`, so they see the page. If a
+person without the permission opens `/admin/models`, the page names the missing
+permission.
+
+### Allow a model
+
+The section **Models** shows each registered model with its kind, its price, its
+adapter and its allowed setting. A run can use a model only when both of these states
+are correct:
+
+| Column | State | Meaning |
+| --- | --- | --- |
+| Adapter | **Connected** | The adapter of the model opened. This state does not allow the model |
+| Adapter | **Not connected** | The secret store has no key for the model, or its adapter did not open |
+| Allowed | **Allowed** | An administrator allowed the model |
+| Allowed | **Not allowed** | Each call of the model fails with `model_not_allowed` |
+
+A new model shows **Not allowed**, with a red badge. If an administrator did not allow
+one or more models, a notice at the top of the section names them. Click **Allow** in the row of
+the model to allow it. Click **Disallow** to stop it. The change applies to the next
+model call of each run.
+
+The adapter column also shows the error code of the last failed key read or adapter
+open of the model, with its time. A failed key change keeps the current adapter, so a
+**Connected** model can also show an error code. To change a model key, send
+`PUT /v1/admin/secrets/<name>` through the API.
+
+### Set a budget
+
+The section **Budgets** lists each budget with its scope, its target and its limit in
+USD. To set a budget, choose the scope and give the target and the limit. Then click
+**Set the budget**. A new limit for the same scope and target replaces the old limit.
+
+| Scope | Target | The limit applies to |
+| --- | --- | --- |
+| Account, each month | an account ID, or `*` | the model calls of the account in a calendar month |
+| Workflow, each month | a workflow name, or `*` | the model calls of the runs of the workflow in a calendar month |
+| Each run of a workflow | a workflow name, or `*` | the model calls of one run |
+
+The target `*` is the default for each account or workflow without its own budget.
+Click **Remove** in the row of a budget to remove it.
+[Model budgets](./model-budgets.md) states how Zelkova uses the budgets.
+
+### Read the usage
+
+The section **Usage** shows the model usage of one calendar month in UTC. The highest
+cost comes first. Choose the month and the group: account, workflow or model. Each row
+holds the cost, the tokens, the calls and the failed calls. A chat call has no
+workflow, so the group of workflows shows it as **Chat, no workflow**.
+
+The page reads `GET /v1/admin/models`, `GET /v1/admin/budgets` and
+`GET /v1/admin/usage`. It sends `PUT /v1/admin/models/<name>`, and `PUT` and `DELETE`
+to `/v1/admin/budgets/<scope>/<target>`.
 
 ## Logs
 
@@ -475,6 +782,7 @@ The page has these filters. Click **Apply** to use them, and **Clear** to remove
 | Kind | the entries of one kind, for example `admin` or `access.denied` |
 | Account ID | the entries of one account, for example `acc_01JD…` |
 | Run ID | the entries of one run |
+| Workflow | the entries of the runs of one workflow, for example `monthly-sales-report` |
 | From | the entries at this time or later |
 | Before | the entries before this time |
 
@@ -483,8 +791,12 @@ the entry when you may see it. The data of a run goes only to the person who sta
 the run and to an administrator with `zelkova:runs-all`.
 
 The page reads `GET /v1/admin/logs`. A script with the same session can send the same
-request with the query values `kind`, `account`, `run`, `since`, `until`, `cursor` and
-`limit`. `kind` takes one or more kinds, with commas between them.
+request with the query values `kind`, `account`, `run`, `workflow`, `since`, `until`,
+`cursor` and `limit`. `kind` takes one or more kinds, with commas between them.
+
+The Workflow filter finds only the entries that hold the name of a workflow. Zelkova
+writes that name into the entries of each run. An entry from a version of Zelkova
+without the Workflow filter has no name, so the filter does not find it.
 
 ### The logs of a run
 
@@ -494,6 +806,90 @@ A person who can only answer the question of the run does not see the logs.
 
 The page reads `GET /v1/runs/<id>/logs`. The request takes the query values `cursor`
 and `limit`. The answer has the same form as the answer of `GET /v1/admin/logs`.
+
+## System
+
+The System page shows the state of the Zelkova installation. Each administrator sees
+the page: a person with at least one `zelkova:` permission. The page only shows data.
+It refreshes every 15 seconds.
+
+The section **System store** shows two values:
+
+- the master key provider, for example `env` or `gcp-kms`;
+- the ID and the time of the last migration that Zelkova applied.
+
+The page shows only the ID of the provider. It never shows a key, a key reference or a
+data key. [The master key](../guides/master-key.md) states each provider.
+
+The section **Runs** shows the count of the runs in each status. It also shows the age
+of the oldest queued run. A large age tells you that the instances do not start the
+queued runs fast enough.
+
+The section **Instances** shows each instance in the database. Zelkova deletes an
+instance one day after another instance recovered its runs. Each row
+has these columns:
+
+| Column | What it shows |
+| --- | --- |
+| Instance | the instance ID |
+| Host | the host name of the process |
+| Version | the version of the application |
+| Started | the start time of the instance |
+| Last heartbeat | the time of the last heartbeat |
+| State | **Live**, **Lost** or **Stopped** |
+| Runs | the runs that the instance executed at its last heartbeat |
+| Logger | the health of the logger: **OK** or **Degraded**, the buffered entries, the entries that it dropped in the last 5 minutes, and the last failed write |
+
+An instance has the state **Lost** when its last heartbeat is older than
+`runtime.instanceTimeout`. Another instance then recovers its runs. An instance has the
+state **Stopped** after a clean shutdown. [Deploy an instance](../guides/deploy.md#recovery-of-the-runs-of-an-instance)
+states the heartbeat and the recovery.
+
+The sections **Runs** and **Instances** need the permission `zelkova:runs-all`. Each
+owner and each administrator has it. A person with a custom set of `zelkova:`
+permissions without `zelkova:runs-all` sees only the section **System store**.
+
+The page reads `GET /v1/admin/system`.
+
+## Administrators
+
+The Administrators page lists each person of the instance with their status, their
+system role and their second factor. Only an owner has the permission
+`zelkova:admins`, so only an owner sees the page. An administrator who is not an owner
+does not see it. If such a person opens `/owner/admins`, the page names the missing
+permission.
+
+To change the system role of a person, follow these steps:
+
+1. Choose the new role in the row of the person.
+2. Click **Change**.
+3. Read the confirmation. It names the person and the roles before and after.
+4. Click the button with the name and the new role, for example **Make Vera admin**.
+
+The page states these rules:
+
+- The instance keeps at least one active owner. The page shows an error for a change
+  of the last active owner. Make a different person an owner first.
+- A change to `admin` or `owner` ends each session of the person. The person signs in
+  again. When `identity.requireMfaForAdmins` is on, that sign-in needs a passkey or a
+  TOTP code. A person with no factor adds one on `/enroll`.
+- A change to `member` ends no session. The new permissions apply at the next request.
+
+The **Second factor** column shows the factors of each person:
+
+- **Passkey (2)**: the person has two passkeys.
+- **Authenticator app**: the person has a verified TOTP.
+- Both names, when the person has both factors.
+- **None**: the person has no factor.
+
+When `identity.requireMfaForAdmins` is on, the column marks an owner or an administrator
+with no factor: **None: Must enroll at the next sign-in**. That person gets no session
+until they add a factor on `/enroll`. The column shows only counts and flags. It never
+shows a passkey ID or TOTP data.
+
+The page reads `GET /v1/admin/accounts?kind=person` and sends
+`PUT /v1/admin/accounts/<id>/system-role`.
+[System roles](identity-and-roles.md#system-roles) states each rule of the change.
 
 ## Start a run
 
@@ -528,6 +924,27 @@ The page reads the steps again when the status of the run changes. While the run
 unfinished, it also reads them every 15 seconds, because a retry does not change the
 status. The page reads `GET /v1/runs/<id>/steps`.
 
+## The restricted models of a run
+
+A run that reads a restricted data context can then use only the models that the
+context approves. The page of such a run shows these models in the field **Restricted
+to models**. The field comes from `restrictedModels` of `GET /v1/runs/<id>`. Each
+person who can see the run sees the field.
+
+If the contexts that the run read approve no common model, the field states **The run
+can use no model**. A run that read no restricted context does not show the field.
+[Restricted contexts](restricted-contexts.md) states the rule.
+
+## A lost value of a run
+
+After [`zelkova keys reset`](../guides/backup-and-restore.md#a-lost-master-key), nobody
+can read the result or the error message of an old run. The page of the run then
+states this in place of the value. The list of the runs still shows the run.
+
+The same applies to the result of a step and to the question of an open wait. The
+page of the run and the Inbox page state the loss in place of the value. You can still
+answer a wait with a lost question.
+
 ## Cancel a run
 
 The person who started a run can cancel it while it is unfinished. An administrator
@@ -550,9 +967,93 @@ The page of a cancelled run shows the cancel reason:
 | `admin` | An administrator cancelled the run. |
 | `account-suspended` | An administrator suspended the account of the starter. |
 | `upgrade` | A new version of the application does not have this workflow version. |
+| `keys-reset` | Nobody can read the input of the run after the loss of its master key. `zelkova keys reset` cancelled the run. |
 
 A reason of a different value shows as text. The page sends
 `POST /v1/runs/<id>/cancel` with the body `{}`.
+
+## Connections
+
+The Connections page shows the browser connections of the application.
+[Browser connections](./secrets-and-connections.md#browser-connections) explains them.
+The owner of a connection sees it. A person with `zelkova:adapters` sees each
+connection. The sidebar shows the page only to a person who sees a connection. If a
+person who owns no connection opens `/connections`, the page names `zelkova:adapters`.
+
+A row holds the name, the adapter, the allowed origins, the owner and the status. It
+also holds the last check and the check setting. The status is **Needs login**,
+**Active** or **Expired**. Click the name of a connection to open its page. The page of
+an expired connection also shows the time of the expiry.
+
+### Log in with the command line
+
+The owner and a person with `zelkova:adapters` can log a connection in again:
+
+1. Open the page of the connection.
+2. Click **Log in with the command line**.
+3. Copy the command and the upload code from the dialog.
+4. Run the command on your computer, and type the code when the command asks.
+
+The dialog shows the code only once. The console does not keep it after the dialog
+closes. The code works for one upload in the next 10 minutes.
+
+### Log in in the console
+
+The login view shows the screen of the site in the console. The site runs in a browser
+on the browser worker, so you do not need a browser on your computer. The owner and a
+person with `zelkova:adapters` can open it:
+
+1. Open the page of the connection.
+2. Click **Log in in the console**. The **Log in** link of the Inbox and of a run page
+   opens the same view.
+3. Click the screen, then log in to the site. Type the user name, the password and the
+   one-time code, as on the site itself.
+
+Each click, each key and each paste goes to the site. Text from an input method, for
+example Korean, goes to the site when you complete each word. The view checks the
+login after each new page, and at most once every 5 seconds. When the check passes,
+Zelkova saves the session. Each run that waits for the login then continues. The
+console then opens the page of the connection, and the page says that the login is
+complete.
+
+The view shows the size of the screen, at most 1280 × 720. The site can open only the
+allowed origins of the connection. A link to a different origin shows an error page.
+
+One person at a time can have the view of a connection open. A second person sees the
+name of the first person. If you open the view again in a new tab, the new view
+replaces the old one.
+
+The view closes, and Zelkova saves nothing, in these cases:
+
+- You click **Cancel**.
+- You leave the page or close the tab.
+- The time `browser.loginViewTimeout` passes. The default is 10 minutes.
+
+The view works only with a Chromium browser on the worker. The page opens the WebSocket
+`GET /v1/browser-connections/<name>/login-view`. The route accepts only a request from
+the origin of the console, with a session.
+
+### Log out
+
+Click **Log out** to delete the session of a connection. The console asks for a
+confirmation that names the connection. The status then becomes **Needs login**.
+
+### The owner and the check setting
+
+A person with `zelkova:adapters` also sees the forms **Owner** and **Check setting**
+on the page of a connection. The owner must be an active person. The check setting is
+a cron expression and a time zone, for example `0 7 * * *` in `Asia/Seoul`. A
+connection without an owner cannot get a check setting. If an administrator removes
+or suspends the owner, the check setting stays. The page then shows that the check
+does not run.
+
+The Adapters page links each browser adapter to the page of its connection.
+
+The page reads `GET /v1/browser-connections` and `GET /v1/browser-connections/<name>`.
+It sends `PATCH /v1/browser-connections/<name>`,
+`POST /v1/browser-connections/<name>/upload-codes` and
+`DELETE /v1/browser-connections/<name>/session`. The login view opens
+`GET /v1/browser-connections/<name>/login-view`.
 
 ## Answer a question
 
@@ -572,6 +1073,13 @@ answer**. The run then continues.
   open the run again.
 - If a different person answered first, the server refuses the second answer. The page
   then reads the run again and tells you.
+
+A re-login wait asks a person to log in to a browser connection again. The page of the
+run shows its question and a **Log in** link to the login view, and no form. If you
+are not the owner and do not have `zelkova:adapters`, the page names the connection and
+shows no link. Only a new session ends the wait. The Inbox also lists each expired connection that you own,
+with a **Log in** link. A person with `zelkova:adapters` also sees each expired
+connection with no active owner.
 
 The page reads `GET /v1/runs?waiting=mine` and sends `POST /v1/runs/<id>/answer`.
 [Workflows and runs](./workflows-and-runs.md#answer-a-wait) states the request.

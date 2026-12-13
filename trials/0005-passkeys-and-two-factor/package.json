@@ -1,0 +1,22 @@
+{
+  "name": "trial-0005-passkeys-and-two-factor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "trial": "node checks.mjs",
+    "manual": "node manual.mjs"
+  },
+  "dependencies": {
+    "@better-auth/mcp": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "@better-auth/passkey": "1.7.29",
+    "@electric-sql/pglite": "0.6.0",
+    "@simplewebauthn/browser": "13.3.0",
+    "better-auth": "1.7.29",
+    "kysely": "0.29.9",
+    "playwright": "1.65.1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

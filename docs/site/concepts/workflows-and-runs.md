@@ -40,6 +40,8 @@ unique in the run.
 Do not start a step name with `$`. Zelkova keeps names that start with `$` for its own
 steps. A step name or a wait name that starts with `$` fails the run with
 `invalid_input`.
+Zelkova also keeps the prefix `relogin:` for the waits of its browser connections. A
+wait name that starts with `relogin:` fails the run with `invalid_input`.
 
 A model call through `LlmClient` saves its result as a step too. So do not put a model
 call inside `ctx.step`.
@@ -66,7 +68,7 @@ a step, it fails with `internal`.
 | `schema` | The zod schema of the answer |
 | `name` | The name of the wait. The default is `wait-1`, `wait-2` and so on, in the order of the calls. |
 | `from` | The permission that a person needs to answer. The default lets only the starter answer. With `excludeStarter: true`, the starter cannot answer. |
-| `humanOnly` | If true, only a person in a session or through a user adapter can answer. An OAuth client cannot answer. |
+| `humanOnly` | If true, only a person in a session or through a chat service adapter can answer. An OAuth client cannot answer. |
 | `timeout` | The time limit of the wait, for example `'3d'`. The default is the setting `runtime.defaultWaitTimeout`, 7 days. |
 | `default` | The answer that the run gets at the timeout. Without it, the timeout fails the run. |
 
@@ -172,10 +174,11 @@ need a new version:
 A change inside the body of a step does not need a new version. A finished step does
 not run again, so the saved result stays valid.
 
-The example workflow above has `version: 4`. Version 1 had no wait and no step
+The example workflow above has `version: 6`. Version 1 had no wait and no step
 `save-report`, so version 2 added them. Version 3 offers two tools to the model in
 `draft-report`, so its steps changed again. Version 4 adds the step `month` for a run
-without a month. If you add a step before `load-sales`, change it to `version: 5`.
+without a month. Version 5 drafts with a different model. Version 6 adds the step
+`supplier-report`. If you add a step before `load-sales`, change it to `version: 7`.
 
 When you deploy the new code, `zelkova migrate` reads the workflows of the
 application. Then it cancels each unfinished run of a workflow version that the new
@@ -185,6 +188,12 @@ does not have. Each run gets the status `cancelled` and the reason `upgrade`.
 - A run that waited for an answer loses its question. A late answer gets `conflict`.
 - A run of a version that the new code still has continues after the deploy.
 - A new run gets the version of the instance that accepts it.
+
+During a rolling restart, old and new instances run side by side. An old instance can
+still accept a run at the old version. At its next sweep, a new instance cancels that
+run with the reason `upgrade`. A run of a newer version waits for an instance that has
+that version. The sweeper does not cancel a run of a workflow that its instance does
+not have. Only `zelkova migrate` cancels the runs of a removed workflow.
 
 If the command finds no application, it cancels no run. Give the built entry file with
 `--entry`, or run the command in the project directory. If you need the result of a
@@ -198,7 +207,8 @@ the run and its question, but not its result or its error message. For each othe
 caller, the run does not exist.
 
 The instance encrypts the input, the result and each saved step result. It keeps a
-finished run for 30 days by default, and then it deletes the run.
+finished run for 30 days by default, and then it deletes the run. [Data security](./data-security.md)
+states which columns of a run stay plain.
 
 ## Related pages
 

@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN } from '../contracts/index.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, LOGS_PERMISSION, NAME_PATTERN, SECRETS_PERMISSION, WORKFLOW_NAME_PATTERN } from '../contracts/index.js';
 import type { Caller, Permission } from '../contracts/index.js';
-import { ROLES_PERMISSION } from '../identity/index.js';
-import { MODELS_PERMISSION } from '../llm/index.js';
+import { ADMINS_PERMISSION, ROLES_PERMISSION } from '../identity/index.js';
+import { BUDGET_LIMIT_MAX, BUDGET_SCOPES, MODELS_PERMISSION, USAGE_GROUPS } from '../llm/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
 import type { RunStatus } from '../runtime/index.js';
@@ -17,8 +17,8 @@ import type { ApiResponses } from './api.js';
 
 /** The largest `limit` of a `/v1` list. */
 export const API_LIST_LIMIT_MAX = 200;
-/** The permission of the secrets endpoints. */
-export const SECRETS_PERMISSION = 'zelkova:secrets' as const;
+// The core contracts own the permission of the secrets endpoints, because the console reads it.
+export { SECRETS_PERMISSION };
 
 /** An `Idempotency-Key` holds 1 to 255 printable ASCII characters. */
 export const IDEMPOTENCY_KEY_PATTERN = /^[\x20-\x7e]{1,255}$/;
@@ -33,7 +33,7 @@ const runStatus = z.enum(RUN_STATUSES as readonly [RunStatus, ...RunStatus[]]);
 /** `status` is the status that the client knows. With it, `?wait` ends when the status differs. */
 export const getRunQuery = z.object({ wait: z.coerce.number().min(0).optional(), status: runStatus.optional() });
 export const listRunsQuery = z.object({
-  workflow: z.string().regex(NAME_PATTERN).optional(),
+  workflow: z.string().regex(WORKFLOW_NAME_PATTERN).optional(),
   status: runStatus.optional(),
   waiting: z.literal('mine').optional(),
   all: z.enum(['true', 'false']).optional(),
@@ -51,6 +51,7 @@ export const listLogsQuery = z.object({
   kind: logKinds.optional(),
   account: z.string().min(1).max(128).optional(),
   run: z.string().min(1).max(128).optional(),
+  workflow: z.string().regex(WORKFLOW_NAME_PATTERN).optional(),
   since: isoTime.optional(),
   until: isoTime.optional(),
   cursor: z.string().min(1).max(512).optional(),
@@ -59,8 +60,11 @@ export const listLogsQuery = z.object({
 /** `GET /v1/runs/{id}/logs` pages the entries of one run. The path gives the run, so the query takes no filter. */
 export const listRunLogsQuery = listLogsQuery.pick({ cursor: true, limit: true });
 export const secretParams = z.object({ name: z.string().min(1).max(256) });
-// The API refuses the kind 'internal'. Modules create those secrets for their own use.
-export const secretBody = z.object({ kind: z.enum(['connection', 'model', 'adapter']), value: z.string().min(1) }).strict();
+// Milestone 7: the body holds the reference in the secret store. #712: with the `database`
+// store, it holds the value in place of the reference. The handler refuses a body with both or neither.
+export const secretBody = z
+  .object({ kind: z.enum(['connection', 'model', 'adapter']), ref: z.string().min(1).max(1024).optional(), value: z.string().min(1).optional() })
+  .strict();
 // The admin methods of identity check each value again. The schemas only give the form.
 export const accountParams = z.object({ id: z.string().min(1).max(128) });
 export const credentialParams = z.object({ id: z.string().min(1).max(128) });
@@ -88,14 +92,21 @@ export const inviteBody = z
   })
   .strict();
 export const suspendBody = z.object({ reason: z.string().min(1) }).strict();
+export const systemRoleBody = z.object({ role: z.enum(['owner', 'admin', 'member']) }).strict();
 export const grantParams = z.object({ id: z.string().min(1).max(128) });
 export const linkParams = z.object({ id: z.string().min(1).max(128) });
 export const linkTokenParams = z.object({ token: z.string().min(1).max(128) });
+export const startLinkBody = z.object({ provider: z.string().min(1).max(64) }).strict();
+export const completeLinkBody = z.object({ state: z.string().min(1).max(128), code: z.string().min(1).max(2048) }).strict();
 /** The chat account of a block. The tenant of a provider without tenants is the empty string. */
 export const linkBlockQuery = z.object({
   provider: z.string().min(1).max(256),
   tenant: z.string().max(256),
   externalId: z.string().min(1).max(256),
+});
+export const listLinkBlocksQuery = z.object({
+  cursor: z.string().min(1).max(4096).optional(),
+  limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
 });
 export const adapterParams = z.object({ id: z.string().min(1).max(128) });
 export const registerAdapterBody = z
@@ -117,11 +128,36 @@ export const incomingMessageBody = z.discriminatedUnion('kind', [
 /** An outbox cursor: the `seq` of an item. */
 const outboxCursor = z.string().regex(/^\d{1,18}$/, 'Use the id of an outbox item.');
 /** The query of `GET /v1/adapter/outbox`. A `wait` above 30 seconds counts as 30. */
-export const outboxQuery = z.object({ after: outboxCursor.optional(), wait: z.coerce.number().min(0).optional() });
+export const outboxQuery = z.object({
+  after: outboxCursor.optional(),
+  wait: z.coerce.number().min(0).optional(),
+  /** Milestone 7: a comma list of the extra item kinds. `notice` also gives the notice items. */
+  kinds: z.string().max(200).optional(),
+});
 /** The body of `POST /v1/adapter/outbox/ack`. */
 export const ackBody = z.object({ upTo: outboxCursor }).strict();
 export const modelParams = z.object({ name: z.string().min(1).max(64) });
 export const modelBody = z.object({ allowed: z.boolean() }).strict();
+/** The scope and the target of a budget. The server decodes the path, so `%2A` becomes `*`. */
+export const budgetParams = z.object({
+  scope: z.enum(BUDGET_SCOPES as readonly ['account', 'workflow', 'run']),
+  target: z.string().min(1).max(256),
+});
+// llm.admin.setBudget checks the limit again.
+export const budgetBody = z
+  .object({
+    limitUsd: z
+      .number()
+      .min(0)
+      .max(BUDGET_LIMIT_MAX)
+      .refine((value) => Math.round(value * 100) / 100 === value, 'Use at most two decimals.'),
+  })
+  .strict();
+/** The default month is the current month, and the default group is `account`. llm.admin.usage refuses a later month. */
+export const usageQuery = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM.').optional(),
+  groupBy: z.enum(USAGE_GROUPS).optional(),
+});
 // The scheduler checks each value again: the workflow, the input, the cron expression, the time zone and the account.
 export const scheduleParams = z.object({ id: z.string().min(1).max(128) });
 const scheduleFields = {
@@ -140,6 +176,36 @@ const scheduleFields = {
 export const createScheduleBody = z.object(scheduleFields).strict();
 export const updateScheduleBody = z.object(scheduleFields).partial().strict();
 export const listFiringsQuery = z.object({ cursor: z.string().min(1).max(512).optional() });
+// Milestone 7: the browser connections. The browser module checks each value again.
+export const browserConnectionParams = z.object({ name: z.string().min(1).max(128) });
+/** The viewport of the login view. The browser module keeps it within 1280 x 720. */
+export const loginViewQuery = z.object({
+  width: z.coerce.number().int().min(1).max(10_000).default(1280),
+  height: z.coerce.number().int().min(1).max(10_000).default(720),
+});
+const point = { x: z.number().finite(), y: z.number().finite(), modifiers: z.number().int().min(0).max(15) };
+/** One input event of the login view (decision 0008, check 6). */
+export const loginViewInput = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('key'), key: z.string().max(64), code: z.string().max(64), keyCode: z.number().int().min(0).max(255), text: z.string().max(8), modifiers: point.modifiers }),
+  z.object({ type: z.literal('text'), text: z.string().min(1).max(10_000) }),
+  z.object({
+    type: z.enum(['mousedown', 'mouseup', 'mousemove']),
+    ...point,
+    button: z.number().int().min(0).max(4),
+    buttons: z.number().int().min(0).max(31),
+    clickCount: z.number().int().min(0).max(10),
+  }),
+  z.object({ type: z.literal('wheel'), ...point, deltaX: z.number().finite(), deltaY: z.number().finite() }),
+]);
+/** The code declares the origins, so a body with `origins` is `invalid_input`. */
+export const patchBrowserConnectionBody = z
+  .object({
+    owner: z.string().min(1).max(128).nullable().optional(),
+    check: z.object({ cron: z.string().min(1).max(256), timezone: z.string().min(1).max(64).optional() }).strict().nullable().optional(),
+  })
+  .strict();
+/** The Playwright `storageState` JSON. The browser module keeps only the allowed origins. */
+export const storageStateBody = z.looseObject({ cookies: z.array(z.unknown()), origins: z.array(z.unknown()) });
 
 /** A name of a response schema in `components.schemas` of the OpenAPI description. */
 export type ResponseSchema =
@@ -152,8 +218,13 @@ export type ResponseSchema =
   | 'ClientGrantList'
   | 'LinkChallenge'
   | 'LinkCode'
+  | 'LinkStart'
+  | 'LinkedIdentity'
   | 'LinkedIdentityList'
+  | 'LinkBlockPage'
   | 'SecretList'
+  | 'SecretReload'
+  | 'SystemInfo'
   | 'AdminAccountPage'
   | 'InvitedAccount'
   | 'ReissuedInvitation'
@@ -161,7 +232,11 @@ export type ResponseSchema =
   | 'IssuedServiceCredential'
   | 'ServiceCredentialList'
   | 'RoleList'
+  | 'ToolsDescription'
   | 'ModelList'
+  | 'Budget'
+  | 'BudgetList'
+  | 'UsageReport'
   | 'AdapterRegistrationList'
   | 'RegisteredAdapter'
   | 'RotatedAdapterCredential'
@@ -171,6 +246,9 @@ export type ResponseSchema =
   | 'ScheduleList'
   | 'Firing'
   | 'FiringPage'
+  | 'BrowserConnection'
+  | 'BrowserConnectionList'
+  | 'UploadCode'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -183,6 +261,11 @@ export interface RouteDoc {
    * lists the route only for a caller that holds each of them.
    */
   permissions?: readonly Permission[];
+  /**
+   * True for a route of any administrator: a caller with at least one `zelkova:`
+   * permission. The description lists the route only for such a caller.
+   */
+  administrator?: true;
   /**
    * The kinds of `Caller.via` that the route takes. The description lists the route
    * only for a caller of one of these kinds. Without it, the route takes each kind.
@@ -235,6 +318,20 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'LinkCode',
   },
   'GET /me/links': { summary: 'List the chat accounts that are linked to the caller.', status: 200, response: 'LinkedIdentityList' },
+  'POST /me/links': {
+    summary: 'Start a link from Zelkova: the response holds the URL of the sign-in page of the chat service.',
+    session: true,
+    body: startLinkBody,
+    status: 200,
+    response: 'LinkStart',
+  },
+  'POST /me/links/callback': {
+    summary: 'End a link from Zelkova with the `state` and the `code` of the sign-in callback. The response holds the link.',
+    session: true,
+    body: completeLinkBody,
+    status: 200,
+    response: 'LinkedIdentity',
+  },
   'DELETE /me/links/:id': { summary: 'Remove a link of a chat account of the caller.', params: linkParams, status: 204, response: null },
   'GET /admin/logs': {
     summary: 'Query the log.',
@@ -245,8 +342,15 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'LogPage',
   },
   'GET /admin/secrets': { summary: 'List the secrets, without their values.', session: true, permissions: [SECRETS_PERMISSION], status: 200, response: 'SecretList' },
+  'POST /admin/secrets/reload': {
+    summary: 'Read each reference of the secret store again on every instance.',
+    session: true,
+    permissions: [SECRETS_PERMISSION],
+    status: 200,
+    response: 'SecretReload',
+  },
   'PUT /admin/secrets/:name': {
-    summary: 'Store a secret.',
+    summary: 'Store the reference of a secret, or its value with the database secret store.',
     session: true,
     permissions: [SECRETS_PERMISSION],
     params: secretParams,
@@ -261,6 +365,13 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     params: secretParams,
     status: 204,
     response: null,
+  },
+  'GET /admin/system': {
+    summary: 'Read the system information: the master key provider, the last migration, and the run counts and instances for zelkova:runs-all. Any administrator may read it.',
+    session: true,
+    administrator: true,
+    status: 200,
+    response: 'SystemInfo',
   },
   'GET /admin/accounts': {
     summary: 'List accounts.',
@@ -351,6 +462,16 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     status: 204,
     response: null,
   },
+  'PUT /admin/accounts/:id/system-role': {
+    summary:
+      'Give an account a system role. A change to `admin` or `owner` ends each session of the account. A service account can only be `member`. The change of the last active owner answers 409 `conflict`.',
+    session: true,
+    permissions: [ADMINS_PERMISSION],
+    params: accountParams,
+    body: systemRoleBody,
+    status: 204,
+    response: null,
+  },
   'GET /admin/accounts/:id/links': {
     summary: 'List the chat accounts that are linked to an account, the newest first.',
     session: true,
@@ -367,6 +488,14 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     status: 204,
     response: null,
   },
+  'GET /admin/link-blocks': {
+    summary: 'List the chat accounts that the link by email does not link, the newest first.',
+    session: true,
+    permissions: [ACCOUNTS_PERMISSION],
+    query: listLinkBlocksQuery,
+    status: 200,
+    response: 'LinkBlockPage',
+  },
   'DELETE /admin/link-blocks': {
     summary: 'Remove the block of the automatic link by email of a chat account. A chat account without a block does not change.',
     session: true,
@@ -376,6 +505,13 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: null,
   },
   'GET /admin/roles': { summary: 'List the roles and the accounts that hold them.', session: true, permissions: [ROLES_PERMISSION, ACCOUNTS_PERMISSION], status: 200, response: 'RoleList' },
+  'GET /admin/contexts': {
+    summary: 'List the data contexts with their operations and the tools, each list in name order. Any administrator may read them.',
+    session: true,
+    administrator: true,
+    status: 200,
+    response: 'ToolsDescription',
+  },
   'GET /admin/models': { summary: 'List the registered models.', session: true, permissions: [MODELS_PERMISSION], status: 200, response: 'ModelList' },
   'PUT /admin/models/:name': {
     summary: 'Allow or refuse a model.',
@@ -386,15 +522,49 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     status: 204,
     response: null,
   },
+  'GET /admin/budgets': { summary: 'List the model budgets, ordered by scope and target.', session: true, permissions: [MODELS_PERMISSION], status: 200, response: 'BudgetList' },
+  'GET /admin/budgets/:scope/:target': {
+    summary: 'Read one model budget. The target * is the default of the scope. Send it as * or as %2A.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    params: budgetParams,
+    status: 200,
+    response: 'Budget',
+  },
+  'PUT /admin/budgets/:scope/:target': {
+    summary: 'Set a model budget in USD. The target is an account ID for account, a workflow name for workflow and run, or * for the default of the scope.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    params: budgetParams,
+    body: budgetBody,
+    status: 204,
+    response: null,
+  },
+  'DELETE /admin/budgets/:scope/:target': {
+    summary: 'Remove a model budget. A budget that does not exist changes nothing.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    params: budgetParams,
+    status: 204,
+    response: null,
+  },
+  'GET /admin/usage': {
+    summary: 'Report the model usage of one calendar month in UTC, grouped by account, workflow or model, the highest cost first.',
+    session: true,
+    permissions: [MODELS_PERMISSION],
+    query: usageQuery,
+    status: 200,
+    response: 'UsageReport',
+  },
   'GET /admin/adapters': {
-    summary: 'List the user adapter registrations, without their credentials.',
+    summary: 'List the chat service adapter registrations, without their credentials.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     status: 200,
     response: 'AdapterRegistrationList',
   },
   'POST /admin/adapters': {
-    summary: 'Register a user adapter. Only this response holds its credential.',
+    summary: 'Register a chat service adapter. Only this response holds its credential.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     body: registerAdapterBody,
@@ -402,7 +572,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'RegisteredAdapter',
   },
   'POST /admin/adapters/:id/rotate': {
-    summary: 'Replace the credential of a user adapter. The old credential fails at once.',
+    summary: 'Replace the credential of a chat service adapter. The old credential fails at once.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     params: adapterParams,
@@ -410,7 +580,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'RotatedAdapterCredential',
   },
   'DELETE /admin/adapters/:id': {
-    summary: 'Revoke a user adapter. The next request with its credential fails.',
+    summary: 'Revoke a chat service adapter. The next request with its credential fails.',
     session: true,
     permissions: [ADAPTERS_PERMISSION],
     params: adapterParams,
@@ -483,9 +653,52 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     status: 200,
     response: 'FiringPage',
   },
+  'GET /browser-connections': {
+    summary: 'List the browser connections that the caller owns. A caller with `zelkova:adapters` in a session gets each connection. No reply holds a session.',
+    status: 200,
+    response: 'BrowserConnectionList',
+  },
+  'GET /browser-connections/:name': {
+    summary:
+      'Read a browser connection, with its allowed origins and its `loginUrl`. The owner, `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header can read it.',
+    params: browserConnectionParams,
+    status: 200,
+    response: 'BrowserConnection',
+  },
+  'PATCH /browser-connections/:name': {
+    summary: 'Change the owner or the check setting of a browser connection. The owner must be an active person. The code declares the origins, so a body with `origins` is 400 `invalid_input`.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: browserConnectionParams,
+    body: patchBrowserConnectionBody,
+    status: 200,
+    response: 'BrowserConnection',
+  },
+  'PUT /browser-connections/:name/session': {
+    summary:
+      'Save a new session of a browser connection: the Playwright `storageState` JSON. The owner or `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header, can save it. The code works for one request. The session check of the adapter runs on the browser worker first. A failed check is 400 `invalid_input`, and nothing changes. With no free context or no worker, the reply is 503 `source_unavailable`, and the code stays valid.',
+    params: browserConnectionParams,
+    body: storageStateBody,
+    status: 200,
+    response: 'BrowserConnection',
+  },
+  'DELETE /browser-connections/:name/session': {
+    summary: 'Log out a browser connection: delete its session. The status becomes `needs-login`.',
+    session: true,
+    params: browserConnectionParams,
+    status: 204,
+    response: null,
+  },
+  'POST /browser-connections/:name/upload-codes': {
+    summary: 'Create a one-time upload code for the command `zelkova-browser login`. The reply shows the code once. The code is valid for 10 minutes, for one upload to this connection.',
+    session: true,
+    params: browserConnectionParams,
+    status: 201,
+    response: 'UploadCode',
+  },
   'POST /threads/:thread/messages': {
     summary:
-      'Send a chat message to the chat session manager. A user adapter or a session caller can send it. The response is the reply of the manager.',
+      'Send a chat message to the chat session manager. A chat service adapter or a session caller can send it. The response is the reply of the manager.',
     via: ['adapter', 'session'],
     params: threadParams,
     body: incomingMessageBody,

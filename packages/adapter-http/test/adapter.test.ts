@@ -5,8 +5,9 @@ import { inspect } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { ZelkovaError, defineAdapters } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext } from '@zelkovajs/adapter-kit/contracts';
+import { defineAdapters } from '@zelkovajs/core/contracts';
 import { databaseAdapterConformance } from '@zelkovajs/core/testing/database';
 
 import { HttpApiAdapter, compilePath, expandPath, retryAfterSeconds } from '../src/index.js';
@@ -258,7 +259,7 @@ describe('HttpApiAdapter', () => {
       [401, 'source_unavailable', { reason: 'credential_rejected' }],
       [403, 'source_unavailable', { reason: 'credential_rejected' }],
       [404, 'not_found', {}],
-      [408, 'timeout', {}],
+      [408, 'source_unavailable', { reason: 'request_timeout' }],
       [409, 'conflict', {}],
       [418, 'internal', {}],
       [422, 'invalid_input', {}],

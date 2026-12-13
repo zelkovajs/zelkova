@@ -57,6 +57,20 @@ export interface AuthUsersTable {
   id: string;
   name: string;
   email: string;
+  /** True after the first TOTP code of an enrollment. The `twoFactor` plugin writes it. */
+  two_factor_enabled: boolean | null;
+}
+
+/** The passkeys of the passkey plugin. */
+export interface AuthPasskeysTable {
+  id: string;
+  user_id: string;
+}
+
+/** The TOTP rows of the `twoFactor` plugin. */
+export interface AuthTwoFactorsTable {
+  id: string;
+  user_id: string;
 }
 
 export interface AuthSessionsTable {
@@ -109,7 +123,7 @@ export interface ServiceCredentialsTable {
   purge_after: ColumnType<Date | null, never, never>;
 }
 
-/** A row of `adapter_registrations`: one user adapter, such as a Slack bot, and the hash of its credential. */
+/** A row of `adapter_registrations`: one chat service adapter, such as a Slack bot, and the hash of its credential. */
 export interface AdapterRegistrationsTable {
   id: string;
   /** Unique, also among the revoked registrations. */
@@ -150,9 +164,29 @@ export interface LinkBlocksTable {
   provider: string;
   tenant: ColumnType<string, string | undefined, string>;
   external_id: string;
+  /** The display name of the chat account. Null when the link had none, or for a block from before #510. */
+  display_name: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The account of the removed link. Null for a block from before #510. */
+  account_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** The account that removed the link. */
   blocked_by: string;
   created_at: CreatedAt;
+}
+
+/**
+ * A row of `link_states`: one open sign-in to a chat service from My account, from
+ * `startFromWeb` to `completeFromWeb`. Identity stores only the hash of the `state`.
+ */
+export interface LinkStatesTable {
+  /** The SHA-256 of the `state` of the authorization request. */
+  state_hash: Buffer;
+  /** The account of the session that started the sign-in. */
+  account_id: string;
+  provider: string;
+  expires_at: Date;
+  created_at: CreatedAt;
+  /** A generated column: `expires_at` plus one day. PostgreSQL computes it, so no write sets it. */
+  purge_after: ColumnType<Date, never, never>;
 }
 
 /**
@@ -211,6 +245,7 @@ declare module '../store/index.js' {
     linked_identities: LinkedIdentitiesTable;
     link_challenges: LinkChallengesTable;
     link_blocks: LinkBlocksTable;
+    link_states: LinkStatesTable;
     auth_oauth_clients: AuthOAuthClientsTable;
     auth_jwks: AuthJwksTable;
     auth_oauth_refresh_tokens: AuthOAuthRowOfUser;
@@ -223,5 +258,7 @@ declare module '../store/index.js' {
     auth_users: AuthUsersTable;
     auth_sessions: AuthSessionsTable;
     auth_credentials: AuthCredentialsTable;
+    auth_passkeys: AuthPasskeysTable;
+    auth_two_factors: AuthTwoFactorsTable;
   }
 }

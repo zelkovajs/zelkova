@@ -1,5 +1,6 @@
 import type {
   Account,
+  AccountFactors,
   AccountId,
   AccountStatus,
   AdapterRegistration,
@@ -9,6 +10,7 @@ import type {
   GrantId,
   LinkChallenge,
   LinkCode,
+  LinkBlock,
   LinkId,
   LinkedIdentity,
   Permission,
@@ -25,7 +27,7 @@ import type { StoreContribution } from '../store/index.js';
 
 // The core contracts own `Account`, `ClientGrant` and `AdapterRegistration`, because
 // `/v1` routes return them. Identity exports them again.
-export type { Account, AccountStatus, AdapterRegistration, ClientGrant, LinkChallenge, LinkCode, LinkedIdentity, SystemRole };
+export type { Account, AccountStatus, AdapterRegistration, ClientGrant, LinkBlock, LinkChallenge, LinkCode, LinkedIdentity, SystemRole };
 
 /** The protected resources of the OAuth server: `<publicUrl>/v1` and `<publicUrl>/mcp`. */
 export type TokenResource = 'api' | 'mcp';
@@ -51,7 +53,7 @@ export interface Authenticator {
    */
   bearer(token: string, resource: TokenResource): Promise<Caller>;
   /**
-   * A registered user adapter that acts for one platform user. The checks, in order:
+   * A registered chat service adapter that acts for one platform user. The checks, in order:
    * an active registration for the credential, a link of the platform user on the
    * provider and the tenant of the registration, and an active account. A valid call
    * sets `last_used_at` of the registration, at most once a minute.
@@ -68,7 +70,7 @@ export interface Authenticator {
    */
   adapter(credential: string, platformUserId: string, hints?: { verifiedEmail?: string }): Promise<Caller>;
   /**
-   * A registered user adapter that acts for itself, for the outbox endpoints. A valid
+   * A registered chat service adapter that acts for itself, for the outbox endpoints. A valid
    * call sets `last_used_at`, as `adapter` does.
    * @throws {ZelkovaError} `unauthenticated` for an unknown or revoked credential.
    */
@@ -118,10 +120,31 @@ export interface Grants {
 
 /**
  * The links of chat accounts to Zelkova accounts. A link needs proof that the person
- * holds both accounts. `startFromWeb` and the link with an OAuth sign-in to the
- * platform arrive in a later milestone.
+ * holds both accounts.
  */
 export interface Links {
+  /** The chat services of `identity.linkProviders`, in the order of the setting. */
+  providers(): string[];
+  /**
+   * Flow 1: starts the sign-in to a chat service. Identity stores the SHA-256 of a new
+   * `state` with the account of the session, valid for 10 minutes. It returns the URL
+   * of the sign-in page of the provider.
+   * @throws {ZelkovaError} `permission_denied` with `details.reason = 'session_required'`
+   *   for a caller without a session. `invalid_input` for a chat service that is not in
+   *   `identity.linkProviders`. `source_unavailable` if the provider does not answer.
+   */
+  startFromWeb(actor: Caller, provider: string): Promise<{ url: string; expiresAt: Timestamp }>;
+  /**
+   * Flow 1: the callback of the sign-in. Identity uses the `state` once, exchanges the
+   * code for an ID token, and links the chat account with `verified_via: 'oauth'`. The
+   * link deletes a block of the chat account and writes an `admin` log entry. A link of
+   * the same chat account to the same account does not change.
+   * @throws {ZelkovaError} `not_found` for a wrong, used or expired `state`, or a `state`
+   *   of a different account. `conflict` if the chat account has a link to a different
+   *   account. `invalid_input` if the provider refuses the code.
+   *   `source_unavailable` if the provider does not answer.
+   */
+  completeFromWeb(actor: Caller, state: string, code: string): Promise<LinkedIdentity>;
   /**
    * The chat session manager calls it for a platform user without a link. It returns a
    * one-time URL `<publicUrl>/link/<token>` that is valid for `identity.linkChallengeTtl`.
@@ -169,11 +192,19 @@ export interface Links {
    *
    * The call also stores a block for the chat account: the provider, the tenant and the
    * external ID. While the block exists, the automatic link by email does not link that
-   * chat account. A link with a code from the chat deletes the block.
+   * chat account. A link with a code from the chat deletes the block. The block also
+   * holds the display name of the chat account and the account of the link.
    * @throws {ZelkovaError} `not_found` for an unknown link, or a link of a different
    *   account without `zelkova:accounts`.
    */
   remove(actor: Caller, linkId: LinkId): Promise<void>;
+  /**
+   * The blocks, the newest first, a page at a time. Needs `zelkova:accounts`. The
+   * cursor is the `next` of the page before. Callers treat it as opaque.
+   * @throws {ZelkovaError} `permission_denied` without `zelkova:accounts`.
+   *   `invalid_input` for a bad cursor or a limit outside 1 to 200.
+   */
+  listBlocks(actor: Caller, query?: { cursor?: string; limit?: number }): Promise<{ items: LinkBlock[]; next?: string }>;
   /**
    * Deletes the block of the chat account and writes an `admin` log entry. Then the
    * automatic link by email can link that chat account again. A chat account without a
@@ -198,7 +229,6 @@ export interface CreateOwnerInput {
 /**
  * Administration. Every method checks the actor's permissions through access
  * management and writes an `admin` log entry in the transaction of the change.
- * `setSystemRole` arrives in a later milestone.
  */
 export interface IdentityAdmin {
   /**
@@ -263,6 +293,17 @@ export interface IdentityAdmin {
    */
   reactivate(actor: Caller, accountId: AccountId): Promise<void>;
   /**
+   * Gives the account the system role. Needs `zelkova:admins` in a session. A role
+   * equal to the current role does not change and writes no entry. An invited or a
+   * suspended account can get a new role too. A change to `admin` or `owner` ends each
+   * session of the account. The `account.set-system-role` entry holds the role before
+   * and after.
+   * @throws {ZelkovaError} `not_found` for an unknown account. `invalid_input` for an
+   *   unknown role, or for `admin` or `owner` on a service account. `conflict` if the
+   *   change ends the last active owner.
+   */
+  setSystemRole(actor: Caller, accountId: AccountId, role: SystemRole): Promise<void>;
+  /**
    * Gives the account an application role. Needs `zelkova:roles`. A role that the
    * account holds already does not change.
    * @throws {ZelkovaError} `invalid_input` for a role that the roles file does not define.
@@ -274,7 +315,7 @@ export interface IdentityAdmin {
    */
   removeRole(actor: Caller, accountId: AccountId, role: string): Promise<void>;
   /**
-   * Registers a user adapter, such as a Slack bot. Needs `zelkova:adapters`. The
+   * Registers a chat service adapter, such as a Slack bot. Needs `zelkova:adapters`. The
    * credential is `zka_` and 32 random bytes in base64url. Only this response holds
    * it, and identity stores only its SHA-256.
    * @throws {ZelkovaError} `invalid_input` for a bad name, provider or tenant.
@@ -301,9 +342,12 @@ export interface IdentityAdmin {
    * `GET /v1/admin/adapters`.
    */
   listAdapters(actor: Caller): Promise<AdapterRegistration[]>;
-  /** Needs `zelkova:accounts`. The accounts come in the order of their IDs. */
+  /**
+   * Needs `zelkova:accounts`. The accounts come in the order of their IDs. Each one has
+   * its second factors as counts and flags, and `null` for a service account.
+   */
   listAccounts(actor: Caller, query: { status?: AccountStatus; kind?: Account['kind']; role?: string; cursor?: string; limit?: number }):
-    Promise<{ items: Account[]; next?: string }>;
+    Promise<{ items: (Account & { factors: AccountFactors | null })[]; next?: string }>;
 }
 
 /**
@@ -344,6 +388,20 @@ export interface IdentityModule {
    * owner exists.
    */
   createOwner(input: CreateOwnerInput): Promise<{ account: Account; inviteUrl: string }>;
+  /**
+   * `zelkova accounts reset-factors`: a new invitation for an active person account,
+   * valid for 24 hours. Its acceptance deletes the passkeys and the TOTP row of the
+   * account. The spec does not name this method, so it is an addition.
+   * @throws {ZelkovaError} `not_found` for an unknown email or an account that is not active.
+   */
+  resetFactors(email: string): Promise<{ account: Account; inviteUrl: string }>;
+  /**
+   * Step 5 of the startup: with `identity.requireMfaForAdmins` on, ends each session of
+   * an owner or an administrator with no factor. The spec does not name this method, so
+   * it is an addition.
+   * @returns the count of ended sessions.
+   */
+  endSessionsWithoutFactor(): Promise<number>;
   /** Better Auth's HTTP handler, mounted by the web server at /auth/*. */
   httpHandler(request: Request): Promise<Response>;
   store: StoreContribution;

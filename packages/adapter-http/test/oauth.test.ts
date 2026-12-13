@@ -5,8 +5,9 @@ import { inspect } from 'node:util';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { ZelkovaError, defineAdapters } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext } from '@zelkovajs/adapter-kit/contracts';
+import { defineAdapters } from '@zelkovajs/core/contracts';
 
 import { HttpApiAdapter } from '../src/index.js';
 import type { HttpConfig, HttpOperations } from '../src/index.js';

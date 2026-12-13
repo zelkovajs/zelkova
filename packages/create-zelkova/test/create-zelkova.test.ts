@@ -11,6 +11,7 @@ import { compileProject } from '@zelkovajs/cli';
 
 import {
   ALLOWED_SCRIPTS,
+  TEMPLATE_DIR,
   THIRD_PARTY_VERSIONS,
   VERSION,
   detectPackageManager,
@@ -104,8 +105,11 @@ describe('create-zelkova', () => {
 
     expect((await readdir(project)).sort()).toEqual(
       [
+        '.dockerignore',
         '.gitignore',
+        'Dockerfile',
         'README.md',
+        'compose.yaml',
         'package.json',
         'pnpm-workspace.yaml',
         'sql',
@@ -121,12 +125,15 @@ describe('create-zelkova', () => {
     expect(pkg.name).toBe('my-app');
     const zelkova = Object.entries({ ...pkg.dependencies, ...pkg.devDependencies }).filter(([name]) => name.startsWith('@zelkovajs/'));
     expect(zelkova.map(([name]) => name).sort()).toEqual([
+      '@zelkovajs/adapter-kit',
       '@zelkovajs/adapter-postgres',
       '@zelkovajs/cli',
       '@zelkovajs/core',
       '@zelkovajs/model-anthropic',
     ]);
     for (const [, version] of zelkova) expect(version).toBe(VERSION);
+    // The container image runs `zelkova start` and holds no dev dependency, so the CLI is a dependency.
+    expect(pkg.dependencies['@zelkovajs/cli']).toBe(VERSION);
     // npm and pnpm allow the @swc/core postinstall, at the version that the project installs.
     const swc = `@swc/core@${pkg.devDependencies['@swc/core']}`;
     expect(ALLOWED_SCRIPTS).toEqual([swc]);
@@ -157,6 +164,8 @@ describe('create-zelkova', () => {
           paths: {
             '@zelkovajs/core/contracts': [join(packagesDir, 'core/src/exports/contracts.ts')],
             '@zelkovajs/core/testing': [join(packagesDir, 'core/src/testing/index.ts')],
+            '@zelkovajs/adapter-kit/contracts': [join(packagesDir, 'adapter-kit/src/contracts.ts')],
+            '@zelkovajs/adapter-kit/testing': [join(packagesDir, 'adapter-kit/src/testing.ts')],
             '@zelkovajs/*': [join(packagesDir, '*/src/index.ts')],
           },
         },
@@ -178,6 +187,7 @@ export default mergeConfig(config, {
       { find: /^@zelkovajs\\/core\\/(contracts|internal)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/exports/$1.ts' },
       { find: /^@zelkovajs\\/core\\/testing$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/testing/index.ts' },
       { find: /^@zelkovajs\\/core\\/testing\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'core/src/testing/$1.ts' },
+      { find: /^@zelkovajs\\/adapter-kit\\/(testing|contracts)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + 'adapter-kit/src/$1.ts' },
       { find: /^@zelkovajs\\/([a-z-]+)$/, replacement: ${JSON.stringify(`${packagesDir}/`)} + '$1/src/index.ts' },
     ],
   },
@@ -211,6 +221,53 @@ export default mergeConfig(config, {
     expect(existsSync(join(project, 'dist/test'))).toBe(false);
     expect(existsSync(join(project, 'dist/zelkova.config.js'))).toBe(false);
     expect(readFileSync(join(project, '.gitignore'), 'utf8')).toMatch(/^dist\/$/m);
+  });
+
+  // Docker Compose reads the file without a Docker daemon. Without the docker command, the test does not run.
+  it.skipIf(spawnSync('docker', ['compose', 'version']).status !== 0)(
+    'writes a compose.yaml in which only the instance publishes a port, and the browser worker is on the private network',
+    () => {
+      // No master key: a deployment with a key service sets none. The instance itself refuses the env provider without a key.
+      const env = { ...process.env, POSTGRES_PASSWORD: 'pw', ZELKOVA_MASTER_KEY: '' };
+      const args = ['compose', '-f', join(TEMPLATE_DIR, 'compose.yaml'), '--profile', 'browser', 'config', '--format', 'json'];
+      const result = spawnSync('docker', args, { env, encoding: 'utf8' });
+      expect(result.stderr).toBe('');
+      const services = (
+        JSON.parse(result.stdout) as {
+          services: Record<
+            string,
+            { ports?: unknown[]; networks: object; build?: { context: string }; image?: string; environment?: Record<string, string>; stop_grace_period?: string }
+          >;
+        }
+      ).services;
+      expect(Object.keys(services).sort()).toEqual(['app', 'browser-worker', 'db']);
+      expect(services['app']!.ports).toEqual([expect.objectContaining({ host_ip: '127.0.0.1', published: '8080', target: 8080 })]);
+      for (const name of ['db', 'browser-worker']) expect(services[name]!.ports).toBeUndefined();
+      for (const service of Object.values(services)) expect(Object.keys(service.networks)).toEqual(['private']);
+      expect(services['browser-worker']!.build!.context).toMatch(/node_modules\/@zelkovajs\/adapter-browser\/worker$/);
+      // The instance runs the image of the Dockerfile, with a fixed instance ID.
+      expect(services['app']!.build!.context).toBe(TEMPLATE_DIR.replace(/\/$/, ''));
+      expect(services['app']!.image).toBe('zelkova-app');
+      expect(services['app']!.environment!['ZELKOVA_INSTANCE_ID']).toBe('app');
+      expect(services['app']!.environment!['ZELKOVA_MASTER_KEY']).toBe('');
+      // More than the default app.shutdownTimeout of 45s, so that Docker does not kill the instance during its shutdown.
+      expect(services['app']!.stop_grace_period).toBe('1m0s');
+    },
+  );
+
+  // SPECS.md, section Deployment: the example builds from the workspace, and its runtime stage is the same.
+  it('writes a Dockerfile whose runtime stage the example project also uses', async () => {
+    const runtimeStage = (text: string): string => text.slice(text.indexOf('\n# The runtime stage'));
+    const template = await readFile(join(TEMPLATE_DIR, 'Dockerfile'), 'utf8');
+    const example = await readFile(join(root, 'examples/monthly-sales-report/Dockerfile'), 'utf8');
+    expect(runtimeStage(template)).toContain('FROM gcr.io/distroless/nodejs24-debian13:nonroot\n');
+    expect(runtimeStage(template)).toContain('ENTRYPOINT ["/nodejs/bin/node", "/app/node_modules/@zelkovajs/cli/dist/bin.js"]\nCMD ["start"]\n');
+    expect(runtimeStage(example)).toBe(runtimeStage(template));
+    expect(template).toContain('FROM node:24-trixie-slim AS build\n');
+    expect(example).toContain('FROM node:24-trixie-slim AS build\n');
+    // The development master key of `zelkova dev` never goes into the build context.
+    expect(await readFile(join(TEMPLATE_DIR, '.dockerignore'), 'utf8')).toMatch(/^\.zelkova\/$/m);
+    expect(await readFile(join(root, 'examples/monthly-sales-report/Dockerfile.dockerignore'), 'utf8')).toMatch(/^\*\*\/\.zelkova\/$/m);
   });
 
   it('refuses a directory that is not empty, and changes nothing in it', async () => {

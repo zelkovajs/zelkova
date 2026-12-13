@@ -1,7 +1,4 @@
-import { randomBytes } from 'node:crypto';
-
-
-import { MIGRATE_ACTOR, ZelkovaError } from '../contracts/index.js';
+import { MIGRATE_ACTOR } from '../contracts/index.js';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '../store/index.js';
 
 /** The module name of identity in `schema_migrations`. */
@@ -169,7 +166,7 @@ export const identityMigrations: Migration[] = [
     ],
   },
   {
-    // The user adapter registrations of milestone 4, and the links that
+    // The chat service adapter registrations of milestone 4, and the links that
     // `Authenticator.adapter` reads. The link flows write the links. The retention job
     // deletes a revoked registration one year after `revoked_at`, as for a grant. Each
     // new table is empty, so a database of an earlier version migrates.
@@ -273,6 +270,52 @@ export const identityMigrations: Migration[] = [
       )`,
     ],
   },
+  {
+    // The open sign-ins to a chat service from My account (issue #509). The retention
+    // job deletes a row one day after it expires, as for a challenge. The new table is
+    // empty, so a database of an earlier version migrates.
+    id: '202612070310_identity_link-states',
+    sql: [
+      `create table link_states (
+        state_hash   bytea primary key,
+        account_id   text not null references accounts(id),
+        provider     text not null,
+        expires_at   timestamptz not null,
+        created_at   timestamptz not null default now(),
+        purge_after  timestamptz generated always as (
+          ((expires_at at time zone 'UTC') + interval '1 day') at time zone 'UTC'
+        ) stored
+      )`,
+      `create index link_states_by_purge on link_states (purge_after)`,
+    ],
+  },
+  {
+    // The passkeys and the TOTP rows of milestone 5 (#484). This is the SQL that the
+    // generator of Better Auth 1.7.29 gives for `factorPlugins` in `engine/factors.ts`
+    // (decision 0005). The new tables are empty, and the new column has a default, so a
+    // database of an earlier version migrates.
+    id: '202612070320_identity_passkeys-two-factor',
+    sql: [
+      `alter table "auth_users" add column "two_factor_enabled" boolean default false`,
+      `create table "auth_passkeys" ("id" text not null primary key, "name" text, "public_key" text not null, "user_id" text not null references "auth_users" ("id") on delete cascade, "credential_id" text not null, "counter" integer not null, "device_type" text not null, "backed_up" boolean not null, "transports" text, "created_at" timestamptz, "aaguid" text)`,
+      `create table "auth_two_factors" ("id" text not null primary key, "secret" text not null, "backup_codes" text not null, "user_id" text not null references "auth_users" ("id") on delete cascade, "verified" boolean, "failed_verification_count" integer, "locked_until" timestamptz)`,
+      `create index "auth_passkeys_user_id_idx" on "auth_passkeys" ("user_id")`,
+      `create index "auth_passkeys_credential_id_idx" on "auth_passkeys" ("credential_id")`,
+      `create index "auth_two_factors_secret_idx" on "auth_two_factors" ("secret")`,
+      `create index "auth_two_factors_user_id_idx" on "auth_two_factors" ("user_id")`,
+    ],
+  },
+  {
+    // The names of a block for the list of the console (issue #510). A removal copies the
+    // display name of the chat account and the account of the removed link. Both columns
+    // allow null, so a block from before this migration keeps its row and shows the IDs only.
+    id: '202612090330_identity_link-block-names',
+    sql: [
+      `alter table link_blocks
+        add column display_name text,
+        add column account_id   text references accounts(id)`,
+    ],
+  },
 ];
 
 /**
@@ -292,29 +335,37 @@ export const identityRetention: RetentionTarget[] = [
   { table: 'service_credentials', column: 'purge_after' },
   { table: 'adapter_registrations', column: 'purge_after' },
   { table: 'link_challenges', column: 'purge_after', idColumn: 'token_hash' },
+  { table: 'link_states', column: 'purge_after', idColumn: 'state_hash' },
 ];
 
 /**
- * The upgrade hook of identity. On the first `zelkova migrate`, it creates the stored
- * secret `identity.auth-secret`: kind `internal`, 32 random bytes. Each later
- * migrate finds the secret and keeps it, because a new secret ends every session.
+ * The upgrade hook of identity. On the first `zelkova migrate`, it creates the internal
+ * key `identity.auth-secret`: 32 random bytes. Each later migrate keeps the key, because
+ * a new key ends every session. The upgrade from v0.8.0 keeps the value of the stored
+ * secret of v0.8.0, because the hook of the system store copies it first.
  */
-export async function createAuthSecret(store: SystemStore): Promise<void> {
-  try {
-    await store.secrets.use(AUTH_SECRET);
-    return;
-  } catch (error) {
-    if (!(error instanceof ZelkovaError && error.code === 'not_found')) throw error;
-  }
-  await store.secrets.put(AUTH_SECRET, 'internal', randomBytes(32).toString('base64'), MIGRATE_ACTOR);
+export async function createAuthSecret(store: Pick<SystemStore, 'internalKeys'>): Promise<void> {
+  await store.internalKeys.create(AUTH_SECRET);
 }
 
-/** The contribution of identity to the system store: its migrations, its retention rules and its secret. */
-export const identityContribution: StoreContribution = {
-  module: IDENTITY_MODULE,
-  migrations: identityMigrations,
-  retention: identityRetention,
-  // Identity uses the auth secret for the life of the deployment, so nobody can delete it.
-  secretReferences: () => ({ [AUTH_SECRET]: [IDENTITY_MODULE] }),
-  upgrade: createAuthSecret,
-};
+/**
+ * The contribution of identity to the system store: its migrations, its retention rules
+ * and its secrets. The secrets are the client secret of each entry of
+ * `identity.linkProviders`, so the store refuses to delete a secret that identity uses.
+ */
+export function identityContributionFor(linkProviders: readonly { provider: string; clientSecret: string }[]): StoreContribution {
+  return {
+    module: IDENTITY_MODULE,
+    migrations: identityMigrations,
+    retention: identityRetention,
+    secretReferences() {
+      const references: Record<string, string[]> = {};
+      for (const { provider, clientSecret } of linkProviders) (references[clientSecret] ??= []).push(`identity:link.${provider}`);
+      return references;
+    },
+    upgrade: createAuthSecret,
+  };
+}
+
+/** The contribution of identity without `identity.linkProviders`. */
+export const identityContribution: StoreContribution = identityContributionFor([]);

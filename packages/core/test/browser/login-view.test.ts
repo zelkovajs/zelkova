@@ -1,0 +1,319 @@
+import type { AddressInfo } from 'node:net';
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import type { AccountId, Caller, LoginViewMessage } from '../../src/contracts/index.js';
+import { browserMigrations, createBrowser } from '../../src/browser/index.js';
+import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
+import type { RunningServer } from '../../src/server/index.js';
+import type { SqlMigration } from '../../src/store/index.js';
+import { PUBLIC_URL, newServerHarness } from '../server/support/harness.js';
+import type { ServerHarness } from '../server/support/harness.js';
+import type { BrowserDriver, LoginViewPage, StorageState } from '@zelkovajs/adapter-kit/contracts';
+
+import { MARKER, sessionWith } from './support.js';
+
+// The login view of SPECS.md, section "Browser connections", part 4 (#417), on a fake
+// page: acceptance tests 51 to 53, and the relay of the frames and the input. The test
+// in packages/adapter-browser/test/login-view.test.ts runs the view on a real worker.
+
+let h: ServerHarness;
+let browser: RunningBrowser;
+let server: RunningServer | undefined;
+/** The address of the listening server, for example `ws://127.0.0.1:41234`. */
+let base: string;
+
+/** A fake page of the worker. It records each CDP call. */
+interface FakePage extends LoginViewPage {
+  calls: Array<[string, Record<string, unknown> | undefined]>;
+  closed: boolean;
+  /** The state that the next session check gives. */
+  state: StorageState | null;
+  frame(data: string): void;
+  navigate(): void;
+}
+
+let pages: FakePage[];
+
+function fakePage(): FakePage {
+  let onFrame: (frame: { data: string; sessionId: number }) => void = () => {};
+  let onNavigate: () => void = () => {};
+  let next = 1;
+  const page: FakePage = {
+    calls: [],
+    closed: false,
+    state: null,
+    async send(method, params) {
+      if (page.closed) throw new Error('Target page, context or browser has been closed');
+      page.calls.push([method, params]);
+      return {};
+    },
+    onFrame: (listener) => {
+      onFrame = listener;
+    },
+    onNavigate: (listener) => {
+      onNavigate = listener;
+    },
+    loggedIn: async () => page.state,
+    async close() {
+      page.closed = true;
+    },
+    frame: (data) => onFrame({ data, sessionId: next++ }),
+    navigate: () => onNavigate(),
+  };
+  return page;
+}
+
+const driver: BrowserDriver = {
+  check: async () => null,
+  openLoginView: async () => {
+    const page = fakePage();
+    pages.push(page);
+    return page;
+  },
+};
+
+beforeAll(async () => {
+  h = await newServerHarness();
+  for (const statement of (browserMigrations[0] as SqlMigration).sql) await h.pg.query(statement);
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await server?.fastify.close();
+  await h?.close();
+});
+
+async function startBrowser(settings: BrowserSettingsInput = {}): Promise<void> {
+  await browser?.close();
+  browser = createBrowser({
+    store: h.store,
+    logger: h.logger,
+    access: h.access,
+    declarations: [{ name: 'portal', adapter: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login', maxContexts: 1 }],
+    settings,
+    instanceId: 'test-instance',
+    out: (line) => h.lines.push(JSON.parse(line) as Record<string, unknown>),
+  });
+  browser.drivers.set('portal', driver);
+  await browser.start();
+  await server?.fastify.close();
+  server = h.serverWith({ browser: browser.connections });
+  await server.fastify.listen({ port: 0, host: '127.0.0.1' });
+  base = `ws://127.0.0.1:${(server.fastify.server.address() as AddressInfo).port}`;
+}
+
+beforeEach(async () => {
+  await browser?.close();
+  pages = [];
+  await h.pg.query('delete from browser_leases');
+  await h.pg.query('delete from browser_connections');
+  await h.pg.query("delete from logs where kind = 'admin'");
+  await startBrowser();
+});
+
+const session = (accountId: AccountId): Caller => ({ accountId, accountKind: 'person', via: { kind: 'session' } });
+
+/** A WebSocket client of the login view, with each text message and each frame that it got. */
+interface Client {
+  ws: WebSocket;
+  messages: LoginViewMessage[];
+  frames: Buffer[];
+  closed: Promise<void>;
+}
+
+/** Opens the WebSocket on the listening server, as a browser does, and waits for the open or the close. */
+async function open(cookie: string, query = '?width=800&height=600'): Promise<Client> {
+  const messages: LoginViewMessage[] = [];
+  const frames: Buffer[] = [];
+  // The WebSocket of Node.js takes headers, so the test sends the cookie and the Origin of the console.
+  const ws = new WebSocket(`${base}/v1/browser-connections/portal/login-view${query}`, { headers: { cookie, origin: PUBLIC_URL } } as unknown as string[]);
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = (message: MessageEvent) => {
+    if (typeof message.data === 'string') messages.push(JSON.parse(message.data) as LoginViewMessage);
+    else frames.push(Buffer.from(message.data as ArrayBuffer));
+  };
+  const closed = new Promise<void>((done) => ws.addEventListener('close', () => done()));
+  await new Promise<void>((done) => {
+    ws.addEventListener('open', () => done());
+    void closed.then(done);
+  });
+  return { ws, messages, frames, closed };
+}
+
+/** The HTTP status of an upgrade that the server refuses. */
+async function refused(cookie: string, origin: string): Promise<string> {
+  return server!.fastify
+    .injectWS('/v1/browser-connections/portal/login-view', { headers: { cookie, origin } })
+    .then(
+      (ws) => {
+        ws.terminate();
+        return 'opened';
+      },
+      (error: Error) => error.message,
+    );
+}
+
+async function setOwner(owner: AccountId): Promise<void> {
+  await browser.connections.setOwner(session(h.alice.id), 'portal', owner);
+}
+
+/** The admin entries of the login view, oldest first. */
+async function viewEntries(): Promise<Array<Record<string, unknown>>> {
+  const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
+  return logs.items
+    .map((item) => item.meta ?? {})
+    .filter((meta) => meta['action'] === 'browser.login-view')
+    .reverse();
+}
+
+async function liveLeases(): Promise<number> {
+  return Number((await h.pg.query<{ n: string }>(`select count(*) as n from browser_leases`)).rows[0]!.n);
+}
+
+describe('the login view WebSocket', () => {
+  it('acceptance 51: a member who is not the owner, and a page on a different origin, get 403', async () => {
+    expect(await refused(h.bob.cookie, PUBLIC_URL)).toBe('Unexpected server response: 403');
+    await setOwner(h.bob.id);
+    expect(await refused(h.bob.cookie, 'https://evil.example')).toBe('Unexpected server response: 403');
+    expect(await refused(h.bob.cookie, '')).toBe('Unexpected server response: 403');
+    expect(await refused('', PUBLIC_URL)).toBe('Unexpected server response: 401');
+    expect(pages).toHaveLength(0);
+    // The owner from the console origin gets the view.
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]).toEqual({ type: 'ready', width: 800, height: 600 });
+    client.ws.close();
+    await client.closed;
+  });
+
+  it('relays each frame and each input event, and keeps the viewport within 1280 x 720', async () => {
+    const client = await open(h.alice.cookie, '?width=4000&height=100');
+    await expect.poll(() => client.messages[0]).toEqual({ type: 'ready', width: 1280, height: 240 });
+    const page = pages[0]!;
+    expect(page.calls[0]).toEqual(['Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: 1280, maxHeight: 240 }]);
+    page.frame(Buffer.from('jpeg-1').toString('base64'));
+    await expect.poll(() => client.frames.map(String)).toEqual(['jpeg-1']);
+    expect(page.calls).toContainEqual(['Page.screencastFrameAck', { sessionId: 1 }]);
+
+    const send = (event: unknown) => client.ws.send(JSON.stringify(event));
+    send({ type: 'key', key: 'a', code: 'KeyA', keyCode: 65, text: 'a', modifiers: 0 });
+    send({ type: 'key', key: 'Tab', code: 'Tab', keyCode: 9, text: '', modifiers: 8 });
+    send({ type: 'text', text: '안녕하세요' });
+    send({ type: 'mousedown', x: 10, y: 20, button: 0, buttons: 1, clickCount: 2, modifiers: 0 });
+    send({ type: 'mousemove', x: 11, y: 21, button: 0, buttons: 1, clickCount: 0, modifiers: 0 });
+    send({ type: 'wheel', x: 11, y: 21, deltaX: 0, deltaY: 120, modifiers: 0 });
+    // A message that is not an input event changes nothing.
+    send({ type: 'eval', code: 'alert(1)' });
+    client.ws.send('not json');
+    await expect.poll(() => page.calls.filter(([method]) => method.startsWith('Input.')).length).toBe(8);
+    expect(page.calls.filter(([method]) => method.startsWith('Input.'))).toEqual([
+      ['Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 0, text: 'a' }],
+      ['Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 0 }],
+      ['Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 }],
+      ['Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 }],
+      ['Input.insertText', { text: '안녕하세요' }],
+      ['Input.dispatchMouseEvent', { type: 'mousePressed', x: 10, y: 20, modifiers: 0, button: 'left', buttons: 1, clickCount: 2 }],
+      ['Input.dispatchMouseEvent', { type: 'mouseMoved', x: 11, y: 21, modifiers: 0, button: 'left', buttons: 1, clickCount: 0 }],
+      ['Input.dispatchMouseEvent', { type: 'mouseWheel', x: 11, y: 21, deltaX: 0, deltaY: 120, modifiers: 0 }],
+    ]);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it('acceptance 52: a second person gets busy; after the cancel, nothing is saved and no context stays open', async () => {
+    await setOwner(h.bob.id);
+    const first = await open(h.bob.cookie);
+    await expect.poll(() => first.messages[0]?.type).toBe('ready');
+    const second = await open(h.alice.cookie);
+    await second.closed;
+    expect(second.messages).toEqual([{ type: 'busy', by: 'Bob' }]);
+    expect(pages).toHaveLength(1);
+
+    first.ws.close();
+    await first.closed;
+    await expect.poll(() => pages[0]!.closed).toBe(true);
+    await expect.poll(liveLeases).toBe(0);
+    const row = await browser.connections.get(session(h.alice.id), 'portal');
+    expect(row).toMatchObject({ status: 'needs-login', session: null });
+    await expect.poll(viewEntries).toEqual([
+      expect.objectContaining({ event: 'start', target: 'portal' }),
+      expect.objectContaining({ event: 'end', result: 'cancelled' }),
+    ]);
+    // After the cancel, the second person can open the view.
+    const third = await open(h.alice.cookie);
+    await expect.poll(() => third.messages[0]?.type).toBe('ready');
+    third.ws.close();
+    await third.closed;
+  });
+
+  it('a new view of the same person replaces the old one, for example after a reload of the page', async () => {
+    const first = await open(h.alice.cookie);
+    await expect.poll(() => first.messages[0]?.type).toBe('ready');
+    const second = await open(h.alice.cookie);
+    await expect.poll(() => second.messages[0]?.type).toBe('ready');
+    await first.closed;
+    expect(first.messages.at(-1)).toEqual({ type: 'closed', reason: 'cancelled' });
+    expect(pages.map((page) => page.closed)).toEqual([true, false]);
+    second.ws.close();
+    await second.closed;
+  });
+
+  it('saves the session after a passed check, then sends saved and closes the context', async () => {
+    await setOwner(h.bob.id);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    const page = pages[0]!;
+    page.state = sessionWith('after-login');
+    page.navigate();
+    await client.closed;
+    expect(client.messages.at(-1)).toEqual({ type: 'saved' });
+    expect(page.closed).toBe(true);
+    expect(await liveLeases()).toBe(0);
+    expect(await browser.connections.get(session(h.bob.id), 'portal')).toMatchObject({ status: 'active', session: { updatedBy: h.bob.id } });
+    expect(JSON.stringify((await browser.sessions.read('portal')).state)).toContain('after-login');
+    const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
+    expect(logs.items.find((item) => item.meta?.['action'] === 'browser.session-saved')?.meta).toMatchObject({ via: 'login-view' });
+    expect((await viewEntries()).map((meta) => meta['result'] ?? meta['event'])).toEqual(['start', 'saved']);
+  });
+
+  it('ends at browser.loginViewTimeout and saves nothing', async () => {
+    await startBrowser({ loginViewTimeout: '1s' });
+    const client = await open(h.alice.cookie);
+    await client.closed;
+    expect(client.messages).toEqual([{ type: 'ready', width: 800, height: 600 }, { type: 'closed', reason: 'timeout' }]);
+    expect(pages[0]!.closed).toBe(true);
+    expect(await liveLeases()).toBe(0);
+    expect((await viewEntries()).map((meta) => meta['result'] ?? meta['event'])).toEqual(['start', 'timeout']);
+  });
+
+  it('closes each open view when the browser module closes', async () => {
+    const client = await open(h.alice.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    await browser.close();
+    await client.closed;
+    expect(client.messages.at(-1)).toEqual({ type: 'closed', reason: 'cancelled' });
+    expect(pages[0]!.closed).toBe(true);
+    expect(await liveLeases()).toBe(0);
+  });
+
+  it('acceptance 53: no log entry, output line or reply holds a frame, a key or the session', async () => {
+    await setOwner(h.bob.id);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    const page = pages[0]!;
+    page.frame(Buffer.from(`frame-${MARKER}`).toString('base64'));
+    client.ws.send(JSON.stringify({ type: 'text', text: `key-${MARKER}` }));
+    await expect.poll(() => page.calls.some(([method]) => method === 'Input.insertText')).toBe(true);
+    page.state = sessionWith(MARKER);
+    page.navigate();
+    await client.closed;
+    expect(JSON.stringify(client.messages)).not.toContain(MARKER);
+    await h.logger.flush();
+    const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
+    expect(JSON.stringify(logs.items)).not.toContain(MARKER);
+    expect(JSON.stringify(logs.items)).not.toContain(Buffer.from(`frame-${MARKER}`).toString('base64'));
+    expect(JSON.stringify(h.lines)).not.toContain(MARKER);
+    const reply = await server!.fastify.inject({ method: 'GET', url: '/v1/browser-connections/portal', headers: { cookie: h.bob.cookie } });
+    expect(reply.body).not.toContain(MARKER);
+  });
+});

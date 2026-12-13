@@ -19,15 +19,39 @@ export interface DataKeysTable {
   master_key_ref: string;
   created_at: CreatedAt;
   retired_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Set when `zelkova keys reset` marks the data key lost. Nobody can unwrap it again. */
+  lost_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
+/**
+ * The values of the `database` secret store, and of v0.8.0. The table stays (#712). The
+ * upgrade hook of the store, `SecretStore.delete`, `zelkova secrets export` and
+ * `zelkova secrets purge` use it with each store.
+ */
 export interface SecretsTable {
   name: string;
-  kind: SecretKind;
+  kind: SecretKind | 'internal';
   value_enc: Buffer;
   created_at: CreatedAt;
   updated_at: ColumnType<Date, Date, Date>;
   updated_by: string;
+}
+
+export interface SecretRefsTable {
+  name: string;
+  kind: SecretKind;
+  /** The reference in the secret store, never a value. */
+  ref: string;
+  created_at: CreatedAt;
+  updated_at: ColumnType<Date, Date, Date>;
+  updated_by: string;
+}
+
+export interface InternalKeysTable {
+  name: string;
+  /** 32 random bytes as base64, encrypted with the data keys. */
+  key_enc: Buffer;
+  created_at: CreatedAt;
 }
 
 /**
@@ -42,6 +66,8 @@ export interface Database {
   schema_migrations: SchemaMigrationsTable;
   data_keys: DataKeysTable;
   secrets: SecretsTable;
+  secret_refs: SecretRefsTable;
+  internal_keys: InternalKeysTable;
 }
 
 /** A transaction on the system store. */

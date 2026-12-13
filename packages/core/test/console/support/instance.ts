@@ -5,27 +5,41 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { build } from 'vite';
+import { z } from 'zod';
 
-import { createIdGenerator, systemClock } from '../../../src/contracts/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { ConfigurableModel, ModelConfig, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
+
+import { putSecret } from '../../support/secrets.js';
+import { ZelkovaError, createIdGenerator, systemClock } from '../../../src/contracts/index.js';
 import type { AccountId, RunId, WaitId } from '../../../src/contracts/index.js';
-import { createAccess, defineRoles } from '../../../src/access/index.js';
-import type { RunningAccess } from '../../../src/access/index.js';
+import { accessContribution, createAccess, defineRoles } from '../../../src/access/index.js';
+import { browserContribution, createBrowser } from '../../../src/browser/index.js';
+import type { BrowserDeclaration, RunningBrowser } from '../../../src/browser/index.js';
+import { DataContext, Operation, createData, defineAdapters, defineContexts } from '../../../src/data/index.js';
+import { createTools, defineTools, fromOperation } from '../../../src/tools/index.js';
+import type { ConnectionBinding, RunningAccess } from '../../../src/access/index.js';
 import { createIdentity, identityContribution } from '../../../src/identity/index.js';
 import type { IdentityModule } from '../../../src/identity/index.js';
+import { createLlm, llmContribution } from '../../../src/llm/index.js';
+import type { RunningLlm } from '../../../src/llm/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
-import { createRuntime, defineWorkflows, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
+import { createRuntime, defineWorkflows, runHooks, runStarters, runtimeContribution, stepEncContext } from '../../../src/runtime/index.js';
 import type { QueuedRun, RunningRuntime } from '../../../src/runtime/index.js';
 import { createWaitStore } from '../../../src/runtime/waits.js';
+import { reloginQuestion, loginViewUrl } from '../../../src/runtime/relogins.js';
 import { createScheduler, schedulerContribution } from '../../../src/scheduler/index.js';
 import type { RunningScheduler } from '../../../src/scheduler/index.js';
 import { createServer } from '../../../src/server/index.js';
 import type { RunningServer } from '../../../src/server/index.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
-import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store/index.js';
+import type { Database, OpenSystemStore, SecretKind, StoreOptions } from '../../../src/store/index.js';
 
 // The testing module owns the PGlite connection. The tests import its source file
 // by a relative path.
@@ -36,6 +50,8 @@ import type { TestExecutor } from '../../runtime/support/harness.js';
 import { Payroll, WeeklyDigest } from '../../server/support/harness.js';
 import { newPglite, pgliteConnection } from '../../../src/testing/pglite.js';
 import { noCrypto } from '../../store/support/harness.js';
+import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, startFakeOidcProvider } from '../../identity/support/oidc.js';
+import type { FakeOidcProvider } from '../../identity/support/oidc.js';
 import { testClientMetadataTransport } from '../../../src/testing/oauth.js';
 import type { ClientMetadataDocument } from '../../../src/testing/oauth.js';
 import { APPROVE_PERMISSION, MonthlySalesReport, TeamDigest } from './workflows.js';
@@ -101,6 +117,64 @@ const OAUTH_DOCUMENTS: ClientMetadataDocument[] = (Object.keys(OAUTH_CLIENTS) as
   token_endpoint_auth_method: 'none',
 }));
 
+/**
+ * The browser connections of the instance, for the Connections page. No browser adapter
+ * runs, so the tests set each status through the browser module. A fake driver passes
+ * the session check of each upload.
+ */
+export const BROWSER_CONNECTIONS: BrowserDeclaration[] = [
+  { name: 'crm-web', adapter: 'crm-site', origins: ['https://crm.example.test'], loginUrl: 'https://crm.example.test/', maxContexts: 1 },
+  { name: 'portal', adapter: 'portal-site', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login', maxContexts: 1 },
+];
+
+/** A model adapter that opens. The tests call no model. */
+@ModelAdapterKind({ kind: 'anthropic' })
+class OpenModel {
+  declare static configure: ConfigurableModel<ModelConfig>['configure'];
+  readonly capabilities = { tools: true, structuredOutput: true, contextTokens: 1_000 };
+  constructor(readonly config: ModelConfig) {}
+  async open(): Promise<void> {}
+  async close(): Promise<void> {}
+  async complete(): Promise<ModelResponse> {
+    throw new Error('The console tests call no model.');
+  }
+}
+
+/** A model adapter that does not open, so its model is unavailable. */
+@ModelAdapterKind({ kind: 'openai' })
+class DownModel extends OpenModel {
+  override async open(): Promise<void> {
+    throw new ZelkovaError('source_unavailable', 'The vendor does not answer.');
+  }
+}
+
+/**
+ * The models of the instance, for the Adapters page and the Models page. `default` has a
+ * price and opens. `fast` does not open. No administrator allowed either model yet.
+ */
+const MODELS = {
+  default: OpenModel.configure({ price: { inputPerMTok: 3, outputPerMTok: 15 } }),
+  fast: DownModel.configure({}),
+};
+
+/** A data context that only the model `default` may read, for the Data contexts page. */
+@DataContext('crm', { restricted: { models: ['default'] } })
+class CrmContext {
+  @Operation({ input: z.object({ email: z.string() }), permissions: ['crm:read'] })
+  async customerByEmail(input: { email: string }) {
+    return { email: input.email };
+  }
+}
+
+/** A data context without a restriction. A failed source gives a partial result. */
+@DataContext('archive')
+class ArchiveContext {
+  @Operation({ input: z.object({}), permissions: ['archive:read'], onSourceFailure: 'partial' })
+  async files() {
+    return [];
+  }
+}
+
 // The directory of the console app: its `index.html` and its `vite.config.ts`.
 const consoleDir = fileURLToPath(new URL('../../../console/', import.meta.url));
 
@@ -112,13 +186,27 @@ export interface Person {
   inviteToken: string;
 }
 
+/** The value of the CRM password in the secret store when the instance starts. */
+export const CRM_PASSWORD = 'crm-password-1';
+
 export interface Instance {
   /** The public URL, for example `http://localhost:41234`. */
   url: string;
   pg: PGlite;
+  /**
+   * The fake secret store. A reference is a key of its map, for example `vault/connection.crm-db`.
+   * An instance with the `database` store does not use it.
+   */
+  secretStore: FakeSecretStore;
+  /** Runs an operation of the adapter `crm-db` as Alice, and returns the credential that its open instance uses. */
+  crmCredential(): Promise<string | null>;
   identity: IdentityModule;
   server: RunningServer;
+  /** The fake sign-in of each chat service of `identity.linkProviders`. */
+  oidc: FakeOidcProvider;
   executor: TestExecutor;
+  /** The browser module with `BROWSER_CONNECTIONS`. */
+  browser: RunningBrowser;
   /** The scheduler. Its tick comes once an hour, so no tick fires during the tests. */
   scheduler: RunningScheduler;
   /** The owner Alice, with the role `reporter`. She accepted her invitation. */
@@ -137,6 +225,8 @@ export interface Instance {
   succeed(id: RunId | string, result: unknown): Promise<void>;
   /** Opens a wait on a running run. The run moves to `waiting`. Returns the ID of the wait. */
   openWait(id: RunId | string, wait: TestWait): Promise<WaitId>;
+  /** Opens a re-login wait of the connection on a running run, with the rule of the browser module. */
+  openRelogin(id: RunId | string, connection: string): Promise<WaitId>;
   /**
    * Does what the workflow does when it wakes after an answer: closes the wait, and
    * moves the run from `waiting` back to `running`.
@@ -186,16 +276,37 @@ async function freePort(): Promise<number> {
  * the logger, identity, access management, the runtime with a test executor, and the
  * web server with the console files in `consoleRoot`. The test executor runs nothing
  * by itself. A test moves each run with `start` and `succeed`.
+ *
+ * `identity.requireMfaForAdmins` is off unless `options` turns it on. The option
+ * `secretStore: 'database'` gives the `database` secret store in place of the fake store.
+ * The instance then puts each value of the start in that store.
  */
-export async function startInstance(consoleRoot: string): Promise<Instance> {
+export async function startInstance(consoleRoot: string, options: { requireMfaForAdmins?: boolean; secretStore?: 'database' } = {}): Promise<Instance> {
   const port = await freePort();
   const url = `http://localhost:${port}`;
 
   const pg = await newPglite();
-  const contributions = [loggerContribution, identityContribution, runtimeContribution, schedulerContribution];
+  // Two connections for the Adapters page and the Secrets page. The secret of `files` does not exist, so it is unavailable.
+  const bindings: ConnectionBinding[] = [
+    { adapter: 'crm-db', kind: 'postgres', secret: 'connection.crm-db', open: async (credential) => ({ credential }), close: async () => {} },
+    { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
+    // A browser adapter, so that the Adapters page links it to its connection.
+    { adapter: 'portal-site', kind: 'browser', secret: null, open: async () => ({}), close: async () => {} },
+  ];
+  const contributions = [
+    loggerContribution,
+    identityContribution,
+    runtimeContribution,
+    schedulerContribution,
+    llmContribution(MODELS),
+    accessContribution(bindings),
+    browserContribution,
+  ];
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore: options.secretStore ?? secretStore,
     contributions,
     nodeEnv: 'test',
     out: () => {},
@@ -209,10 +320,22 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   const store: OpenSystemStore = await openSystemStore(storeOptions);
   const logger: RunningLogger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
+  const oidc = await startFakeOidcProvider();
   const identity = await createIdentity({
     store,
     logger,
-    settings: { publicUrl: url },
+    settings: {
+      publicUrl: url,
+      // Most tests sign the owner in with a password. The tests of the factor rule turn it on.
+      requireMfaForAdmins: options.requireMfaForAdmins ?? false,
+      // The fake provider answers for each chat service.
+      linkProviders: (['slack', 'discord', 'oidc'] as const).map((provider) => ({
+        provider,
+        issuer: oidc.issuer,
+        clientId: FAKE_CLIENT_ID,
+        clientSecret: `identity.link.${provider}`,
+      })),
+    },
     clientMetadataFetch: testClientMetadataTransport(OAUTH_DOCUMENTS),
   });
   const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, Payroll, TeamDigest], { out: () => {} });
@@ -222,15 +345,22 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     identity: identity.roles,
     logger,
     secrets: store.secrets,
-    // Two connections for the Adapters page. The secret of `files` does not exist, so it is unavailable.
-    bindings: [
-      { adapter: 'crm-db', kind: 'postgres', secret: null, open: async () => ({}), close: async () => {} },
-      { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
-    ],
+    bindings,
     out: () => {},
   });
   // The admin methods of identity, for the People page, check each permission through access management.
   identity.attachAccess(access);
+  const browser = createBrowser({ store, logger, access, declarations: BROWSER_CONNECTIONS, instanceId: 'console-test', out: () => {} });
+  // No browser worker runs. A fake driver passes the session check of each upload (#412).
+  for (const { name } of BROWSER_CONNECTIONS) {
+    browser.drivers.set(name, {
+      check: async (state) => state,
+      openLoginView: async () => {
+        throw new Error('The console tests open no login view.');
+      },
+    });
+  }
+  await browser.start();
   const test = testExecutor();
   const runtime: RunningRuntime = await createRuntime({
     store,
@@ -239,8 +369,11 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     access,
     workflows,
     executor: test.factory,
+    publicUrl: url,
+    reloginRule: browser.reloginRule,
     out: () => {},
   });
+  browser.useRelogins(runtime.relogins);
   logger.attachReader({ access, runStarters: (ids) => runStarters(store, ids) });
   const executor = test.executor();
   const scheduler = createScheduler({
@@ -254,6 +387,26 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   });
   identity.on('account.suspended', (accountId) => void scheduler.pauseSchedulesOf(accountId));
 
+  const llm: RunningLlm = await createLlm({
+    models: MODELS,
+    secrets: store.secrets,
+    store,
+    access,
+    workflows: new Set(workflows.all().map((workflow) => workflow.name)),
+    logger,
+    out: () => {},
+  });
+
+  // The tools module, for the Data contexts page. The tests call no tool.
+  const contexts = defineContexts([CrmContext, ArchiveContext], { adapters: defineAdapters({}), models: Object.keys(MODELS) });
+  const tools = createTools({
+    tools: defineTools([fromOperation('crm.customerByEmail', { name: 'lookup_customer', description: 'Find a customer by email address' })], { contexts }),
+    data: createData({ contexts, access }),
+    access,
+    hooks: runHooks,
+    logger,
+  });
+
   const server = createServer({
     identity,
     access,
@@ -261,16 +414,11 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     runs: runtime.runs,
     logger,
     store,
-    // Two models for the Adapters page. The key of `fast` did not read, so it is unavailable.
-    llm: {
-      models: async () => [
-        { name: 'default', kind: 'anthropic', allowed: true, available: true, lastErrorCode: null, lastErrorAt: null, capabilities: null, price: null },
-        { name: 'fast', kind: 'openai', allowed: true, available: false, lastErrorCode: 'source_unavailable', lastErrorAt: '2026-12-05T01:00:00.000Z', capabilities: null, price: null },
-      ],
-      admin: { setAllowed: async () => {} },
-    },
+    llm,
+    tools,
     settings: { publicUrl: url, port },
     schedules: scheduler.admin,
+    browser: browser.connections,
     console: { title: CONSOLE_TITLE, links: CONSOLE_LINKS },
     contributions,
     consoleRoot,
@@ -316,6 +464,20 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [id, alice.id]);
   }
   await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'approver', $2)`, [bob.id, alice.id]);
+  const seedSecret = async (name: string, kind: SecretKind, value: string): Promise<void> =>
+    options.secretStore === 'database'
+      ? store.secrets.put(name, kind, { value }, alice.id)
+      : putSecret({ store, secretStore }, name, kind, value, alice.id);
+  for (const provider of ['slack', 'discord', 'oidc']) {
+    await seedSecret(`identity.link.${provider}`, 'adapter', FAKE_CLIENT_SECRET);
+  }
+  // The put of the CRM password opens `crm-db`, with no restart. The tests start after it opens.
+  await seedSecret('connection.crm-db', 'connection', CRM_PASSWORD);
+  for (let attempt = 0; access.connections().find((c) => c.adapter === 'crm-db')?.status !== 'available'; attempt += 1) {
+    if (attempt === 100) throw new Error('The adapter crm-db did not open.');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const aliceCaller = { accountId: alice.id, accountKind: 'person', via: { kind: 'session' } } as const;
 
   const queued = (id: RunId | string): QueuedRun => {
     const run = executor.enqueued.find((item) => item.runId === id);
@@ -329,9 +491,16 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
   return {
     url,
     pg,
+    secretStore,
+    crmCredential() {
+      const crmFind = { context: 'crm', operation: 'customerByEmail', requires: [], adapters: ['crm-db'] };
+      return access.scope(() => access.operation(aliceCaller, crmFind, async (adapters) => adapters.get<{ credential: string | null }>('crm-db').credential));
+    },
     identity,
     server,
+    oidc,
     executor,
+    browser,
     scheduler,
     alice,
     bob,
@@ -356,6 +525,20 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
         answerableBy: { permission: (wait.permission ?? APPROVE_PERMISSION) as `${string}:${string}`, excludeStarter: true },
       });
     },
+    async openRelogin(id, connection) {
+      const opened = await waits.openRelogin(
+        {
+          id: ids('wait'),
+          runId: queued(id).runId,
+          name: `relogin:${connection}:1`,
+          question: reloginQuestion(connection, loginViewUrl(url, connection)),
+          answerSchema: { type: 'object', additionalProperties: false },
+        },
+        async (tx) => (await browser.reloginRule(connection, null, tx)) ?? null,
+      );
+      if (opened === null || opened === 'retry') throw new Error(`The browser module opened no re-login wait for ${connection}.`);
+      return opened;
+    },
     async resume(id, waitId) {
       const run = queued(id);
       const retentionMs = executor.host.workflows.get(run.workflow)?.retentionMs ?? executor.host.settings.defaultRetentionMs;
@@ -366,12 +549,15 @@ export async function startInstance(consoleRoot: string): Promise<Instance> {
     },
     async close() {
       await server.close();
+      await llm.close();
       await scheduler.close();
       await runtime.close();
+      await browser.close();
       await access.close();
       await logger.close();
       await store.close();
       await pg.close();
+      await oidc.close();
     },
   };
 }

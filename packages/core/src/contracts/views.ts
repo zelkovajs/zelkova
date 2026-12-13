@@ -18,12 +18,26 @@ export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed
 export interface RunView {
   id: RunId; workflow: string; workflowVersion: number; status: RunStatus;
   trigger: Trigger;
+  accountId?: AccountId;                              // #708: the starter; only in GET /v1/runs?all=true and ?account=<id>
   createdAt: Timestamp; startedAt: Timestamp | null; finishedAt: Timestamp | null;
   result?: unknown;                                   // only for the starter and zelkova:runs-all
   error?: { code: ErrorCode; step: string | null; message: string };
   cancelReason?: string;
+  lost?: ('result' | 'error.message' | 'wait.question')[]; // #683, #710: each field whose value a lost data key encrypted; absent when nothing is lost
+  restrictedModels: readonly string[] | null;         // milestone 5: runs.restricted_models; null before a restricted read
+  restrictedContexts: readonly RestrictedContextRead[] | null; // milestone 5: runs.restricted_contexts; null before a restricted read
   wait?: { id: WaitId; name: string; question: string; answerSchema: object;
-           timeoutAt: Timestamp | null; mayAnswer: boolean };
+           timeoutAt: Timestamp | null; mayAnswer: boolean;
+           relogin?: { connection: string; loginViewUrl: string } }; // milestone 7: a re-login wait; the console shows a link, not a form
+}
+
+/**
+ * A restricted data context that a run read, and the models that the run may use after
+ * that read. A run records each context once, at its first read.
+ */
+export interface RestrictedContextRead {
+  name: string;
+  models: readonly string[];
 }
 
 /** One page of runs: the body of `GET /v1/runs`. `next` is absent on the last page. */
@@ -55,6 +69,8 @@ export interface StepView {
   result?: unknown;
   /** The error code of the last attempt of a step that failed or retries. */
   errorCode?: ErrorCode;
+  /** #710: `['result']` if a lost data key encrypted the result. The view then has no `result`. Absent when nothing is lost. */
+  lost?: 'result'[];
 }
 
 /** The steps of a run in the order of their first attempt: the body of `GET /v1/runs/{id}/steps`. */
@@ -110,7 +126,7 @@ export interface ClientGrantList {
 }
 
 /**
- * A registered user adapter, such as a Slack bot. Identity owns it. No response holds
+ * A registered chat service adapter, such as a Slack bot. Identity owns it. No response holds
  * its credential after the response of the registration or the rotation.
  */
 export interface AdapterRegistration {
@@ -153,6 +169,39 @@ export interface LinkedIdentityList {
   items: LinkedIdentity[];
 }
 
+/** An account that a block names, in `LinkBlock`. */
+export type LinkBlockAccount = Pick<Account, 'id' | 'displayName' | 'email'>;
+
+/**
+ * A chat account that the link by email does not link, because a person or an
+ * administrator removed its link. Identity owns it. `displayName` is the name of the
+ * chat account. `account` is the account of the removed link. Both are `null` for a
+ * block from before the migration of issue #510. `displayName` is also `null` when the
+ * link had no name.
+ */
+export interface LinkBlock {
+  provider: string; tenant: string; externalId: string;
+  displayName: string | null;
+  account: LinkBlockAccount | null;
+  blockedBy: LinkBlockAccount;
+  createdAt: Timestamp;
+}
+
+/** One page of blocks, the newest first: the body of `GET /v1/admin/link-blocks`. `next` is absent on the last page. */
+export interface LinkBlockPage {
+  items: LinkBlock[];
+  next?: string;
+}
+
+/**
+ * The body of `POST /v1/me/links`: the URL of the sign-in page of the chat service. The
+ * console opens it. The sign-in returns to `<publicUrl>/account/link-callback`.
+ */
+export interface LinkStart {
+  url: string;
+  expiresAt: Timestamp;
+}
+
 /** The body of `GET /v1/me/link-challenges/{token}`: the chat account that the link page names. */
 export interface LinkChallenge {
   provider: string;
@@ -167,6 +216,103 @@ export interface LinkChallenge {
 export interface LinkCode {
   code: string;
   expiresAt: Timestamp;
+}
+
+/**
+ * One secret in `GET /v1/admin/secrets`, without its value. The system store owns it.
+ * `ref` is the reference in the secret store. A reference is not a secret.
+ */
+export interface SecretView {
+  name: string;
+  kind: 'connection' | 'model' | 'adapter';
+  /** The reference in the secret store. For the `database` store, it is the name of the secret. */
+  ref: string;
+  /** The modules that use the secret, for example `adapter:crm-db`. */
+  usedBy: string[];
+  updatedAt: Timestamp;
+  updatedBy: AccountId;
+  /** True if this instance holds a value for the name. */
+  hasValue: boolean;
+  /**
+   * The last read on this instance. `code` is `null` after a good read. `reason` is
+   * `details.reason` of a failed read, for example `data_key_lost`, else `null`.
+   */
+  lastRead: { at: Timestamp; code: ErrorCode | null; reason: string | null } | null;
+}
+
+/** The ID of the secret store adapter and the result of its last call. `none` for a store with no adapter. */
+export interface SecretStoreView {
+  id: string;
+  state: 'ok' | 'unavailable' | 'unknown';
+  code: ErrorCode | null;
+  at: Timestamp | null;
+}
+
+/** The body of `GET /v1/admin/secrets`. */
+export interface SecretList {
+  items: SecretView[];
+  store: SecretStoreView;
+}
+
+/** The body of `POST /v1/admin/secrets/reload`: the names whose value changed on this instance. */
+export interface SecretReload {
+  changed: string[];
+}
+
+/** The `health()` of the logger. The logger owns it. */
+export interface LoggerHealth {
+  status: 'ok' | 'degraded';
+  buffered: number;
+  droppedLast5m: number;
+  /** The last failed batch insert. A later batch insert that succeeds sets it back to `null`. */
+  lastWriteError: LoggerWriteError | null;
+}
+
+/** A failed batch insert of best-effort entries. The logger owns it. */
+export interface LoggerWriteError {
+  /** The time of the failure, from the clock of the logger. */
+  at: Timestamp;
+  /** The error code or the error name. The message can hold organization data, so health omits it. */
+  error: string;
+}
+
+/**
+ * One row of the `instances` table, in `runs.stats()`. The runtime owns it. `state` is
+ * `stopped` after a clean shutdown, and `lost` when the instance has no heartbeat for
+ * `runtime.instanceTimeout`.
+ */
+export interface InstanceView {
+  id: string;
+  host: string;
+  version: string;
+  startedAt: Timestamp;
+  lastSeenAt: Timestamp;
+  /** The runs that the instance executed at its last heartbeat. */
+  running: number;
+  state: 'live' | 'lost' | 'stopped';
+  /** The logger health at the last heartbeat, or `null` if the row holds none. */
+  logger: LoggerHealth | null;
+}
+
+/** The value of `runs.stats()`. The runtime owns it. */
+export interface RunStats {
+  byStatus: Record<RunStatus, number>;
+  /** The age of the oldest queued run in seconds, or `null` if no run is queued. */
+  oldestQueuedSeconds: number | null;
+  instances: InstanceView[];
+}
+
+/**
+ * The body of `GET /v1/admin/system`. The system store owns it. `masterKeyProvider` is
+ * the ID of the provider, for example `env` or `gcp-kms`, and never a key or a key
+ * reference. The body never holds a key, a key reference or a data key.
+ */
+export interface SystemInfo {
+  masterKeyProvider: string;
+  /** The last migration that the store applied, or `null` before the first one. */
+  lastMigration: { id: string; appliedAt: Timestamp } | null;
+  /** `runs.stats()`, or `null` if the caller does not hold `zelkova:runs-all`. */
+  stats: RunStats | null;
 }
 
 /**
@@ -201,6 +347,16 @@ export interface ConnectionList {
   models: ModelConnectionView[];
 }
 
+/**
+ * The body of `GET /v1/admin/contexts`: what `tools.describe()` returns. Each data
+ * context and each tool, in name order. The tools module owns it.
+ */
+export interface ToolsDescription {
+  contexts: Array<{ name: string; restrictedModels: readonly string[] | null; adapters: readonly string[];
+                    operations: Array<{ name: string; permissions: readonly Permission[]; effect: 'read' | 'write'; onSourceFailure: 'fail' | 'partial' }> }>;
+  tools: Array<{ name: string; description: string; effect: 'read' | 'action'; permissions: readonly Permission[]; repeatSafe: boolean }>;
+}
+
 /** The permissions of a caller and where they come from. Access management owns it. */
 export interface Explanation {
   permissions: Permission[];
@@ -223,7 +379,11 @@ export interface Me {
   account: Account;
   via: Caller['via']['kind'];
   access: Explanation;
-  console: { links: readonly ConsoleLink[] };
+  /**
+   * The settings of the console. `linkProviders` holds the chat services of
+   * `identity.linkProviders`. My account shows a button to link each one.
+   */
+  console: { links: readonly ConsoleLink[]; linkProviders: readonly string[] };
 }
 
 /**
@@ -235,9 +395,28 @@ export interface AdminAccount extends Account {
   unknownRoles: string[];
 }
 
+/** An account in `GET /v1/admin/accounts`: an `AdminAccount` with its second factors. */
+export interface ListedAdminAccount extends AdminAccount {
+  /** The second factors of a person. `null` for a service account. */
+  factors: AccountFactors | null;
+}
+
+/**
+ * The second factors of a person, as counts and flags only (SPECS.md, Identity, "The
+ * factors in the account list"). It holds no secret, no passkey ID and no TOTP data.
+ */
+export interface AccountFactors {
+  /** The count of the passkeys of the person. */
+  passkeys: number;
+  /** True after the first right TOTP code of the person. */
+  totp: boolean;
+  /** True if `identity.requireMfaForAdmins` is on and the person is an owner or an administrator. */
+  required: boolean;
+}
+
 /** One page of accounts: the body of `GET /v1/admin/accounts`. `next` is absent on the last page. */
 export interface AdminAccountPage {
-  items: AdminAccount[];
+  items: ListedAdminAccount[];
   next?: string;
 }
 
@@ -327,4 +506,30 @@ export interface ModelView {
 /** The body of `GET /v1/admin/models`: each registered model, in name order. */
 export interface ModelList {
   items: ModelView[];
+}
+
+/** What a budget limits: an account for a month, a workflow for a month, or one run of a workflow. */
+export type BudgetScope = 'account' | 'workflow' | 'run';
+
+/** One model budget. `target` is an account ID, a workflow name, or `*` for the default of the scope. */
+export interface Budget { scope: BudgetScope; target: string; limitUsd: number; updatedBy: AccountId; updatedAt: Timestamp }
+
+/** The body of `GET /v1/admin/budgets`: each budget, ordered by scope and target. */
+export interface BudgetList {
+  items: Budget[];
+}
+
+/** One group of the usage report. */
+export interface UsageRow {
+  key: string | null;                 // the account ID, the workflow name or the model name; null for chat calls by workflow
+  costUsd: number; inputTokens: number; outputTokens: number; cachedInputTokens: number;
+  calls: number;                      // each recorded adapter call, failed calls too
+  failedCalls: number;                // the calls with an error_code; they add no tokens and no cost
+}
+
+/** The body of `GET /v1/admin/usage`: the usage of one month, the highest cost first. */
+export interface UsageReport {
+  month: string;
+  groupBy: 'account' | 'workflow' | 'model';
+  items: UsageRow[];
 }

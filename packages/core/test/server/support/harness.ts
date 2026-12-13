@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
+import type { FakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 import type { PGlite } from '@electric-sql/pglite';
 import { Kysely } from 'kysely';
 import { z } from 'zod';
@@ -83,6 +85,8 @@ export class CrmReport {
 }
 
 export interface ServerHarness {
+  /** The secret store of the store. A test puts each value in it. */
+  secretStore: FakeSecretStore;
   pg: PGlite;
   store: OpenSystemStore;
   logger: RunningLogger;
@@ -92,6 +96,8 @@ export interface ServerHarness {
   executor: TestExecutor;
   server: RunningServer;
   contributions: StoreContribution[];
+  /** The options of `store`. A test opens a second store on the same database with them. */
+  storeOptions: StoreOptions;
   /** Each standard output line of the server, parsed. */
   lines: Record<string, unknown>[];
   /** The owner Alice, with the role `reporter`. */
@@ -117,9 +123,11 @@ export async function newServerHarness(): Promise<ServerHarness> {
   const pg = await newPglite();
   // The LLM contribution adds `model_settings`, for the tests of `/v1/admin/models`.
   const contributions = [loggerContribution, identityContribution, runtimeContribution, llmContribution({})];
+  const secretStore = fakeSecretStore();
   const storeOptions: StoreOptions = {
     connection: pgliteConnection(pg),
     masterKeyProvider: envMasterKeyProvider(randomBytes(32)),
+    secretStore,
     contributions,
     nodeEnv: 'test',
     out: () => {},
@@ -134,7 +142,13 @@ export async function newServerHarness(): Promise<ServerHarness> {
   const logger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
   // The in-process transport serves the client of the OAuth tests: `CLIENT_ID` of the identity tests.
-  const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL }, clientMetadataFetch: testTransport });
+  // The owners sign in with a password only, so the rule of a second factor is off.
+  const identity = await createIdentity({
+    store,
+    logger,
+    settings: { publicUrl: PUBLIC_URL, requireMfaForAdmins: false },
+    clientMetadataFetch: testTransport,
+  });
 
   const workflows = defineWorkflows([MonthlySalesReport, WeeklyDigest, CrmExport, Payroll, CrmReport], { out: () => {} });
   const access = await createAccess({
@@ -195,6 +209,8 @@ export async function newServerHarness(): Promise<ServerHarness> {
   return {
     pg,
     store,
+    storeOptions,
+    secretStore,
     logger,
     identity,
     access,

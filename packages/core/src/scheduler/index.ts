@@ -8,7 +8,7 @@ export {
   firingKey,
   schedulerContribution,
 } from './scheduler.js';
-export type { RunningScheduler, SchedulerAdmin, SchedulerOptions } from './scheduler.js';
+export type { ManagedSchedules, RunningScheduler, SchedulerAdmin, SchedulerOptions } from './scheduler.js';
 export { checkCron, instantOf, nextDue, wallOf } from './cron.js';
 export { SCHEDULER_SETTING_DEFAULTS, resolveSchedulerSettings } from './settings.js';
 export type { SchedulerSettings, SchedulerSettingsInput } from './settings.js';

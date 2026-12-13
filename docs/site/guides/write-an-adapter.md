@@ -4,7 +4,8 @@ An adapter connects Zelkova to an outside system. Zelkova ships adapters for
 PostgreSQL, REST APIs, a local file system, Google Drive and the Anthropic API. For a
 different system, write your own adapter. This guide shows how to write, test,
 register and publish one. [Read an HTTP API](./http-api.md) shows the adapter for a
-REST API.
+REST API. [Automate a website](./browser-adapter.md) shows the browser adapter for a
+website that has no API.
 
 Zelkova has three kinds of adapter:
 
@@ -14,7 +15,9 @@ Zelkova has three kinds of adapter:
 | Storage adapter | `FileAdapter` | `@StorageAdapter({ kind })` | `@zelkovajs/core/testing/storage` | `connection.<credentials>` |
 | Model adapter | `ModelAdapter` | `@ModelAdapterKind({ kind })` | `@zelkovajs/core/testing/model` | `model.<credentials>` |
 
-Import each interface and each decorator from `@zelkovajs/core/contracts`. A data
+Import each interface and each decorator from `@zelkovajs/adapter-kit/contracts`. An
+adapter does not import `@zelkovajs/core`. The conformance suites are in
+`@zelkovajs/core/testing`, so only the tests of an adapter use the core. A data
 context uses a data adapter. A file context uses a storage adapter. The LLM provider
 uses a model adapter.
 
@@ -67,15 +70,28 @@ If `open` fails, throw a `ZelkovaError` with the code `source_unavailable`. The
 instance still starts. The adapter is unavailable, and the instance prints a line for
 it.
 
+The startup of a data, storage or model adapter waits at most 5 seconds for `open`. If
+`open` takes more time, the instance starts without the adapter. The adapter is then
+unavailable until `open` ends, and the instance prints a warning line for it.
+
+After the `open` of a model adapter fails, the instance tries `open` again. It waits 1
+second before the first retry, and it doubles the wait up to 60 seconds. No retry starts
+while an `open` runs. So give `open` a time limit of its own. The shipped model adapters
+end `open` within 30 seconds.
+
 ## Errors
 
-An adapter throws only `ZelkovaError`, from `@zelkovajs/core/contracts`. The code of
+An adapter throws only `ZelkovaError`, from `@zelkovajs/adapter-kit/contracts`. The code of
 the error tells Zelkova what to do next. For example, a step retries
 `source_unavailable` and `rate_limited`, and it does not retry `invalid_input`.
+A step also does not retry a `timeout` from an adapter call, because the call already
+waited its full limit. An HTTP `408` reply is not a `timeout`: the server stopped the
+request early. So map it to `source_unavailable`, and the step retries it.
 
 | Situation in the system | Code | `details` |
 | --- | --- | --- |
 | The system cannot be reached, is overloaded or fails | `source_unavailable` | `reason`, for example `unreachable` |
+| The system answers HTTP `408` | `source_unavailable` | `reason: 'request_timeout'` |
 | The system rejects the credential | `source_unavailable` | `reason: 'credential_rejected'` |
 | The system limits the rate of calls | `rate_limited` | `retryAfter` in milliseconds, if the system gives it |
 | The record does not exist | `not_found` | |
@@ -261,6 +277,7 @@ abort stops a call.
 | `missing` | An operation that the adapter does not list, and an input |
 | `credential` | The credential that opens the adapter. Default `null` |
 | `rejectedCredential` | Optional. A credential that the system rejects |
+| `rejectedSession` | Optional, for a browser adapter. `{ make, call }`: a factory of an adapter whose session the site refuses, and a call. The call must fail with `credential_rejected` |
 | `invalidInput` | Optional. An input that fails the schema of `read`. By default, the suite tries a few values |
 | `slow` | Optional. A call that runs for some seconds. The suite aborts it |
 | `errors` | Optional. Calls that fail, and the code of each error |
@@ -301,18 +318,20 @@ The example implements it in
 
 ## Publish the adapter
 
-Publish the adapter as its own npm package. Give the package `@zelkovajs/core` as a
-peer dependency. The application then gives the adapter its own copy of Zelkova. A
-second copy of `@zelkovajs/core` breaks `ZelkovaError` checks and the decorators.
+Publish the adapter as its own npm package. Give the package `@zelkovajs/adapter-kit`
+as a peer dependency. The application lists the kit with the version of its
+`@zelkovajs/core`, and the core uses the same copy. A second copy of the kit breaks
+`ZelkovaError` checks and the decorators.
 
 The package of the example has these fields:
 
 <<< ../../../examples/custom-adapter/package.json
 
-- `peerDependencies` holds `@zelkovajs/core`. The example is a part of the Zelkova
-  repository, so it uses `workspace:^`. In your own package, write a version range,
-  for example `^0.8.0`.
-- `devDependencies` holds `@zelkovajs/core` and `vitest` for the tests.
+- `peerDependencies` holds `@zelkovajs/adapter-kit`. The example is a part of the
+  Zelkova repository, so it uses `workspace:^`. In your own package, write a version
+  range, for example `^0.9.0`. Use the version of `@zelkovajs/core` in the application.
+- `devDependencies` holds `@zelkovajs/adapter-kit` for the build. It also holds
+  `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.
 - `exports` and `files` publish only the built files in `dist`.
 - The example has `"private": true`, so npm does not publish it. Remove that field

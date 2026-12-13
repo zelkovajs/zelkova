@@ -10,42 +10,69 @@
 import type { RunStatus, RunView } from '../../../src/contracts/views.js';
 import { FINISHED_STATUSES, REQUEST_ID_HEADER } from '../../../src/contracts/values.js';
 
+export type { BrowserConnection, BrowserConnectionList, BrowserStatus, IssuedUploadCode, LoginViewInput, LoginViewMessage } from '../../../src/contracts/browser.js';
 export type { LogPage, LogView, LogKind } from '../../../src/contracts/log.js';
 export type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList } from '../../../src/contracts/schedules.js';
 export type {
   AdapterRegistration,
   AdapterRegistrationList,
+  Budget,
+  BudgetList,
+  BudgetScope,
   ClientGrant,
   ClientGrantList,
   ConnectionList,
   ConnectionView,
   ConsoleLink,
+  InstanceView,
   LinkChallenge,
   LinkCode,
   LinkedIdentity,
   LinkedIdentityList,
+  LinkStart,
   Me,
+  ModelList,
+  ModelView,
   RegisteredAdapter,
+  RoleHolder,
+  RoleList,
+  RoleView,
   RotatedAdapterCredential,
   RunPage,
+  RunStats,
   RunStatus,
   RunView,
+  SecretList,
+  SecretReload,
+  SecretView,
   StartableWorkflow,
   StepList,
   StepView,
+  SystemInfo,
+  ToolsDescription,
+  UsageReport,
+  UsageRow,
 } from '../../../src/contracts/views.js';
 export type { CancelReason } from '../../../src/contracts/values.js';
 export {
   ACCOUNTS_PERMISSION,
   ADAPTERS_PERMISSION,
+  ADMINS_PERMISSION,
+  BUDGET_LIMIT_MAX,
+  BUDGET_SCOPES,
   CANCEL_REASONS,
   FINISHED_STATUSES,
   LOGS_PERMISSION,
   LOG_KINDS,
+  MODELS_PERMISSION,
   REQUEST_ID_HEADER,
+  ROLES_PERMISSION,
   RUN_STATUSES,
   SCHEDULES_PERMISSION,
+  SECRETS_PERMISSION,
   SYSTEM_ROLES,
+  USAGE_GROUPS,
+  isAdministrator,
 } from '../../../src/contracts/values.js';
 
 /** The open wait of a run, with its question and the JSON Schema of the answer. */

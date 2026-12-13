@@ -17,6 +17,7 @@ const schedule: Schedule = {
   nextDueAt: null,
   pausedReason: null,
   lastRunId: null,
+  managedBy: null,
 };
 
 describe('the schedule form', () => {
@@ -27,6 +28,12 @@ describe('the schedule form', () => {
     expect(changesOf(schedule, { ...same, when: { cron: '0 2 * * *', timezone: 'UTC' } })).toEqual({
       when: { cron: '0 2 * * *', timezone: 'UTC' },
     });
+  });
+
+  it('sends the input in each change of a schedule whose input is lost (#683)', () => {
+    const lost: Schedule = { ...schedule, input: null, lost: ['input'] };
+    expect(changesOf(lost, inputOf(draftOf(lost), { a: 1 }))).toEqual({ input: { a: 1 } });
+    expect(changesOf(lost, { ...inputOf(draftOf(lost), null), enabled: false })).toEqual({ input: null, enabled: false });
   });
 
   it('turns a one-off time of the browser into an ISO time and back', () => {

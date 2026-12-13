@@ -20,6 +20,8 @@ export interface SchedulesTable {
   last_run_id: string | null;
   /** The due time that waits for the previous run, for `overlap: 'queue'`. An addition to the spec. */
   queued_due_at: Date | null;
+  /** Milestone 7: the module that keeps the record, or null for a record of a person. */
+  managed_by: ColumnType<'browser' | null, 'browser' | null | undefined, 'browser' | null>;
   created_by: string;
   updated_by: string;
   created_at: ColumnType<Date, Date | undefined, Date>;
@@ -89,6 +91,11 @@ export const schedulerMigrations: Migration[] = [
       `create index schedule_firings_pending on schedule_firings (created_at) where outcome = 'started' and run_id is null`,
       `create index schedule_firings_by_purge on schedule_firings (purge_after)`,
     ],
+  },
+  {
+    // A nullable column only, so an older instance runs on the new schema.
+    id: '202612100700_scheduler_managed-by',
+    sql: [`alter table schedules add column managed_by text check (managed_by in ('browser'))`],
   },
 ];
 

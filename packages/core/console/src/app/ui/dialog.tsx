@@ -21,9 +21,15 @@ function Dialog({
   React.useEffect(() => {
     const dialog = ref.current
     if (dialog === null) return
+    const opener = document.activeElement
     if (!dialog.open) dialog.showModal()
     return () => {
       if (dialog.open) dialog.close()
+      // React removes the dialog before this cleanup, so close() does not give the
+      // focus back. If the focus went to the body, give it back to the opener.
+      if (document.activeElement === document.body && opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus()
+      }
     }
   }, [])
 

@@ -31,17 +31,19 @@ export interface CommandInfo {
 /** The variables of `loadConfig`. Each command reads them. */
 const CONFIG_VARIABLES = ['ZELKOVA_CONFIG', 'ZELKOVA__*'];
 /** The variables of `storeAccess`. A command that opens the store reads them. */
-const STORE_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'NODE_ENV'];
+const STORE_VARIABLES = ['ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'ZELKOVA_MASTER_KEY_REF', 'NODE_ENV'];
 /** The variables that the application reads at startup. */
-const APP_VARIABLES = ['ZELKOVA_APP_VERSION', 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DEV', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_HEADERS'];
+const APP_VARIABLES = ['ZELKOVA_SECRET_STORE', 'ZELKOVA_APP_VERSION', 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DEV', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_EXPORTER_OTLP_METRICS_HEADERS'];
 
 /** The variables that a command reads, other than the variables of `ENVIRONMENT_VARIABLES`. */
 export const COMMAND_VARIABLES: Readonly<Record<string, string>> = {
   'ZELKOVA__*': 'A variable that sets one setting of the configuration, such as `ZELKOVA__RUNTIME__MAX_RUNNING`.',
-  NODE_ENV: 'If it is `production`, the `env` master key provider does not start, and `zelkova dev` does not run.',
+  NODE_ENV:
+    'If it is `production`, the `env` master key provider and the `env` secret store do not start, and `zelkova dev` does not run.',
   ZELKOVA_NEW_MASTER_KEY_PROVIDER: 'The provider of the new master key. The default is `env`.',
   ZELKOVA_NEW_MASTER_KEY: 'The new master key for the `env` provider: 32 bytes in Base64.',
-  ZELKOVA_NEW_MASTER_KEY_REF: 'The key ID, ARN or path of the new master key for a different provider. This version does not read it.',
+  ZELKOVA_NEW_MASTER_KEY_REF:
+    'The new master key for the `gcp-kms` provider: the resource name of the CryptoKey, without a key version.',
 };
 
 export const COMMANDS: readonly CommandInfo[] = [
@@ -67,7 +69,7 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'dev',
     usage: ['Run from source, and restart on changes'],
     description:
-      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change. The application allows each new model automatically.',
+      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change. The application allows each new model automatically. If the project depends on `@zelkovajs/adapter-browser`, the application module of the entry has a browser adapter and `browser.workerUrl` is not set, the command also starts a local browser worker in Docker. It writes the worker secret to `.zelkova/browser-worker.secret`, and it stops the worker at its end.',
     options: [
       { name: '--src', value: '<dir>', description: 'The source directory. The default is `src`.' },
       { name: '--entry', value: '<file>', description: 'The entry file in the source directory. The default is `src/main.ts`.' },
@@ -76,7 +78,7 @@ export const COMMANDS: readonly CommandInfo[] = [
     variables: [...CONFIG_VARIABLES, 'ZELKOVA_DATABASE_URL', 'NODE_ENV', ...APP_VARIABLES.filter((name) => name !== 'ZELKOVA_DEV')],
     exitCodes: {
       0: 'zelkova dev stopped after SIGTERM or SIGINT.',
-      2: 'The command line or the configuration is not valid, or `NODE_ENV` is `production`.',
+      2: 'The command line or the configuration is not valid, `NODE_ENV` is `production`, or the local browser worker did not start.',
     },
   },
   {
@@ -91,7 +93,7 @@ export const COMMANDS: readonly CommandInfo[] = [
         description: 'The built entry file. Without it and without a built entry file, the command compiles `src/main.ts`.',
       },
     ],
-    variables: [...CONFIG_VARIABLES, 'ZELKOVA_INSTANCE_ID', 'ZELKOVA_DATABASE_URL', 'ZELKOVA_MASTER_KEY_PROVIDER', 'ZELKOVA_MASTER_KEY', 'NODE_ENV'],
+    variables: [...CONFIG_VARIABLES, 'ZELKOVA_INSTANCE_ID', ...STORE_VARIABLES, 'ZELKOVA_SECRET_STORE'],
     exitCodes: { 0: 'The checks found no problem.' },
   },
   {
@@ -134,6 +136,18 @@ export const COMMANDS: readonly CommandInfo[] = [
     exitCodes: { 2: 'The command line, the configuration or a master key variable is not valid.' },
   },
   {
+    name: 'keys reset',
+    usage: ['Start again after a lost master key', '(zelkova keys reset --help states the rules)'],
+    description:
+      'Use it only when nobody can unwrap a data key any more. Stop each instance first. Without `--confirm-data-loss`, the command lists the lost data keys and changes nothing. With it, the command marks each lost data key, makes a new data key with the master key of the `ZELKOVA_MASTER_KEY` variables, gives each lost internal key a new value and cancels each unfinished run whose input is lost. Each value that a lost data key encrypts stays unreadable. The command refuses while an instance runs, while the key service does not answer, and while a master key can still unwrap each data key.',
+    options: [{ name: '--confirm-data-loss', description: 'Make the change. Without it, the command changes nothing.' }],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: {
+      0: 'The command made the change.',
+      1: 'The command changed nothing: a check stopped it, or `--confirm-data-loss` was not given.',
+    },
+  },
+  {
     name: 'accounts create-owner',
     usage: [
       'Create the first owner, or a recovery owner',
@@ -158,6 +172,40 @@ export const COMMANDS: readonly CommandInfo[] = [
     ],
     variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
     exitCodes: { 2: 'The command line or the configuration is not valid, or the roles file does not declare a role of `--role`.' },
+  },
+  {
+    name: 'accounts reset-factors',
+    usage: ['Reset the passkeys and the TOTP factor of an account', '(the recovery of a sole owner who lost each factor)'],
+    description:
+      'Issues a new invitation for an active account, and prints its URL. The URL is valid for 24 hours. The acceptance deletes the passkeys and the TOTP factor of the account, and the person then enrolls again. The command does not read the application module.',
+    options: [{ name: '--email', value: '<e>', required: true, description: 'The email of the account.' }],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: { 2: 'The command line or the configuration is not valid, or no active account has the email. The command then changes nothing.' },
+  },
+  {
+    name: 'secrets export',
+    usage: ['Write the stored secret values to a file', '(a move to a different secret store)'],
+    description:
+      'Decrypts each user credential in the table `secrets`, and writes it to a new file with the mode `0600`: one JSON object `{ "name", "kind", "value" }` on each line. The table holds the values of v0.8.0 and of the `database` secret store. The command skips each value whose data key is lost, and prints its name. It writes no value to standard output. It refuses a path that exists. Delete the file after you copy each value to the secret store.',
+    options: [{ name: '--out', value: '<file>', required: true, description: 'The path of the new file.' }],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: { 2: 'The command line or the configuration is not valid, or the file exists.' },
+  },
+  {
+    name: 'secrets purge',
+    usage: ['Delete the stored secret values', '(after a move to a different secret store)'],
+    description:
+      'Deletes each user credential from the table `secrets`, and writes one `secrets.purge` admin entry with the names. The internal keys stay. Run it after `zelkova migrate`, after the move to a different secret store and after the last v0.8.0 instance stops. The command refuses while a credential has no reference in the secret store, or while the `database` secret store uses it.',
+    options: [
+      {
+        name: '--force',
+        description: 'Delete also each credential that has no reference, or that the `database` secret store uses. Its value is then lost.',
+      },
+    ],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    exitCodes: {
+      2: 'The command line or the configuration is not valid, the migrations are not applied, or a credential has no reference or is in use by the `database` secret store.',
+    },
   },
 ];
 

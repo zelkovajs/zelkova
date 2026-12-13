@@ -4,14 +4,11 @@ import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { MIGRATE_ACTOR } from '../../src/contracts/index.js';
-import type { AccountId } from '../../src/contracts/index.js';
 
 import { envMasterKeyProvider, openSystemStore, readNewMasterKeyProvider, rewrapMasterKey } from '../../src/store/index.js';
 import type { MasterKeyProvider, OpenSystemStore } from '../../src/store/index.js';
 import { fakeLogger, fakeLoggerContribution, newHarness, openMigrated, readFakeLogs } from './support/harness.js';
 import type { Harness } from './support/harness.js';
-
-const admin = 'acc_01JD3Q0000000000000000000A' as AccountId;
 
 /** The admin entries of the rewrap. The secret store writes entries of its own. */
 async function rewrapEntries(store: OpenSystemStore): Promise<Awaited<ReturnType<typeof readFakeLogs>>> {
@@ -63,15 +60,17 @@ describe('zelkova keys rewrap (store)', () => {
 
   it('acceptance 7: after a master key change, all old rows still decrypt, and no _enc column changed', async () => {
     // The first data key encrypts one row. The second data key encrypts the other rows.
-    await store.secrets.put('model.openai', 'model', 'sk-old-row', admin);
+    await store.internalKeys.create('test.old-row');
+    const oldRow = await store.internalKeys.use('test.old-row');
     await addSecondDataKey(store, oldKey);
     await store.close();
     store = await openMigrated(harness);
-    await store.secrets.put('connection.crm-db', 'connection', 'postgres://crm:pw@db/crm', admin);
+    await store.internalKeys.create('test.new-row');
+    const newRow = await store.internalKeys.use('test.new-row');
     const ctx = { table: 't', column: 'c_enc', rowId: 'r1' };
     const blob = await store.crypto.encrypt('kept', ctx);
     const encBefore = await everyEncValue(store);
-    expect(encBefore['secrets.value_enc']).toHaveLength(2);
+    expect(encBefore['internal_keys.key_enc']).toHaveLength(2);
     const keysBefore = await readDataKeys(store);
     await store.close();
 
@@ -90,8 +89,8 @@ describe('zelkova keys rewrap (store)', () => {
     store = await openSystemStore({ ...harness.options, masterKeyProvider: newKey });
     store.attachLogger(fakeLogger);
     expect(await everyEncValue(store)).toEqual(encBefore);
-    expect(await store.secrets.use('model.openai')).toBe('sk-old-row');
-    expect(await store.secrets.use('connection.crm-db')).toBe('postgres://crm:pw@db/crm');
+    expect(await store.internalKeys.use('test.old-row')).toBe(oldRow);
+    expect(await store.internalKeys.use('test.new-row')).toBe(newRow);
     expect(await store.crypto.decrypt(blob, ctx)).toBe('kept');
     expect(await rewrapEntries(store)).toMatchObject([{ kind: 'admin', meta: { action: 'keys.rewrap', dataKeys: 2 } }]);
 
@@ -237,19 +236,19 @@ describe('zelkova keys rewrap (store)', () => {
 });
 
 describe('readNewMasterKeyProvider', () => {
-  it('reads the ZELKOVA_NEW_MASTER_KEY variables, and names them in each error', () => {
+  it('reads the ZELKOVA_NEW_MASTER_KEY variables, and names them in each error', async () => {
     const key = randomBytes(32);
-    expect(readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: key.toString('base64') }).keyRef).toBe(
+    expect((await readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: key.toString('base64') })).keyRef).toBe(
       envMasterKeyProvider(key).keyRef,
     );
-    expect(() => readNewMasterKeyProvider({})).toThrow('The environment variable ZELKOVA_NEW_MASTER_KEY is not set.');
-    expect(() => readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: 'c2hvcnQ=' })).toThrow(
+    await expect(readNewMasterKeyProvider({})).rejects.toThrow('The environment variable ZELKOVA_NEW_MASTER_KEY is not set.');
+    await expect(readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: 'c2hvcnQ=' })).rejects.toThrow(
       'ZELKOVA_NEW_MASTER_KEY must be 32 bytes in Base64.',
     );
-    expect(() => readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY_PROVIDER: 'aws-kms' })).toThrow(
-      'ZELKOVA_NEW_MASTER_KEY_PROVIDER "aws-kms" is not available',
+    await expect(readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY_PROVIDER: 'aws-kms' })).rejects.toThrow(
+      'ZELKOVA_NEW_MASTER_KEY_PROVIDER "aws-kms" is not known. Use env or gcp-kms.',
     );
-    expect(() => readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: key.toString('base64'), NODE_ENV: 'production' })).toThrow(
+    await expect(readNewMasterKeyProvider({ ZELKOVA_NEW_MASTER_KEY: key.toString('base64'), NODE_ENV: 'production' })).rejects.toThrow(
       'ZELKOVA_NEW_MASTER_KEY_PROVIDER is "env", and NODE_ENV is "production".',
     );
   });

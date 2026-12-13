@@ -16,7 +16,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, consent, link, Home, Inbox, Workflows, Runs, Run detail, My account, People, Schedules, Adapters, Logs"]
+        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, Connections, My account, People, Roles, Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs, Administrators"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -45,7 +45,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account, People, Schedules, Adapters, Logs and the logs of a run. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account and the logs of a run. It also describes People, Roles, Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs and Administrators. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -55,6 +55,7 @@ This paper describes the pages of the first milestone and the consent page for a
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
 - [Scheduler](../scheduler/README.md) — owns the schedules and the firings of the Schedules page.
 - [Logger](../logger/README.md) — gives the log entries of the Logs page and of the run page, and decides who sees their data.
+- [Browser connections](../browser-connections/README.md) — owns the connections, the sessions and the upload codes of the Connections page, and the rule of each re-login wait.
 
 ## Description
 
@@ -62,33 +63,75 @@ This paper describes the pages of the first milestone and the consent page for a
 
 | Route | Page | Calls |
 | --- | --- | --- |
-| `/sign-in` | email and password; with a signed OAuth query, it continues the authorization | `POST /auth/sign-in/email` |
+| `/sign-in` | email and password, then a TOTP code or a backup code if the account has two-factor sign-in; or a passkey. With a signed OAuth query, it continues the authorization | `POST /auth/sign-in/email`, `POST /auth/two-factor/verify-totp`, `POST /auth/two-factor/verify-backup-code`, `GET /auth/passkey/generate-authenticate-options`, `POST /auth/passkey/verify-authentication` |
 | `/consent` | approve an MCP client and choose its permissions | `GET /auth/oauth2/public-client`, `GET /v1/me`, `POST /auth/oauth2/consent` |
-| `/invite/<token>` | accept an invitation, choose a password | `GET` and `POST /auth/invite/<token>` |
+| `/invite/<token>` | accept an invitation, choose a password or register a passkey | `GET` and `POST /auth/invite/<token>`, `GET /auth/passkey/generate-register-options?context=invite:<token>`, `POST /auth/passkey/verify-registration` |
+| `/enroll` | an owner or an administrator with no second factor adds a passkey or TOTP. The last request starts the session, and with a signed OAuth query it continues the authorization | `GET /auth/passkey/generate-register-options?context=enroll`, `POST /auth/passkey/verify-registration`, `POST /auth/enroll/totp`, `POST /auth/enroll/totp/verify` |
 | `/` | the landing page: the console, then each link of `console.links`. With no link, `/` redirects to `/home` | `GET /v1/me` |
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
-| `/inbox` | the runs that wait for an answer from the person | `GET /v1/runs?waiting=mine` |
+| `/inbox` | the runs that wait for an answer from the person, and the `expired` browser connections that the person must log in to | `GET /v1/runs?waiting=mine`, `GET /v1/browser-connections`, `GET /v1/admin/accounts?status=suspended` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
-| `/runs` | the runs of the person, page by page | `GET /v1/runs` |
-| `/runs/<id>` | status, times, cancel reason, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
+| `/runs` | the runs of the person, page by page. For `zelkova:runs-all`, the field "Show" also gives "All runs" and each account, with the columns Account and Trigger (#708) | `GET /v1/runs`, `GET /v1/runs?all=true`, `GET /v1/runs?account=<id>`, `GET /v1/admin/accounts` |
+| `/runs/<id>` | status, times, cancel reason, restricted models, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
+| `/connections` | Connections: the browser connections that the person owns, or each one for `zelkova:adapters` | `GET /v1/browser-connections` |
+| `/connections/<name>` | one browser connection: Log out, Log in with the command line, Log in in the console, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../upload-codes`, `GET /v1/admin/accounts?kind=person` |
+| `/connections/<name>/login` | the login view: the screen of the site on the worker, with Cancel | the WebSocket `GET /v1/browser-connections/<name>/login-view` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
-| `/account` | My account: the profile, the permissions by namespace, the linked chat accounts with Remove, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
-| `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the removal of a block | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
+| `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
+| `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
+| `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the list of the blocks of the link by email | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
+| `/admin/roles` | Roles: each role of the roles file with its permissions and the accounts that hold it. Read only | `GET /v1/admin/roles` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
-| `/admin/adapters` | the user adapter registrations with register, rotate and revoke, the data and storage connections, and the models | `/v1/admin/adapters`, `GET /v1/admin/connections` |
+| `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
+| `/admin/adapters` | Adapters: the data and storage connections, a link from each browser adapter to its connection, and a link to the Models page | `GET /v1/admin/connections`, `GET /v1/browser-connections` |
+| `/admin/secrets` | Secrets: the secret store and the master key provider, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets`, `/v1/admin/system` |
+| `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
+| `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
+| `/admin/system` | System: the master key provider, the last migration, the run counts and each instance with its state and logger health. Read only | `GET /v1/admin/system` |
+| `/owner/admins` | Administrators: each person with the system role and the second factor, and the change of the role after a confirmation | `GET /v1/admin/accounts?kind=person`, `PUT /v1/admin/accounts/<id>/system-role` |
 
-Each page after sign-in first reads `GET /v1/me`. The header starts with the name of the console, which links to `/`. Then it shows Home, Inbox, Workflows and Runs. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. On a narrow screen, the email hides. Each string on a page comes from one message catalog in English.
+Each page after sign-in first reads `GET /v1/me`. Each string on a page comes from one message catalog in English.
+
+### The header and the sidebar
+
+`pages/layout.tsx` is the frame of each page after sign-in. The header starts with the name of the console, which links to `/`. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. The sidebar holds the navigation in two groups.
+
+```
+ [=] Zelkova                         Alice  My account  [Sign out]
++----------------+-----------------------------------------------+
+| Home           |                                               |
+| Inbox          |   the page                                    |
+| Workflows      |                                               |
+| [Runs]         |   [Runs]: the open page, aria-current="page"  |
+| Connections    |   only for a person who sees a connection     |
+| Administration |   [=]: shows only on a narrow screen          |
+|   People       |                                               |
+|   Roles        |                                               |
+|   Schedules    |                                               |
+|   Chat services|                                               |
+|   Adapters     |                                               |
+|   Data contexts|                                               |
+|   Models       |                                               |
+|   Logs         |                                               |
+|   System       |                                               |
+|   Administrators|                                              |
++----------------+-----------------------------------------------+
+```
+
+- `MAIN_PAGES` lists the main group: Home, Inbox, Workflows and Runs. Each person has them.
+- `CONNECTIONS_PAGE` joins the main group when `GET /v1/browser-connections` lists a connection. An owner of a browser connection can be a member, so the page is not in the admin group. The list holds the connections of the owner, or each connection for `zelkova:adapters`. An application with no browser module answers `404`, and the item does not show. The layout reads the list once and does not poll it.
+- `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. The permission `null` marks a page of any administrator: Data contexts and System show to each person with a `zelkova:` permission. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
+- The sidebar is one `nav` with the name "Main". The admin group is a `role="group"` with the name "Administration".
+- The router puts `aria-current="page"` and `data-status="active"` on the link of the open page. The sidebar marks that link with a background.
+- Below the `md` width (48rem), the sidebar hides. Below the `sm` width (40rem), the email hides. The menu button "Open the menu" in the header opens the same navigation in the shared `Dialog`. Escape, the close button or a link closes it. When the window becomes wide, the menu closes, because a modal dialog makes the page inert.
+- On a narrow screen, the name of the console gives its room first and truncates, so that the account area stays.
+- The browser test "sidebar" checks the header of an owner at 1920 px and at 375 px: no overflow, no overlap, and each item shows. It also opens the menu with the keyboard.
 
 ### The Logs page
 
-The header shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
-
-```
- Zelkova | Home  Inbox  Workflows  Runs  Logs |  Alice  [Sign out]
-                                         '-- only with zelkova:logs
-```
+The sidebar shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, workflow name, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
 
 The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets a `404` from `GET /v1/runs/<id>/logs`. A person who may only answer the wait can open the run page, so the page uses that `404` as for the steps: it shows no Logs section and no error message, and it stops the refresh. Each other error still shows its message.
 
@@ -96,22 +139,26 @@ The console takes the log view, the log kinds and `zelkova:logs` from the core c
 
 ### The People page
 
-The header shows People only when the permissions of `GET /v1/me` hold `zelkova:accounts`. People comes before Logs. A member who opens `/admin/people` gets a `403`, and the page names `zelkova:accounts`. The page reads `GET /v1/admin/roles` only after the accounts, so the member sees one message.
+The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova:accounts`. People comes first in the admin group. A member who opens `/admin/people` gets a `403`, and the page names `zelkova:accounts`. The page reads `GET /v1/admin/roles` only after the accounts, so the member sees one message.
 
 ```
  People
  +-- Show: [People v]
  +-- Invite a person: Email  Name  System role  [Invite]
  +-- Accounts
-     Name / email | Status | System role | Application roles         | Chat accounts           | Actions
-     Carol        | Invited| member      | payroll [x]  retired (unknown) [x]                    |
-                  |        |             | [Choose a role v] [Assign] | carol.slack [Remove]    | [New invitation] [Suspend]
- +-- Allow the automatic link again: Provider  Tenant  External ID  [Remove the block]
+     Name / email | Status | System role | Second factor | Application roles         | Chat accounts           | Actions
+     Carol        | Invited| member      | None          | payroll [x]  retired (unknown) [x]                    |
+                  |        |             |               | [Choose a role v] [Assign] | carol.slack [Remove]    | [New invitation] [Suspend]
+ +-- Chat accounts blocked from the link by email
+     Chat account          | Account of the removed link | Blocked by | Blocked at | Actions
+     carol.slack           | Carol                       | Alice      | ...        | [Remove the block]
+     provider slack, ...   | carol@example.com           | alice@...  |            |
 ```
 
 - A filter "Show" chooses the person accounts or the service accounts. The list reads `GET /v1/admin/accounts?kind=<kind>`, page by page.
-- Each person row reads `GET /v1/admin/accounts/<id>/links`. "Remove" opens a confirmation that names the chat account and the person. The confirmation sends `DELETE /v1/admin/links/<id>`. Then the page shows the provider, the tenant and the external ID of the new block.
-- The form "Allow the automatic link again" sends `DELETE /v1/admin/link-blocks` with the three values. The form shows only for person accounts.
+- The column "Second factor" (#580) shows `factors` of each person, with the same text and the same red badge as the Administrators page. Both pages use `FactorsCell`. The list of service accounts shows no such column.
+- Each person row reads `GET /v1/admin/accounts/<id>/links`. "Remove" opens a confirmation that names the chat account and the person. The confirmation sends `DELETE /v1/admin/links/<id>`. Then the new block shows in the list of blocks.
+- The list of blocks reads `GET /v1/admin/link-blocks`, page by page, the newest first. A block from before issue #510 shows "Not known" for the account of the link. "Remove the block" opens a confirmation that names the chat account. The confirmation sends `DELETE /v1/admin/link-blocks` with the provider, the tenant and the external ID of the row. The list shows only for person accounts.
 
 ```
  People
@@ -125,7 +172,7 @@ The header shows People only when the permissions of `GET /v1/me` hold `zelkova:
                          |        |                   | [Issue a credential]               |
 ```
 
-- For a service account, the page offers no invitation and no system role. Roles, suspension and reactivation work as for a person.
+- For a service account, the page offers no invitation, no system role and no second factor. Roles, suspension and reactivation work as for a person.
 - Each service account row reads `GET /v1/admin/accounts/<id>/credentials`: the active credentials with the client ID, the creation time and the time of the last use. No item holds a secret.
 - "Issue a credential" sends `POST /v1/admin/accounts/<id>/credentials`. A dialog shows the client ID and the secret once, each with a copy button, and a warning. A close resets the mutation, so the page keeps no secret. A third active credential gets `409 conflict`, and the page shows the message of the error: "Revoke one first."
 - "Revoke" opens a confirmation that names the client ID and the service account. The confirmation sends `DELETE /v1/admin/credentials/<id>`.
@@ -139,7 +186,7 @@ The console imports the account and role types from the core contracts with `imp
 
 ### The Schedules page
 
-The header shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Adapters. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. The page reads the workflows and the accounts only after the schedules, so the member sees one message.
+The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Chat services. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. The page reads the workflows and the accounts only after the schedules, so the member sees one message.
 
 ```
  Schedules
@@ -166,36 +213,162 @@ The header shows Schedules only when the permissions of `GET /v1/me` hold `zelko
 - "Fire now" sends `POST /v1/admin/schedules/<id>/fire`. The page shows the link of the run, or the error code of a failed firing. Then it opens the firings of the schedule.
 - The next due time of a cron schedule shows in the time zone of the schedule, with the zone name. A one-off time shows in the time zone of the browser.
 - A schedule that a suspension paused shows the text of `pausedReason` under its status.
+- A schedule with `lost: ['input']` shows a note under its name, and the form shows the same note (#683). The form starts with an empty input, and each save of a change sends the input.
 
 The console imports `Schedule`, `ScheduleInput`, `Firing` and the list types from `contracts/schedules.ts` with `import type`. `zelkova:schedules` moved to `contracts/values.ts`, and the scheduler exports it again.
 
-### The Adapters page
+### The Chat services page and the Adapters page
 
-The header shows Adapters only when the permissions of `GET /v1/me` hold `zelkova:adapters`. Adapters comes after Schedules and before Logs. A member who opens `/admin/adapters` gets a `403`, and the page names `zelkova:adapters`. The page reads `GET /v1/admin/connections` only after the registrations, so the member sees one message.
+The sidebar shows Chat services and Adapters only when the permissions of `GET /v1/me` hold `zelkova:adapters`. They come after Schedules and before Logs. A member who opens `/admin/chat-services` or `/admin/adapters` gets a `403`, and the page names `zelkova:adapters`. Each page reads one list, so the member sees one message.
 
 ```
- Adapters
- +-- Register a user adapter: Name  Provider  Tenant  [Register]
+ Chat services (/admin/chat-services, pages/chat-services.tsx)
+ +-- Add a chat service: Name  Provider  Tenant  [Add]
  |   [ ] Link by verified email automatically
- +-- User adapters
- |   Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
- |   slack-main | slack    | T-main  | Yes           | Active  | Never     | [Rotate] [Revoke]
+ +-- Chat services
+     Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
+     slack-main | slack    | T-main  | Yes           | Active  | Never     | [Rotate] [Revoke]
+
+ Adapters (/admin/adapters, pages/adapters.tsx)
  +-- Data and storage connections
  |   Adapter | Kind     | Secret           | Status      | Last error
- |   crm-db  | postgres | No credential    | Available   | None
+ |   crm-db  | postgres | connection.crm-db | Available  | None
  |   files   | gdrive   | connection.files | Unavailable | not_found 10:02
  +-- Models
-     Model   | Kind      | Status      | Last error
-     default | anthropic | Available   | None
-     fast    | openai    | Unavailable | source_unavailable 10:02
+     The Models page shows each model with its state. Open the Models page
 ```
 
 - A registration and a rotation return a credential. A dialog shows the credential once, with a copy button and a warning. The page keeps the credential only in the state of the dialog. The mutation keeps no result in the query cache. When the dialog closes, the credential is not on the page.
 - A revoke opens a confirmation dialog that names the registration and its provider. A revoked registration has no action.
-- The connections come from access management, and the models come from the LLM provider, through `GET /v1/admin/connections`. The two sections only show the state. The Secrets page of a later milestone changes a connection credential.
-- A failed action shows the message of the error above the page.
+- The connections of the Adapters page come from access management, through `GET /v1/admin/connections`. The section only shows the state. The Secrets page changes a connection credential.
+- The Models section of the Adapters page shows no models table. With `zelkova:models` in `GET /v1/me`, it links to `/admin/models`. Without that permission, it names `zelkova:models` and shows no link. The route still returns `models`, and the page does not read them.
+- A failed action on the Chat services page shows the message of the error above the page.
+- A failed refresh on either page keeps the last list and shows the error above it, as on the Models page. On the Chat services page, the form keeps its values.
 
 The console imports the registration and connection types and `zelkova:adapters` from the core contracts.
+
+### The Secrets page
+
+The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkova:secrets`. It comes after Adapters. The form depends on the ID of the secret store in `store.id` of the list:
+
+- With a store outside Zelkova, such as `fake`, `env` or `1password`, Zelkova keeps only the reference of each secret. The form has a Reference field, and the page never sends, receives or shows a value.
+- With the `database` store, the form has a Value field of type password, and no Reference field. The page sends each value once, and never receives or shows a value. For a value such as a PEM key, the check box "The value has more than one line" gives a text area.
+
+```
+ Secrets (/admin/secrets, pages/secrets.tsx)
+ +-- Secret store: ID fake   Status OK   Master key provider env   [Reload]
+ +-- Set a secret: Name  Kind [Connection v]  Reference  [Save]
+ +-- Secrets
+     Name              | Kind       | Reference                | Used by        | Last change    | Last read on this instance        | Actions
+     connection.crm-db | Connection | vault/connection.crm-db  | adapter:crm-db | acc_... 10:01  | OK 10:01                          | [Change] [Delete]
+     model.extra       | Model      | vault/model.extra        | Not used       | acc_... 10:02  | not_found 10:03 The old value ... | [Change] [Delete]
+```
+
+- "Save" sends `PUT /v1/admin/secrets/<name>` with `{ kind, ref }`. "Change" puts the name, the kind and the reference of a row in the form.
+- With the `database` store, "Save" sends `{ kind, value }`. Only the password field holds the value. React state and the mutation variables hold no value. The page reads the field when it sends the request, and clears the field after each response. The text area of a value with more than one line follows the same rule. It has `spellcheck=false` and `autocomplete=off`, and its help text states that it shows the value while the administrator types it. The page sends each line break as the text area holds it. "Change" puts the name and the kind in the form, and moves the focus to the empty Value field. The delete text says that Zelkova deletes the value too.
+- "Reload" sends `POST /v1/admin/secrets/reload`, and the page names each secret whose value changed on this instance.
+- A failed read shows its code. The cell says "The old value stays in use" if `hasValue` is true, and "This instance has no value" if not.
+- A delete opens a confirmation that names the secret. The store refuses a secret in use with `409 conflict`, and the page names each user from `details.usedBy`.
+- The section Secret store also shows the master key provider. The page reads it once from `GET /v1/admin/system`, which gives only the ID of the provider, such as `env`. It never holds a key or a key reference.
+
+The console imports `SecretList`, `SecretReload`, `SecretView` and `SystemInfo` from `contracts/views.ts`, and `zelkova:secrets` from `contracts/values.ts`. The server types its secret routes with the same types.
+
+### The Models page
+
+The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova:models`. It comes after Adapters and before Logs. The page reads `GET /v1/admin/models` first. If that read fails, the page shows only its message. So a member sees one `403` message that names `zelkova:models`.
+
+```
+ Models (/admin/models, pages/models.tsx)
+ +-- Models
+ |   ! Runs cannot use some models: default, fast        (only when a model is not allowed)
+ |   Model   | Kind      | Price per million tokens  | Adapter       | Allowed     | Actions
+ |   default | anthropic | Input $3.00, output $15.00 | Connected     | Not allowed | [Allow]
+ |   fast    | openai    | No price                  | Not connected | Not allowed | [Allow]
+ +-- Budgets
+ |   Scope                | Target       | Limit  | Changed by | Changed | Actions
+ |   Account, each month  | * (default)  | $10.00 | acc_...    | 10:02   | [Remove]
+ |   Set a budget: Scope [v]  Target [*]  Limit in USD [ ]  [Set the budget]
+ +-- Usage
+     Month (UTC) [2026-12]  Group by [Account v]
+     Account | Cost  | Input tokens | Output tokens | Cached input tokens | Calls | Failed calls
+```
+
+- Allow and Disallow send `PUT /v1/admin/models/<name>` with `{ "allowed" }`. The page then reads the models again.
+- A new instance allows no model. The section then shows a destructive alert at its top. The alert names each model that an administrator did not allow. It states that each run that uses one of them fails with `model_not_allowed`. The `Not allowed` badge also uses the destructive style. The adapter column says `Connected`, not `Available`, so that it does not read as "runs can use the model".
+- The budget form sends `PUT /v1/admin/budgets/<scope>/<target>` with `{ "limitUsd" }`. The target `*` goes as it is. A `404` shows that no account or workflow has the target. Remove sends `DELETE` with no confirmation, because the form can set the budget again.
+- The usage reads `GET /v1/admin/usage?groupBy=<group>&month=<month>`. The month starts at the current month in UTC. A row with the key `null` is chat, with no workflow.
+- `formatUsd` in `format.ts` shows an amount with two to six decimals. The store keeps a cost with six decimals.
+- The Models page is the only list of the models in the console. The Models section of the Adapters page only links to it.
+
+`zelkova:models`, the budget scopes, the highest limit and the usage groups moved to `contracts/values.ts`, so the console imports them. The LLM provider exports them again.
+
+### The Roles page and the Data contexts page
+
+The sidebar shows Roles only when the permissions of `GET /v1/me` hold `zelkova:roles`. It comes after People. It shows Data contexts to each person with a `zelkova:` permission, after Adapters. Each page reads one route and only shows its answer. A failed refresh keeps the last answer and shows the error above it, as on the Models page.
+
+```
+ Roles (/admin/roles, pages/roles.tsx)
+   Role                   | Permissions | Accounts
+   reporter               | reports:run | Alice  alice@example.com
+   (description, if any)  |             | Bob    bob@example.com  [Invited]
+
+ Data contexts (/admin/contexts, pages/contexts.tsx)
+ +-- Data contexts
+ |   crm      Models: Restricted to [default]   Adapters: crm-db
+ |     Operation       | Permissions | Effect | If a source fails
+ |     customerByEmail | crm:read    | Read   | Fail
+ +-- Tools
+     Tool            | Description | Effect | Permissions | Safe to repeat
+     lookup_customer | Find a ...  | Read   | crm:read    | Yes
+```
+
+- The Roles page uses the query key of the People page, `admin-roles`. So a role change on People also refreshes Roles. A member gets a `403` that names `zelkova:roles`. The route also needs `zelkova:accounts` for the holders of each role.
+- `GET /v1/admin/contexts` returns `tools.describe()` as it is. `describe()` sorts the contexts and the tools by name. The route needs a session and at least one `zelkova:` permission. Else access management writes an `access.denied` entry and answers `permission_denied` with no `missing`. The page then shows "You do not have the permission for this action."
+- The OpenAPI description lists the route only for an administrator: `RouteDoc.administrator`.
+- `ToolsDescription` and `zelkova:roles` moved to the core contracts, so the console imports them. The tools module and identity export them again.
+
+### The System page
+
+The sidebar shows System to each person with a `zelkova:` permission, after Logs. The page reads `GET /v1/admin/system` every 15 seconds and only shows its answer.
+
+```
+ System (/admin/system, pages/system.tsx)
+ +-- System store: Master key provider env   Last migration 202612..._x  (time)
+ +-- Runs: [Queued] 2  [Running] 0  ...  Oldest queued run 12 s
+ +-- Instances
+     Instance | Host | Version | Started | Last heartbeat | State  | Runs | Logger
+     i-1      | h-a  | 1.2.0   | ...     | ...            | [Live] | 2    | [Degraded] 3 buffered, 7 dropped in 5 min
+```
+
+- The route reads `store.info()` and `runs.stats()`. `runs.stats()` needs `zelkova:runs-all`. Without it, the route gives `stats: null` and writes no `access.denied` entry. The page then shows only the section System store and a note that names the permission.
+- `runs.stats()` lives in `runtime/stats.ts`. It counts the runs by status and reads each row of `instances`. An instance with a `stopped_at` has the state `stopped`. An instance has the state `lost` when its `last_seen_at` is older than `runtime.instanceTimeout`. The check uses the time of the database, as the sweeper does.
+- The `logger` column holds the logger `health()` of the last heartbeat. `LoggerHealth` moved to the core contracts, so the console imports it. The logger exports it again.
+- The body never holds a key, a key reference or a data key.
+
+### The Administrators page
+
+The sidebar shows Administrators only when the permissions of `GET /v1/me` hold `zelkova:admins`. Only an owner holds it. The entry comes last in the admin group. The page changes the system role of a person after a confirmation.
+
+```
+ Administrators (/owner/admins, pages/admins.tsx)
+   the rule of the last active owner; the end of the sessions after a promotion
+   Name                  | Status | System role | Second factor | Change
+   Vera vera@example.com | Active | member      | Passkey (1)   | [admin v] [Change]
+   Wade wade@example.com | Active | admin       | [None: Must enroll at the next sign-in]
+                                                                        |
+                                                                        v
+   Change the system role of Vera?  member -> admin, each session ends
+   [Cancel] [Make Vera admin]  --> PUT /v1/admin/accounts/<id>/system-role
+```
+
+- The page reads the person accounts with the query key of the People page. So a change on one page also refreshes the other.
+- The column "Second factor" (#542) shows `factors` of each item of `GET /v1/admin/accounts`: "Passkey (2)", "Authenticator app", both, or "None". With `factors.required` and no factor, a red badge states that the person must enroll at the next sign-in. The cell has `data-factors`: `present`, `none` or `missing`. The component `FactorsCell` of `components.tsx` draws the cell. The People page uses the same component (#580).
+- If `GET /v1/me` lacks `zelkova:admins`, the page reads no account. It shows the message that names `zelkova:admins`. An administrator holds `zelkova:accounts`, so the list route alone does not stop that person.
+- The confirmation names the person and the roles before and after. For `admin` or `owner`, it states that each session of the person ends. For `member`, it states that the sessions stay.
+- After a change, the page refreshes the accounts and `GET /v1/me`, so a change of the own role also changes the sidebar.
+- The last active owner gets `409 conflict`, and the page shows the message of the error above the list. A failed refresh keeps the last list and shows the error above it.
+- `zelkova:admins` moved to the core contracts, so the console imports it. Identity exports it again.
+- Console acceptance test 11 promotes a member on this page, with `identity.requireMfaForAdmins` on. The owner first adds a passkey on `/enroll`.
 
 ### The name of the console
 
@@ -215,7 +388,7 @@ flowchart LR
 
 ### Links of the application on the landing page
 
-An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is a landing page. The header shows no link of the application.
+An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is a landing page. The header and the sidebar show no link of the application.
 
 ```
  /  Pages
@@ -258,6 +431,26 @@ sequenceDiagram
 - The console accepts a return path only if it is a path of a console page. A URL of a different host, a server path or a sign-in page gives `/`. A sign-in without a return path also opens `/`: the landing page, or Home through the redirect.
 - After sign-in, sign-out or an accepted invitation, the console clears its query cache.
 
+### Passkeys and two-factor sign-in (milestone 5)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Password: open /sign-in
+    Password --> Code: 200 with twoFactorRedirect
+    Password --> Done: 200 with a session
+    Code --> Done: verify-totp or verify-backup-code
+    Code --> Password: Start again
+    [*] --> Passkey: Use a passkey
+    Passkey --> Done: verify-authentication
+    Done --> [*]: oauth_query? open url : open return
+```
+
+- `pages/sign-in.tsx` sends each request of a path through one function. With a signed OAuth query, that function adds `oauth_query` to each request. So the last request of each path carries it, and the server answers `{ redirect, url }`.
+- The page uses `startAuthentication` and `startRegistration` of `@simplewebauthn/browser`. The console bundles the package, so the CSP needs no change.
+- A failed passkey ceremony, a wrong code and a wrong password each have their own message. A network error, a `429` or a `5xx` shows the general error message.
+- The invitation page offers **Use a passkey**. It asks for options with `context=invite:<token>` and sends `createSession: true`, so the person gets a session at once.
+- Issue #485: a password sign-in of an owner or an administrator with no factor gets `enrollment_required`. The sign-in page then opens `/enroll` with the same query. An accepted invitation with `{ enroll: true }` also opens `/enroll`. `pages/enroll.tsx` adds a passkey with `context=enroll` or TOTP with a QR code. An expired enrollment opens `/sign-in` again. A password sign-in of an account with only a passkey shows `passkey_required`.
+
 ### The consent page for an MCP client
 
 ```mermaid
@@ -294,19 +487,33 @@ sequenceDiagram
  /account
    Profile            <-- GET /v1/me: account, system role, application roles
    Permissions        <-- GET /v1/me: access.permissions, grouped by namespace
+   Passkeys           <-- GET /auth/passkey/list-user-passkeys
+     Add a passkey --> generate-register-options --> startRegistration --> verify-registration
+       403 fresh_session_required --> Sign in again --> sign-out --> /sign-in?return=/account
+     Remove --> dialog --> POST /auth/passkey/delete-passkey
+   Two-factor sign-in <-- GET /auth/get-session: user.twoFactorEnabled
+     Turn on (password) --> /auth/two-factor/enable --> QR code (SVG), key, backup codes
+       --> code --> /auth/two-factor/verify-totp
+     Make new backup codes (password) --> /auth/two-factor/generate-backup-codes
+     Turn off (password) --> /auth/two-factor/disable
    Chat accounts      <-- GET /v1/me/links
      Remove --> dialog --> DELETE /v1/me/links/<id> --> read the list again
+     Connect Slack for chat --> POST /v1/me/links --> Slack sign-in
+       --> /account/link-callback --> POST /v1/me/links/callback --> /account
    Connected clients  <-- GET /v1/me/grants, only the grants with revokedAt null
      Revoke --> dialog --> DELETE /v1/me/grants/<id> --> read the list again
 ```
 
-- The link My account is in the header next to Sign out, not in the main navigation. Each person has the page.
+- The link My account is in the header next to Sign out, not in the sidebar. Each person has the page.
 - `permissionGroups` in `oauth.ts` groups the permissions by namespace. The consent checklist uses the same function, without `zelkova:`. My account shows each namespace, `zelkova:` too.
 - The list shows the client name, the metadata URL, the scope (all, or the list), the creation time and the last use. The name and the URL are text from the client. React shows them as text. The page loads no logo and shows no link of the client.
 - Revoke opens a dialog that names the client and its metadata URL. The dialog is the shared `Dialog`, not a browser `confirm()`. After a success or an error, the page reads the grants again.
 - The API gives each person only their own grants. The grant routes need a session, so an OAuth client cannot read or revoke a grant.
 - The list of chat accounts shows the display name, the platform user ID, the provider, how identity verified the link, and the time. The display name comes from the chat platform, and React shows it as text.
 - Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that Zelkova does not link the chat account by email again.
+- The section Chat accounts shows one button for each chat service in `console.linkProviders` of `GET /v1/me`, such as "Connect Discord for chat". Without a chat service, the section shows no button.
+- The callback page sends the state and the code one time. After a success, it opens `/account`, which shows the new link. A wrong, used or expired state shows a message and a link back to My account.
+- `pages/account-security.tsx` holds the sections Passkeys and Two-factor sign-in. The QR code is an SVG element from the module matrix of `uqr`, because the CSP refuses a `data:` image. The page shows the backup codes one time, and keeps them only in the React state.
 - The page has no password change. No milestone builds it yet.
 
 ### The link page
@@ -412,13 +619,68 @@ sequenceDiagram
 - A plain question looks as before. The container uses `white-space: pre-wrap`, so each single line break stays. The class `markdown` in `styles.css` gives back the styles of headings, lists and tables that Tailwind resets.
 - The library `markdown-to-jsx` was already in the bundle through `@rjsf/core`, so the render adds less than 1 kB.
 
+A re-login wait has `wait.relogin`. The run page then shows its question and a "Log in" link to `/connections/<name>/login`, and no form. The server refuses a form answer with `login_required`. A person who may not answer sees a note that names the connection.
+
+The inbox also lists each `expired` browser connection that the person owns, with a "Log in" link. For `zelkova:adapters`, it adds each `expired` connection with no active owner: no owner, or an owner in `GET /v1/admin/accounts?status=suspended`. A re-login wait keeps the rule of its old owner, so the administrators find such a connection here.
+
 The console takes the type of the wait from the core contracts with `import type`, so the bundle gets no code. The approval form of a tool call, with the tool and its input, arrives in milestone 3.
+
+### The Connections page
+
+`pages/connections.tsx` shows the browser connections of the [browser module](../browser-connections/README.md). Milestone 7 adds it.
+
+```
+ Connections (/connections)
+ Name    | Adapter     | Allowed origins             | Owner | Status   | Last check | Check setting
+ portal  | portal-site | https://portal.example.test | Dana  | Expired  | Never      | None
+
+ portal (/connections/portal)
+ [The session of portal expired at 10:02. A person must log in again.]
+ Status, Adapter, Allowed origins, Login address, Owner, Last check, Check setting, Session
+ Login:          [Log in in the console]  [Log in with the command line]  [Log out]
+ Owner:          [select: No owner | Dana (dana@example.com)]  [Save the owner]       <- zelkova:adapters
+ Check setting:  [0 7 * * *] [Asia/Seoul]  [Save the check setting] [Remove ...]      <- zelkova:adapters
+```
+
+- The API answers an empty list to a member who owns no connection. The page then names `zelkova:adapters`.
+- "Log in with the command line" creates an upload code. A dialog shows the code and the command `zelkova-browser login <name> --url <origin>` once, with copy buttons and a warning. The mutation has `gcTime: 0`, and a close resets it, so no state keeps the code.
+- "Log out" opens a confirmation that names the connection, then sends `DELETE .../session`.
+- Each admin form sends `PATCH` with one field. With `zelkova:accounts`, the owner field is a select of the active people. Without it, the field takes an account ID.
+- The page shows "The check does not run" when a check setting has no owner or a suspended owner. It also shows it when `check.paused` is `true` (#607). Then a suspension of the owner paused the check record, and the reactivation did not turn it on. A save of the check setting turns it on again.
+- "Log in in the console" opens the login view. After a saved session, the login view opens this page with `?login=done`, and the page says that the login is complete.
+- `CopyField` moved from `pages/people.tsx` to `components.tsx`, so both pages share it.
+
+### The login view
+
+`pages/login-view.tsx` is the page `/connections/<name>/login` (#417). The [browser module](../browser-connections/README.md) runs the view on the worker.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant V as Login view page
+    participant S as Server
+    P->>V: open the page
+    V->>S: WebSocket with the viewport
+    S-->>V: ready, then each frame as JPEG
+    P->>V: click on the canvas, keys in the textarea
+    V->>S: one JSON input event each
+    S-->>V: saved
+    V->>V: open /connections/<name>?login=done
+```
+
+- The page draws each frame on a canvas with `createImageBitmap`. A change of the canvas size clears it, so the page sets the size once, at `ready`.
+- A hidden `textarea` takes the keys, because an input method composes text only in an editable element. During a composition, the page sends no key. At `compositionend` and at a paste, it sends the text.
+- The page needs no change of the content security policy: it uses no `style` attribute and no `blob:` image.
+- The viewport is the width of the page, at most 1280, with the shape 16:9.
+- `busy` shows the name of the person who has the view open. A closed view shows its reason and a button that opens the view again.
+- The cleanup of the effect closes the WebSocket, so a person who leaves the page closes the view.
 
 ### Steps and cancel on the run page
 
 ```
  Run run_01...
  Status: Running                  Cancel reason: (only for a cancelled run)
+ Restricted to models: [private]  (only after a read of a restricted context)
  [Cancel run]                     <- only for the starter and an administrator
  Steps
  Step    | Status    | Attempts | Started | Finished | Result
@@ -430,7 +692,11 @@ The console takes the type of the wait from the core contracts with `import type
 - The page uses that `404` as its sign: a person who may only answer the wait sees no Steps section and no Cancel button. The cancel endpoint has the same rule, so the API still refuses the cancel of such a person.
 - The steps refresh at once when the status of the run changes. While the run is unfinished, they also refresh at the list interval, because a retry does not change the status.
 - A result shows as text or as formatted JSON. A failed or retrying step shows the error code of its last attempt.
-- The cancel reason shows from the catalog for `user`, `admin`, `account-suspended` and `upgrade`. Each other reason shows as text.
+- The cancel reason shows from the catalog for `user`, `admin`, `account-suspended`, `upgrade` and `keys-reset`. Each other reason shows as text.
+- The field "Restricted to models" shows `restrictedModels` of the run when it is not `null`. An empty list shows "The run can use no model". The list holds model names only, so each person who can see the run sees it.
+- If the view names `result` or `error.message` in `lost`, the page shows a text that nobody can read the value (#683).
+- The page and the inbox show the same text for a lost question of an open wait, `lost: ['wait.question']`. The answer form stays (#710).
+- The Steps section shows the same text for a step with `lost: ['result']` (#710).
 
 ```mermaid
 sequenceDiagram
@@ -486,7 +752,7 @@ A list field is a fieldset with its title as the legend. Each item is a row with
 
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
 
-The dialog uses the native `<dialog>` element in the style of shadcn/ui, not the Radix dialog. The Radix dialog adds a `<style>` element to stop the page scroll, and the content security policy refuses it. The browser keeps the focus in a modal `<dialog>`, and Escape closes it.
+The dialog uses the native `<dialog>` element in the style of shadcn/ui, not the Radix dialog. The Radix dialog adds a `<style>` element to stop the page scroll, and the content security policy refuses it. The browser keeps the focus in a modal `<dialog>`, and Escape closes it. React removes the `<dialog>` before the cleanup of its effect, so `close()` does not give the focus back. So the cleanup gives the focus back to the element that opened the dialog.
 
 The built console loads its stylesheet and its script from its own origin. No component sets a `style` attribute in the HTML or adds a `<style>` element. So the content security policy of the web server needs no change.
 
@@ -550,9 +816,17 @@ The console keeps no copy of an API type or an API value. `console/src/app/api.t
 
 Vite builds the console into `dist/console` of the core package. The core exports `CONSOLE_ROOT`, the path of that directory, for the web server. The browser tests build the console, start an instance on the embedded PostgreSQL, and drive Chromium with Playwright. One test opens each page and fails on each violation of the content security policy. A different test fills a form with a list field and a multi-select, and checks the same policy. The People tests invite a person, assign and remove roles, suspend and reactivate an account, and check the same policy for the dialogs. The inbox tests open an approval wait on a run, answer it from the inbox, and check the `409` case. One test opens a question in Markdown with a script and a `javascript:` link, and checks the heading, the table and the safe link. The unit test `test/console/markdown.test.ts` checks the render rules without a browser. The run page tests show a step with three attempts, check that an answerer sees no steps and no Cancel button, and cancel a run after an expired session. The consent tests start at `/auth/oauth2/authorize` with an in-process transport for the client documents. They allow with one permission unticked, deny, and check that a hostile client name stays text. The My account tests get a token with `requestAccessToken` of the testing module, revoke the grant after the confirmation, and check that the token then gets `401`. They also check that Bob does not see a grant of Alice, and that a hostile client name stays text in the list and in the dialog. The unit test `test/console/oauth.test.ts` checks the signed query and the checklist without a browser.
 
+A different run page test sets the restricted models of a run and opens the page. It checks a list with one model and an empty list.
+
 The service account tests create a service account, see the secret once, and check that no later response holds it. They also get the `conflict` message for a third credential and revoke a credential after the confirmation.
 
 The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
+
+The instance of the browser tests runs the real LLM provider with two models. `default` opens, and `fast` fails to open. The Models test allows `default`, gets the `404` message for an unknown target, and sets a budget for Bob. It reads the usage of rows that it inserts into `model_calls`, by account and by model, and removes the budget. A second test checks the message for a member.
+
+The instance of the browser tests binds `crm-db` to the secret `connection.crm-db` in the fake secret store. The Secrets tests change its reference on the page. Then an operation of `crm-db` uses the new password, with no restart, and no response or page holds a value. They also reload after a change in the fake store and show a failed read. Then they refuse to delete a secret in use, and delete a secret after the confirmation. A member who opens `/admin/secrets` gets the `403` message that names `zelkova:secrets`. A route of the browser gives the store ID `env`, and the page still has a Reference field and no Value field.
+
+A second instance of the browser tests uses the `database` secret store. Its Secrets test adds a secret and replaces the CRM password in the Value field. Then an operation of `crm-db` uses the new password, with no restart. Each `PUT` body holds the value once. After each save, the field is empty, and no page and no response holds a value, also after a reload of the page. A second Secrets test saves a value with more than one line from the text area. The `PUT` body keeps each line break, and the text area is empty after the save. No page and no response holds a line of the value.
 
 A different My account test removes a link by email after the confirmation. A People test removes a link of Bob as Alice, and then removes its block with the form. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
 

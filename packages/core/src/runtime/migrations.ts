@@ -1,9 +1,7 @@
-import { randomBytes } from 'node:crypto';
-
 import type { ColumnType } from 'kysely';
 
-import { MIGRATE_ACTOR, RUN_STATUSES, ZelkovaError } from '../contracts/index.js';
-import type { RunStatus } from '../contracts/index.js';
+import { RUN_STATUSES } from '../contracts/index.js';
+import type { RestrictedContextRead, RunStatus } from '../contracts/index.js';
 import type { Migration, RetentionTarget, StoreContribution, SystemStore } from '../store/index.js';
 
 /** The module name of the runtime in `schema_migrations`. */
@@ -37,6 +35,7 @@ export interface RunsTable {
   error_message_enc: Buffer | null;
   cancel_reason: string | null;
   restricted_models: string[] | null;
+  restricted_contexts: ColumnType<RestrictedContextRead[] | null, string | null | undefined, string | null>;
   active_ms: ColumnType<string, string | number | undefined, string | number>;
   created_at: ColumnType<Date, Date | undefined, never>;
   started_at: Date | null;
@@ -197,21 +196,21 @@ export const runtimeMigrations: Migration[] = [
       )`,
     ],
   },
+  {
+    // The restricted contexts of issue #519. The migration only adds a nullable column,
+    // so an older instance runs on the new schema during a rolling restart.
+    id: '202612070400_runtime_restricted-contexts',
+    sql: [`alter table runs add column restricted_contexts jsonb`],
+  },
 ];
 
 /**
- * The upgrade hook of the runtime. On the first `zelkova migrate`, it creates the stored
- * secret `runtime.idempotency-key`: kind `internal`, 32 random bytes. Each later migrate
- * keeps the secret, because a new key makes each stored hash useless.
+ * The upgrade hook of the runtime. On the first `zelkova migrate`, it creates the internal
+ * key `runtime.idempotency-key`: 32 random bytes. Each later migrate keeps the key,
+ * because a new key makes each stored hash useless.
  */
-export async function createIdempotencySecret(store: Pick<SystemStore, 'secrets'>): Promise<void> {
-  try {
-    await store.secrets.use(IDEMPOTENCY_SECRET);
-    return;
-  } catch (error) {
-    if (!(error instanceof ZelkovaError && error.code === 'not_found')) throw error;
-  }
-  await store.secrets.put(IDEMPOTENCY_SECRET, 'internal', randomBytes(32).toString('base64'), MIGRATE_ACTOR);
+export async function createIdempotencySecret(store: Pick<SystemStore, 'internalKeys'>): Promise<void> {
+  await store.internalKeys.create(IDEMPOTENCY_SECRET);
 }
 
 /**
@@ -229,7 +228,5 @@ export const runtimeContribution: StoreContribution = {
   module: RUNTIME_MODULE,
   migrations: runtimeMigrations,
   retention: [RUNS_RETENTION],
-  // The router uses the key for the life of the deployment, so nobody can delete it.
-  secretReferences: () => ({ [IDEMPOTENCY_SECRET]: [RUNTIME_MODULE] }),
   upgrade: createIdempotencySecret,
 };

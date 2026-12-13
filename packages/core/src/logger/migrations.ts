@@ -13,6 +13,8 @@ export interface LogsTable {
   kind: string;
   request_id: string | null;
   run_id: string | null;
+  /** Milestone 5. An entry from before milestone 5 has `null`. */
+  workflow: ColumnType<string | null, string | null | undefined, never>;
   account_id: string | null;
   name: string | null;
   outcome: 'ok' | 'error';
@@ -79,6 +81,14 @@ export const loggerMigrations: Migration[] = [
       )`,
       `create index log_run_expiry_by_purge on log_run_expiry (purge_after)`,
       `create index logs_by_purge on logs (purge_after) where purge_after is not null`,
+    ],
+  },
+  {
+    // Milestone 5: the workflow filter of `Logger.query`.
+    id: '202612070100_logger_workflow',
+    sql: [
+      `alter table logs add column workflow text`,
+      `create index logs_by_workflow on logs (workflow, at) where workflow is not null`,
     ],
   },
 ];

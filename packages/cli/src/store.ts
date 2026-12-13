@@ -15,7 +15,7 @@ const silent = (): void => {};
 /** Step 1 of startup for a command: the configuration and the bootstrap variables. */
 export async function bootstrap(context: CliContext): Promise<{ config: Configuration; access: StoreAccess }> {
   const config = await loadConfig({ cwd: context.cwd, env: context.env });
-  return { config, access: storeAccess(config, context.env, overrideOf(context)) };
+  return { config, access: await storeAccess(config, context.env, overrideOf(context), context.cwd) };
 }
 
 /**
@@ -35,6 +35,7 @@ export async function applyMigrations(
     contributions: moduleContributions({ databaseUrl: access.databaseUrl, ...(upgrade !== undefined ? { upgrade, out } : {}) }),
     env: context.env,
     out: context.out ?? silent,
+    onLockWait: () => context.print('A different zelkova migrate holds the lock zelkova.migrate. This command waits for it.'),
   });
 }
 
@@ -53,6 +54,7 @@ export async function withIdentity<T>(
   fn: (tools: {
     hasActiveOwner(): Promise<boolean>;
     createOwner(input: CreateOwnerInput): Promise<{ account: Account; inviteUrl: string }>;
+    resetFactors(email: string): Promise<{ account: Account; inviteUrl: string }>;
   }) => Promise<T>,
 ): Promise<T> {
   const out = context.out ?? silent;
@@ -90,6 +92,7 @@ export async function withIdentity<T>(
         return row !== undefined;
       },
       createOwner: (input) => identity.createOwner(input),
+      resetFactors: (email) => identity.resetFactors(email),
     });
   } finally {
     await logger.close();

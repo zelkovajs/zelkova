@@ -64,6 +64,19 @@ describe('mayAnswer', () => {
     expect(await f.mayAnswer(sessionCaller(BOB), rule, BOB)).toBe(false);
   });
 
+  it('lets only that active account answer an account rule, also when it did not start the run', async () => {
+    const f = await start();
+    const rule: AnswerRule = { account: BOB, humanOnly: true };
+    expect(await f.mayAnswer(sessionCaller(BOB), rule, CAROL)).toBe(true);
+    // The starter and an administrator are not the account.
+    expect(await f.mayAnswer(sessionCaller(CAROL), rule, CAROL)).toBe(false);
+    expect(await f.mayAnswer(sessionCaller(ALICE), rule, CAROL)).toBe(false);
+    expect(await f.mayAnswer(grantCaller(BOB, []), rule, CAROL)).toBe(false);
+
+    f.roles.set(BOB, { status: 'suspended' });
+    expect(await f.mayAnswer(sessionCaller(BOB), rule, CAROL)).toBe(false);
+  });
+
   it('lets a holder of the permission answer, and the starter too without excludeStarter', async () => {
     const f = await start();
     const rule: AnswerRule = { permission: 'reports:approve' };
@@ -82,7 +95,7 @@ describe('mayAnswer', () => {
     expect(await f.mayAnswer(sessionCaller(DAVE), rule, CAROL)).toBe(false);
   });
 
-  it('with humanOnly, accepts a session or a user adapter, and refuses a grant, a service credential, a schedule and a service account', async () => {
+  it('with humanOnly, accepts a session or a chat service adapter, and refuses a grant, a service credential, a schedule and a service account', async () => {
     const f = await start();
     const rule: AnswerRule = { permission: 'reports:approve', humanOnly: true };
     expect(await f.mayAnswer(sessionCaller(DAVE), rule, CAROL)).toBe(true);

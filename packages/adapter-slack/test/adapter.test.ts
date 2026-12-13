@@ -263,6 +263,25 @@ describe('the Slack adapter', () => {
     expect(sections[1]?.startsWith('&amp;')).toBe(true);
   });
 
+  it('acceptance 44 of Browser connections: sends a notice as one direct message to the Slack user, with a button that opens the link', async () => {
+    await setup();
+    const url = 'https://zelkova.test/connections/portal/login';
+    zelkova.push({ id: '1', kind: 'notice', account: 'acc_01', platformUser: 'U7', text: 'Log in to portal again.', url });
+    await vi.waitFor(() => expect(zelkova.acked()).toContain('1'));
+    expect(web.posts).toHaveLength(1);
+    const post = web.posts[0];
+    // The user ID as the channel gives the direct message of the app, with no thread.
+    expect(post).toMatchObject({ channel: 'U7', text: `Log in to portal again.\n<${url}|Open the link>` });
+    expect(post?.thread_ts).toBeUndefined();
+    const actions = (post?.blocks as Array<{ type: string; elements?: Array<{ type: string; url?: string; text: { text: string } }> }>).find(
+      (block) => block.type === 'actions',
+    );
+    expect(actions?.elements).toEqual([{ type: 'button', action_id: 'zelkova-notice', text: { type: 'plain_text', text: 'Open the link' }, url }]);
+    // A press of the link button sends nothing to Zelkova.
+    socket.deliver('interactive', press(undefined, undefined, 'U7'));
+    expect(zelkova.received()).toEqual([]);
+  });
+
   it('disconnects from Slack at stop', async () => {
     await setup();
     await adapter.stop();

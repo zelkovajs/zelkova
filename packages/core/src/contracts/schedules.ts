@@ -27,6 +27,10 @@ export interface Schedule extends Required<Omit<ScheduleInput, 'when'>> {
   nextDueAt: Timestamp | null;
   pausedReason: 'account-suspended' | null;
   lastRunId: RunId | null;
+  /** Milestone 7: a record that a module keeps. A person changes it only through that module. */
+  managedBy: 'browser' | null;
+  /** #683: the input is lost, and `input` is null. The field is absent when nothing is lost. */
+  lost?: 'input'[];
 }
 
 export interface Firing {

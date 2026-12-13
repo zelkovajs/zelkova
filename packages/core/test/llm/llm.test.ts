@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+
+import { putSecret } from '../support/secrets.js';
 import { z } from 'zod';
 
 import { ZelkovaError } from '../../src/contracts/index.js';
@@ -20,7 +22,6 @@ import { grantCaller, newHarness, request, sessionCaller } from '../runtime/supp
 import type { Harness, HarnessOptions } from '../runtime/support/harness.js';
 import {
   LlmClient,
-  ModelAdapterKind,
   RETRY_AFTER_MAX_MS,
   checkModels,
   costOf,
@@ -30,17 +31,16 @@ import {
   retryDelayMs,
   usagePurgeAfter,
 } from '../../src/llm/index.js';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { LlmOptions, LlmSettingsInput, RunningLlm } from '../../src/llm/index.js';
 import type {
   AdapterCallContext,
   ConfigurableModel,
   ConfiguredModel,
-  LlmOptions,
-  LlmSettingsInput,
   ModelConfig,
   ModelRequest,
   ModelResponse,
-  RunningLlm,
-} from '../../src/llm/index.js';
+} from '@zelkovajs/adapter-kit/contracts';
 
 /** One scripted reply: a response, an error, or a call that never ends. */
 type ScriptedReply = { text: string; after?: Promise<void> } | { toolCall: string; vendor?: unknown } | { error: ZelkovaError } | 'hang';
@@ -54,6 +54,8 @@ interface ScriptedConfig extends ModelConfig {
   /** The credential of each adapter that closed, in close order. */
   closed?: Array<string | null>;
   failOpen?: boolean;
+  /** Runs at the start of each open. The open waits for its promise. */
+  beforeOpen?: () => Promise<void>;
   /** True to report tool support. The default is false. */
   tools?: boolean;
 }
@@ -71,6 +73,7 @@ class ScriptedModel {
   }
 
   async open(credential: string | null): Promise<void> {
+    await this.config.beforeOpen?.();
     if (this.config.failOpen === true) throw new Error('The vendor refused the key.');
     this.credential = credential;
     (this.config.opened ??= []).push(credential);
@@ -174,7 +177,7 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
     ...options.harness,
   });
   harness = h;
-  for (const [name, value] of Object.entries(options.secrets ?? {})) await h.store.secrets.put(name, 'model', value, h.carol);
+  for (const [name, value] of Object.entries(options.secrets ?? {})) await putSecret(h, name, 'model', value, h.carol);
   llm = await createLlm({
     models: options.models,
     ...(options.settings !== undefined ? { settings: options.settings } : {}),
@@ -182,6 +185,7 @@ async function start(options: Start): Promise<{ h: Harness; llm: RunningLlm }> {
     secretChanges: h.store,
     store: options.store?.(h.store) ?? h.store,
     access: h.access,
+    workflows: new Set(['drafter']),
     allowNewModels: options.allowNewModels ?? true,
     logger: h.logger,
     ...(options.metrics !== undefined ? { metrics: options.metrics } : {}),
@@ -596,7 +600,7 @@ describe('LLM provider', () => {
 
     const id = await submit(h);
     await waitUntil(() => config.calls.length === 1);
-    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    await putSecret(h, 'model.vendor', 'model', 'key-2', h.carol);
     // The zelkova_secrets notification makes the provider open a fresh adapter with the new key.
     await waitUntil(() => config.opened?.length === 2);
     expect(config.opened).toEqual(['key-1', 'key-2']);
@@ -623,7 +627,7 @@ describe('LLM provider', () => {
 
     const id = await submit(h);
     await waitUntil(() => config.calls.length === 1);
-    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    await putSecret(h, 'model.vendor', 'model', 'key-2', h.carol);
     // The call still waits for its timeout, but the drain timeout closes its adapter.
     await waitUntil(() => config.closed?.length === 1);
     expect(config.closed).toEqual(['key-1']);
@@ -638,7 +642,7 @@ describe('LLM provider', () => {
     const config = scripted([{ text: 'ok' }], { credentials: 'vendor' });
     const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, secrets: { 'model.vendor': 'key-1' } });
     config.failOpen = true;
-    await h.store.secrets.put('model.vendor', 'model', 'key-2', h.carol);
+    await putSecret(h, 'model.vendor', 'model', 'key-2', h.carol);
     await provider.secretChanged('model.vendor');
 
     expect(provider.available('default')).toBe(true);
@@ -655,9 +659,27 @@ describe('LLM provider', () => {
     const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
     expect(provider.available('default')).toBe(false);
 
-    await h.store.secrets.put('model.vendor', 'model', 'key-1', h.carol);
+    await putSecret(h, 'model.vendor', 'model', 'key-1', h.carol);
     await waitUntil(() => provider.available('default'));
     expect(config.opened).toEqual(['key-1']);
+  });
+
+  it('opens the adapter again when its key changes while startup opens it (#700)', async () => {
+    const config = scripted([{ text: 'ok' }], {
+      credentials: 'vendor',
+      beforeOpen: async () => {
+        // The key changes after the first open read it, and before the provider ends its startup.
+        if (config.opened === undefined) await putSecret(harness!, 'model.vendor', 'model', 'key-2', harness!.carol);
+      },
+    });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, secrets: { 'model.vendor': 'key-1' } });
+
+    await waitUntil(() => config.opened?.length === 2);
+    expect(config.opened).toEqual(['key-1', 'key-2']);
+    await waitUntil(() => config.closed?.length === 1);
+    expect(config.closed).toEqual(['key-1']);
+    await chatClient(provider, sessionCaller(h.alice)).generate({ instructions: 'Chat.', input: 'Hi.' });
+    expect(config.calls.map((call) => call.credential)).toEqual(['key-2']);
   });
 
   it('times out an adapter call after llm.callTimeout, retries it in place, and then gives the error to the step', async () => {
@@ -907,6 +929,136 @@ describe('LLM provider startup', () => {
 
   it('declares no secret for a model without credentials', () => {
     expect(llmContribution({ default: ScriptedModel.configure(scripted([])) }).secretReferences?.()).toEqual({});
+  });
+});
+
+describe('the open of a model adapter whose host gives no answer (#695)', () => {
+  /** Starts the provider with `default`, whose open waits until the test calls `end`, and `other`, which opens at once. */
+  async function startWithHangingDefault(failOpen = false) {
+    const clock = manualClock();
+    let started = false;
+    let end!: () => void;
+    const answer = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const config = scripted([{ text: 'Hello.' }], {
+      beforeOpen: async () => {
+        started = true;
+        await answer;
+        config.failOpen = failOpen;
+      },
+    });
+    const other = scripted([]);
+    let ready = false;
+    const pending = start({ models: { default: ScriptedModel.configure(config), other: ScriptedModel.configure(other) }, clock }).then((started) => {
+      ready = true;
+      return started;
+    });
+    await waitUntil(() => started);
+    return { clock, config, end, pending, ready: () => ready };
+  }
+
+  it('startup waits 5 seconds, the model is unavailable, and it opens when its open ends', async () => {
+    const { clock, config, end, pending, ready } = await startWithHangingDefault();
+    clock.advance(4_999);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ready()).toBe(false);
+    clock.advance(1);
+    const { h, llm: provider } = await pending;
+
+    expect(provider.available('default')).toBe(false);
+    expect(provider.available('other')).toBe(true);
+    expect((await provider.models()).map((m) => [m.name, m.available, m.lastErrorCode])).toEqual([
+      ['default', false, null],
+      ['other', true, null],
+    ]);
+    expect(h.lines.filter((line) => line.module === 'llm')).toEqual([
+      expect.objectContaining({ level: 'warn', model: 'default', msg: 'A model adapter did not open in 5 seconds. The model is unavailable until the open ends.' }),
+    ]);
+    const chat = chatClient(provider, sessionCaller(h.alice));
+    await expect(chat.generate({ instructions: 'Chat.', input: 'Hi.' })).rejects.toMatchObject({ code: 'source_unavailable' });
+    expect(config.calls).toHaveLength(0);
+
+    end();
+    await waitUntil(() => provider.available('default'));
+    expect((await chat.generate({ instructions: 'Chat.', input: 'Hi.' })).text).toBe('Hello.');
+    expect(h.lines.filter((line) => line.module === 'llm')).toHaveLength(1);
+  });
+
+  it('logs a first open that fails after the wait as a failed open, and the model stays unavailable', async () => {
+    const { clock, end, pending } = await startWithHangingDefault(true);
+    clock.advance(5_000);
+    const { h, llm: provider } = await pending;
+
+    end();
+    await waitUntil(async () => (await provider.models())[0]?.lastErrorCode === 'internal');
+    expect(provider.available('default')).toBe(false);
+    expect(h.lines.filter((line) => line.module === 'llm').map((line) => line.msg)).toEqual([
+      'A model adapter did not open in 5 seconds. The model is unavailable until the open ends.',
+      'A model adapter did not open. The model is unavailable.',
+    ]);
+  });
+});
+
+describe('the retry of a failed open of a model adapter (#705)', () => {
+  it('acceptance 21: tries the open again after 1, 2, 4, 8, 16 and 32 seconds, then each 60 seconds, and opens when the host comes back', async () => {
+    const clock = manualClock();
+    const start0 = clock.now().getTime();
+    // The time of each open, in seconds after startup.
+    const tries: number[] = [];
+    const config = scripted([{ text: 'Hello.' }], {
+      failOpen: true,
+      beforeOpen: async () => {
+        tries.push((clock.now().getTime() - start0) / 1_000);
+      },
+    });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, clock });
+    expect(provider.available('default')).toBe(false);
+
+    const llmLines = () => h.lines.filter((line) => line.module === 'llm');
+    for (const waitMs of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
+      const before = tries.length;
+      clock.advance(waitMs - 1);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(tries).toHaveLength(before);
+      clock.advance(1);
+      // The failed open logs its line. The swap then sets the timer of the next retry.
+      await waitUntil(() => llmLines().length === before + 1);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(tries).toEqual([0, 1, 3, 7, 15, 31, 63, 123, 183]);
+    // Each failed retry logs its line. The model has no adapter, so the line says that it is unavailable.
+    expect(llmLines()).toHaveLength(9);
+    expect(new Set(llmLines().map((line) => line.msg))).toEqual(
+      new Set(['A model adapter did not open. The model is unavailable.']),
+    );
+
+    // The host comes back. The next retry opens the model.
+    config.failOpen = false;
+    clock.advance(60_000);
+    await waitUntil(() => provider.available('default'));
+    expect(tries).toHaveLength(10);
+    const chat = chatClient(provider, sessionCaller(h.alice));
+    expect((await chat.generate({ instructions: 'Chat.', input: 'Hi.' })).text).toBe('Hello.');
+    clock.advance(600_000);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(tries).toHaveLength(10);
+  });
+
+  it('stops the retries at shutdown', async () => {
+    const clock = manualClock();
+    let tries = 0;
+    const config = scripted([], {
+      failOpen: true,
+      beforeOpen: async () => {
+        tries += 1;
+      },
+    });
+    const { llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, clock });
+    await provider.close();
+    clock.advance(600_000);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(tries).toBe(1);
   });
 });
 
@@ -1217,5 +1369,139 @@ describe('chat calls', () => {
     const calls = await chatRows(h);
     expect(calls).toHaveLength(1);
     expect(JSON.stringify(calls)).not.toContain(marker);
+  });
+});
+
+describe('budgets and usage', () => {
+  /** 20,000 USD per million output tokens: one scripted reply of 500 output tokens costs 10 USD. */
+  const TEN_USD = { inputPerMTok: 0, outputPerMTok: 20_000, cachedInputPerMTok: 0 };
+
+  async function failure(fn: () => Promise<unknown>): Promise<{ code: string; details: unknown }> {
+    try {
+      await fn();
+    } catch (error) {
+      if (error instanceof ZelkovaError) return { code: error.code, details: error.details ?? null };
+      throw error;
+    }
+    throw new Error('The call did not fail.');
+  }
+
+  async function budgetEntries(h: Harness): Promise<Array<Record<string, unknown>>> {
+    await h.logger.flush();
+    const { rows } = await h.pg.query<{ meta: Record<string, unknown> }>(
+      "select meta from logs where kind = 'admin' and meta->>'action' like 'budget.%' order by id",
+    );
+    return rows.map((row) => row.meta);
+  }
+
+  it('acceptance 5 and 14: a chat call counts against the account budget only, and a spent account budget refuses chat and workflow calls', async () => {
+    const config = scripted([{ text: 'One.' }, { text: 'Two.' }, { text: 'unused' }], { price: TEN_USD });
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+    const carol = sessionCaller(h.carol);
+    const chat = chatClient(provider, sessionCaller(h.alice));
+    // A chat call has no run and no workflow, so these budgets do not apply to it.
+    await provider.admin.setBudget(carol, { scope: 'workflow', target: '*', limitUsd: 0 });
+    await provider.admin.setBudget(carol, { scope: 'run', target: '*', limitUsd: 0 });
+    await provider.admin.setBudget(carol, { scope: 'account', target: h.alice, limitUsd: 20 });
+
+    expect((await chat.generate({ instructions: 'Chat.', input: 'x' })).text).toBe('One.');
+    expect((await chat.generate({ instructions: 'Chat.', input: 'y' })).text).toBe('Two.');
+    const refused = await failure(() => chat.generate({ instructions: 'Chat.', input: 'z' }));
+    expect(refused).toEqual({ code: 'budget_exceeded', details: { scope: 'account', target: h.alice, limitUsd: 20, spentUsd: 20 } });
+
+    await provider.admin.setBudget(carol, { scope: 'workflow', target: '*', limitUsd: null });
+    await provider.admin.setBudget(carol, { scope: 'run', target: '*', limitUsd: null });
+    script = caught((_ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' }));
+    const id = await submit(h);
+    await finished(h, id);
+    expect((await view(h, id)).result).toMatchObject({ code: 'budget_exceeded', details: { scope: 'account', limitUsd: 20 } });
+    expect(config.calls).toHaveLength(2);
+  });
+
+  it('setBudget needs zelkova:models in a session, checks the scope, the limit and the target, and writes one entry for each change', async () => {
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(scripted([])) } });
+    const carol = sessionCaller(h.carol);
+    const set = (budget: { scope: string; target: string; limitUsd: number | null }) =>
+      failure(() => provider.admin.setBudget(carol, budget as Parameters<typeof provider.admin.setBudget>[1]));
+
+    expect(await failure(() => provider.admin.setBudget(grantCaller(h.carol, []), { scope: 'account', target: '*', limitUsd: 1 }))).toMatchObject({
+      code: 'permission_denied',
+      details: { reason: 'session_required' },
+    });
+    expect(await failure(() => provider.admin.setBudget(sessionCaller(h.bob), { scope: 'account', target: '*', limitUsd: 1 }))).toMatchObject({
+      code: 'permission_denied',
+      details: { missing: ['zelkova:models'] },
+    });
+    expect(await set({ scope: 'team', target: '*', limitUsd: 1 })).toMatchObject({ code: 'invalid_input', details: { field: 'scope' } });
+    for (const limitUsd of [-1, 1.234, 10_000_000_000, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(await set({ scope: 'account', target: '*', limitUsd })).toMatchObject({ code: 'invalid_input', details: { field: 'limitUsd' } });
+    }
+    expect(await set({ scope: 'account', target: 'acc_unknown', limitUsd: 1 })).toMatchObject({ code: 'not_found' });
+    expect(await set({ scope: 'run', target: 'payroll', limitUsd: 1 })).toMatchObject({ code: 'not_found' });
+
+    await provider.admin.setBudget(carol, { scope: 'workflow', target: 'drafter', limitUsd: 9_999_999_999.99 });
+    await provider.admin.setBudget(carol, { scope: 'account', target: h.alice, limitUsd: 10 });
+    await provider.admin.setBudget(carol, { scope: 'account', target: '*', limitUsd: 0.5 });
+    await provider.admin.setBudget(carol, { scope: 'account', target: h.alice, limitUsd: 12.25 });
+    // A removal of a budget that does not exist changes nothing and writes no entry.
+    await provider.admin.setBudget(carol, { scope: 'run', target: 'drafter', limitUsd: null });
+    await provider.admin.setBudget(carol, { scope: 'account', target: '*', limitUsd: null });
+
+    expect(await provider.admin.budgets(carol)).toEqual([
+      { scope: 'account', target: h.alice, limitUsd: 12.25, updatedBy: h.carol, updatedAt: expect.any(String) },
+      { scope: 'workflow', target: 'drafter', limitUsd: 9_999_999_999.99, updatedBy: h.carol, updatedAt: expect.any(String) },
+    ]);
+    expect(await budgetEntries(h)).toEqual([
+      { action: 'budget.set', scope: 'workflow', target: 'drafter', after: 9_999_999_999.99 },
+      { action: 'budget.set', scope: 'account', target: h.alice, after: 10 },
+      { action: 'budget.set', scope: 'account', target: '*', after: 0.5 },
+      { action: 'budget.set', scope: 'account', target: h.alice, before: 10, after: 12.25 },
+      { action: 'budget.remove', scope: 'account', target: '*', before: 0.5 },
+    ]);
+    expect(await failure(() => provider.admin.budgets(sessionCaller(h.bob)))).toMatchObject({ code: 'permission_denied' });
+  });
+
+  it('acceptance 17: the usage of a month counts each call and each failed call, and groups by model, account or workflow', async () => {
+    const config = scripted(
+      [{ text: 'One.' }, { text: 'Two.' }, { error: new ZelkovaError('non_retryable', 'The vendor refused the request.') }, { text: 'Run.' }],
+      { price: TEN_USD },
+    );
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+    const carol = sessionCaller(h.carol);
+    const chat = chatClient(provider, sessionCaller(h.alice));
+    await chat.generate({ instructions: 'Chat.', input: 'x' });
+    await chat.generate({ instructions: 'Chat.', input: 'y' });
+    await failure(() => chat.generate({ instructions: 'Chat.', input: 'z' }));
+    script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' });
+    await finished(h, await submit(h));
+
+    const month = new Date().toISOString().slice(0, 7);
+    const tokens = (calls: number) => ({ inputTokens: 1_000 * calls, outputTokens: 500 * calls, cachedInputTokens: 100 * calls });
+    expect(await provider.admin.usage(carol, { month, groupBy: 'model' })).toEqual([
+      { key: 'default', costUsd: 30, ...tokens(3), calls: 4, failedCalls: 1 },
+    ]);
+    expect(await provider.admin.usage(carol, { month, groupBy: 'account' })).toEqual([
+      { key: h.alice, costUsd: 30, ...tokens(3), calls: 4, failedCalls: 1 },
+    ]);
+    expect(await provider.admin.usage(carol, { month, groupBy: 'workflow' })).toEqual([
+      { key: null, costUsd: 20, ...tokens(2), calls: 3, failedCalls: 1 },
+      { key: 'drafter', costUsd: 10, ...tokens(1), calls: 1, failedCalls: 0 },
+    ]);
+    expect(await provider.admin.usage(carol, { month: '2020-01', groupBy: 'model' })).toEqual([]);
+  });
+
+  it('usage refuses a later month, a value that is not YYYY-MM, an unknown group and a caller without zelkova:models', async () => {
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(scripted([])) } });
+    const carol = sessionCaller(h.carol);
+    const now = new Date();
+    const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+    const month = now.toISOString().slice(0, 7);
+    for (const query of [{ month: next, groupBy: 'model' }, { month: '2026-13', groupBy: 'model' }, { month, groupBy: 'run' }]) {
+      expect(await failure(() => provider.admin.usage(carol, query as { month: string; groupBy: 'model' }))).toMatchObject({ code: 'invalid_input' });
+    }
+    expect(await failure(() => provider.admin.usage(sessionCaller(h.bob), { month, groupBy: 'model' }))).toMatchObject({
+      code: 'permission_denied',
+      details: { missing: ['zelkova:models'] },
+    });
   });
 });

@@ -1,4 +1,4 @@
-// The sample of the guide "Write a user adapter" on the documentation website.
+// The sample of the guide "Write a chat service adapter" on the documentation website.
 // `adapter.test.ts` runs it against `fakeZelkova`.
 // #region adapter
 import { ConversationalAdapter } from '@zelkovajs/adapter-kit';

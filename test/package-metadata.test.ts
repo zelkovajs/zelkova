@@ -29,10 +29,11 @@ const packages = readdirSync(`${root}packages`).sort();
 const expectedName = (dir: string): string => (dir === 'create-zelkova' ? dir : `@zelkovajs/${dir}`);
 
 // Each integration brings its own third-party dependency. The core holds all the other code.
-const integrations = ['adapter-gdrive', 'adapter-http', 'adapter-postgres', 'model-anthropic'];
-// A user adapter runs as a separate service. So the adapter kit has no run-time dependency on the core.
+// An integration builds on the adapter kit, not on the core. Issue #472 states the rule.
+const integrations = ['adapter-browser', 'adapter-gdrive', 'adapter-http', 'adapter-postgres', 'key-gcp-kms', 'model-anthropic', 'model-openai', 'secrets-op'];
+// A chat service adapter runs as a separate service. So the adapter kit does not depend on the core.
 const standalone = ['adapter-kit', 'create-zelkova'];
-// A shipped user adapter depends only on the adapter kit, not on the core.
+// A shipped chat service adapter depends only on the adapter kit, not on the core.
 const userAdapters = ['adapter-slack'];
 const zelkovaNames = (deps: Record<string, string> | undefined): string[] =>
   Object.keys(deps ?? {}).filter((name) => name.startsWith('@zelkovajs/'));
@@ -45,7 +46,7 @@ describe('the published packages', () => {
 
   // A new internal module goes into packages/core, not into a new package. Issue #216
   // states the rule.
-  it('publishes the core, the two commands, the adapter kit, the user adapters and one package for each integration', () => {
+  it('publishes the core, the two commands, the adapter kit, the chat service adapters and one package for each integration', () => {
     expect(packages).toEqual(['adapter-kit', 'cli', 'core', 'create-zelkova', ...userAdapters, ...integrations].sort());
   });
 
@@ -67,9 +68,10 @@ describe('the published packages', () => {
       expect(pkg.publishConfig?.access).toBe('public');
     });
 
-    // A peer dependency makes the project install one copy of the core. Two copies would
-    // break the registries of the core, such as the kinds of the model adapters.
-    it('depends on no @zelkovajs package other than the core, or the adapter kit for a user adapter', () => {
+    // The core depends on the adapter kit, and each integration names the kit as a peer
+    // dependency. So the project installs one copy of the kit. Two copies would break
+    // the decorators of the kit, which the core reads, and the checks of `ZelkovaError`.
+    it('depends on no @zelkovajs package other than the core or the adapter kit', () => {
       if (userAdapters.includes(dir)) {
         expect(zelkovaNames(pkg.dependencies)).toEqual(['@zelkovajs/adapter-kit']);
         expect(zelkovaNames(pkg.peerDependencies)).toEqual([]);
@@ -77,14 +79,22 @@ describe('the published packages', () => {
         expect(zelkovaNames(pkg.dependencies)).toEqual([]);
         expect(zelkovaNames(pkg.peerDependencies)).toEqual([]);
       } else if (dir === 'core') {
-        expect(zelkovaNames(pkg.dependencies)).toEqual([]);
+        expect(zelkovaNames(pkg.dependencies)).toEqual(['@zelkovajs/adapter-kit']);
+        expect(zelkovaNames(pkg.peerDependencies)).toEqual([]);
       } else if (integrations.includes(dir)) {
         expect(zelkovaNames(pkg.dependencies)).toEqual([]);
-        expect(pkg.peerDependencies?.['@zelkovajs/core']).toBe('workspace:^');
+        expect(zelkovaNames(pkg.peerDependencies)).toEqual(['@zelkovajs/adapter-kit']);
+        expect(pkg.peerDependencies?.['@zelkovajs/adapter-kit']).toBe('workspace:^');
       } else {
         expect(zelkovaNames(pkg.dependencies)).toEqual(['@zelkovajs/core']);
+        expect(zelkovaNames(pkg.peerDependencies)).toEqual([]);
       }
-      expect(zelkovaNames(pkg.peerDependencies).filter((name) => name !== '@zelkovajs/core')).toEqual([]);
+    });
+
+    it.runIf(integrations.includes(dir))('imports nothing from @zelkovajs/core in its source', () => {
+      for (const file of readdirSync(`${root}packages/${dir}/src`)) {
+        expect(read(`packages/${dir}/src/${file}`)).not.toMatch(/from '@zelkovajs\/core/);
+      }
     });
 
     it('puts dist, LICENSE and NOTICE in the tarball', () => {

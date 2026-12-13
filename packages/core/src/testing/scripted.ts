@@ -1,6 +1,6 @@
 import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
-import type { ModelAdapter, ModelResponse } from '../llm/index.js';
+import type { ModelAdapter, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import { runHooks } from '../runtime/index.js';
 
 /** One answer of a scripted model. */

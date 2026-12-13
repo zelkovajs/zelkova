@@ -1,6 +1,6 @@
-// The interfaces for the authors of an adapter or a model provider.
-// `@zelkovajs/core/contracts` exports this file. A first-party integration, such as
-// `@zelkovajs/adapter-postgres`, imports only from here and from `@zelkovajs/core`.
+// The shared types of the core: the response types of the `/v1` API, the data and LLM
+// modules. `@zelkovajs/core/contracts` exports this file. An adapter imports its
+// contracts from `@zelkovajs/adapter-kit/contracts`, not from here.
 export * from '../contracts/index.js';
 export * from '../data/index.js';
 export * from '../llm/index.js';

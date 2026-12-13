@@ -1,0 +1,194 @@
+# Trial 0010: a stand-in office on a tailnet. README.md states each step.
+#
+# - `office` is a closed network with no route to the outside (internal: true).
+#   The file server and the database in it stand in for the office NAS.
+# - `router` is the Tailscale subnet router of the office. It is in `office` and
+#   in `uplink`, which gives it the internet path to Tailscale.
+# - `operator-ts` and `operator` stand in for one Zelkova instance in the cloud of
+#   the operator: tailscaled as a sidecar in kernel mode, and the application
+#   container in the network namespace of that sidecar. They are not in `office`.
+# - `operator-us-ts` and `operator-us` are the same pair in userspace mode.
+# - `probe` and `local-ts` are for the local checks. They need no tailnet.
+#
+# The services of the profiles `tailnet` and `userspace` log in to a tailnet with
+# an auth key from the environment. No key goes into a file.
+#
+# No service publishes a port on the host.
+
+name: zelkova-trial-0010
+
+x-trial-env: &trial-env
+  # Throwaway passwords of the closed office network. They are not secrets.
+  TRIAL_FILES_PASSWORD: trial-files-only
+  TRIAL_DB_PASSWORD: trial-db-only
+
+networks:
+  office:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.210.0.0/24
+  uplink: {}
+  operator: {}
+
+services:
+  files:
+    build: ./files
+    environment: *trial-env
+    networks:
+      office:
+        ipv4_address: 10.210.0.10
+
+  office-db:
+    image: postgres:17-alpine
+    # Port 15432 in the office network. The host publishes no port.
+    command: ["postgres", "-c", "port=15432"]
+    environment:
+      POSTGRES_USER: trial
+      POSTGRES_DB: office
+      POSTGRES_PASSWORD: trial-db-only
+    networks:
+      office:
+        ipv4_address: 10.210.0.20
+
+  router:
+    image: tailscale/tailscale:v1.104.7
+    profiles: [tailnet, userspace]
+    hostname: trial-office-router
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY_ROUTER:?Set TS_AUTHKEY_ROUTER. README.md states how.}
+      TS_USERSPACE: "false"
+      TS_ROUTES: 10.210.0.0/24
+      TS_EXTRA_ARGS: --advertise-tags=tag:zelkova-trial-router --ssh
+      TS_HOSTNAME: trial-office-router
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add: [NET_ADMIN, NET_RAW]
+    sysctls:
+      net.ipv4.ip_forward: 1
+    networks:
+      office:
+        ipv4_address: 10.210.0.2
+      uplink: {}
+    depends_on: [files, office-db]
+
+  # Kernel mode: tailscaled makes tailscale0, and the kernel routes 10.210.0.0/24 to it.
+  operator-ts:
+    image: tailscale/tailscale:v1.104.7
+    profiles: [tailnet]
+    hostname: trial-operator
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY_OPERATOR:?Set TS_AUTHKEY_OPERATOR. README.md states how.}
+      TS_USERSPACE: "false"
+      TS_EXTRA_ARGS: --advertise-tags=tag:zelkova-trial --accept-routes
+      TS_HOSTNAME: trial-operator
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add: [NET_ADMIN, NET_RAW]
+    networks: [operator]
+
+  operator:
+    build:
+      context: .
+      dockerfile: operator.Dockerfile
+    profiles: [tailnet]
+    network_mode: service:operator-ts
+    environment:
+      <<: *trial-env
+      TRIAL_MODE: kernel
+    depends_on: [operator-ts]
+
+  # Userspace mode: no TUN device and no added capability. tailscaled gives a SOCKS5
+  # proxy on 1055 and an HTTP proxy on 1056, on localhost of the shared namespace.
+  operator-us-ts:
+    image: tailscale/tailscale:v1.104.7
+    profiles: [userspace]
+    hostname: trial-operator-us
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY_OPERATOR:?Set TS_AUTHKEY_OPERATOR. README.md states how.}
+      TS_USERSPACE: "true"
+      TS_EXTRA_ARGS: --advertise-tags=tag:zelkova-trial --accept-routes
+      TS_HOSTNAME: trial-operator-us
+      TS_SOCKS5_SERVER: localhost:1055
+      TS_OUTBOUND_HTTP_PROXY_LISTEN: localhost:1056
+    networks: [operator]
+
+  operator-us:
+    build:
+      context: .
+      dockerfile: operator.Dockerfile
+    profiles: [userspace]
+    network_mode: service:operator-us-ts
+    environment:
+      <<: *trial-env
+      TRIAL_MODE: userspace
+      TRIAL_SOCKS5: socks5://localhost:1055
+      HTTP_PROXY: http://localhost:1056
+      HTTPS_PROXY: http://localhost:1056
+      NODE_USE_ENV_PROXY: "1"
+    depends_on: [operator-us-ts]
+
+  # Local checks. `probe` is in the office network itself.
+  probe:
+    build:
+      context: .
+      dockerfile: operator.Dockerfile
+    profiles: [local]
+    environment:
+      <<: *trial-env
+      TRIAL_MODE: direct
+    networks: [office]
+
+  # The operator container with no Tailscale: it is in the `operator` network only.
+  operator-alone:
+    build:
+      context: .
+      dockerfile: operator.Dockerfile
+    profiles: [local]
+    environment:
+      <<: *trial-env
+      TRIAL_MODE: no-tailscale
+    networks: [operator]
+
+  # A kernel SMB mount in a container needs CAP_SYS_ADMIN, and on a host with
+  # AppArmor also an unconfined profile. The local checks show both cases.
+  mount-probe:
+    build:
+      context: .
+      dockerfile: operator.Dockerfile
+    profiles: [local]
+    cap_add: [SYS_ADMIN, DAC_READ_SEARCH]
+    security_opt: ["apparmor:unconfined"]
+    environment: *trial-env
+    networks: [office]
+
+  # tailscaled in userspace mode with no login, in the office network only. The
+  # office network has no route to the internet, so it cannot reach Tailscale.
+  # Its proxies still dial a host on the local network. The local checks use it
+  # to test the proxy clients of checks.mjs.
+  local-ts:
+    image: tailscale/tailscale:v1.104.7
+    profiles: [local]
+    entrypoint:
+      - tailscaled
+      - --tun=userspace-networking
+      - "--state=mem:"
+      - --no-logs-no-support
+      - --socks5-server=localhost:1055
+      - --outbound-http-proxy-listen=localhost:1056
+    networks: [office]
+
+  local-us:
+    build:
+      context: .
+      dockerfile: operator.Dockerfile
+    profiles: [local]
+    network_mode: service:local-ts
+    environment:
+      <<: *trial-env
+      TRIAL_MODE: local-userspace
+      TRIAL_SOCKS5: socks5://localhost:1055
+      HTTP_PROXY: http://localhost:1056
+      HTTPS_PROXY: http://localhost:1056
+      NODE_USE_ENV_PROXY: "1"
+    depends_on: [local-ts]

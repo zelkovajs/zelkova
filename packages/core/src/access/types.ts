@@ -42,7 +42,8 @@ export type { Explanation };
 
 /** Matches run_waits.answerable_by. */
 export type AnswerRule =
-  ({ starter: true } | { permission: Permission; excludeStarter?: boolean })
+  ({ starter: true } | { permission: Permission; excludeStarter?: boolean }
+   | { account: AccountId })  // milestone 7: the re-login wait of a browser connection
   & { humanOnly?: boolean }; // set by the runtime on every approval wait for an action tool
 
 export interface AccessManagement extends AccessCheck {
@@ -52,6 +53,12 @@ export interface AccessManagement extends AccessCheck {
    * does not name `options`, so it is an addition.
    */
   require(caller: Caller, permissions: readonly Permission[], options?: { attempt?: string }): Promise<void>;
+  /**
+   * Resolves if the caller holds at least one `zelkova:` permission: the caller is an
+   * administrator. Otherwise it writes an `access.denied` entry and throws
+   * `permission_denied` with no `details.missing`. `attempt` is as in `require`.
+   */
+  requireAdministrator(caller: Caller, options?: { attempt?: string }): Promise<void>;
   /** Runs fn inside a permission cache scope. Entry points wrap each request, and the runtime wraps each run resume. */
   scope<R>(fn: () => Promise<R>): Promise<R>;
   /**

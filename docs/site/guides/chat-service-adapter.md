@@ -1,7 +1,7 @@
-# Write a user adapter
+# Write a chat service adapter
 
-A user adapter connects a chat platform, such as Slack, to Zelkova. People then start
-workflows and answer questions of runs from that platform. A user adapter is a
+A chat service adapter connects a chat platform, such as Slack, to Zelkova. People then start
+workflows and answer questions of runs from that platform. A chat service adapter is a
 separate service, not a part of the Zelkova instance. This guide shows how to write
 one with `@zelkovajs/adapter-kit`.
 
@@ -35,7 +35,7 @@ Install the kit in the project of the service:
 
 The service needs an adapter credential. An administrator registers the adapter with
 `POST /v1/admin/adapters`, and the answer holds one `zka_...` credential.
-[User adapters](../concepts/identity-and-roles.md#user-adapters) states the steps, and
+[Chat service adapters](../concepts/identity-and-roles.md#chat-service-adapters) states the steps, and
 how a platform user gets a link to a Zelkova account.
 
 Give the service two environment variables:
@@ -47,8 +47,8 @@ Give the service two environment variables:
 
 ## The adapter class
 
-Extend `ConversationalAdapter`, and write `start` and `send`. The method `sendRich` is
-optional. This sample uses a `ChatClient`, which stands for the SDK of a platform:
+Extend `ConversationalAdapter`, and write `start` and `send`. The methods `sendRich`
+and `sendNotice` are optional. This sample uses a `ChatClient`, which stands for the SDK of a platform:
 
 <<< ../../../packages/adapter-kit/test/example-adapter.ts#adapter
 
@@ -57,6 +57,7 @@ optional. This sample uses a `ChatClient`, which stands for the SDK of a platfor
 | `start()` | Connects to the platform. It calls `this.receive(event)` for each event |
 | `send(thread, text)` | Posts plain text to a thread |
 | `sendRich(thread, message)` | Optional. Posts text with buttons and a link |
+| `sendNotice(platformUser, message)` | Optional. Sends a notice with a text and a link as a direct message to one person |
 
 The `thread` is the key of the conversation on the platform, with at most 256
 characters. For example, use `<channel>:<thread timestamp>` on Slack.
@@ -92,6 +93,18 @@ The kit ignores a token that it cannot decode, and it writes a log line.
 If the adapter has no `sendRich`, the kit calls `send` with a text version. The text
 of a proposal tells the person what to reply already. The buttons of a question become
 a line such as "Reply with one of: Yes, No".
+
+## Notices
+
+A notice goes to one person, outside a run thread. The re-login notice of a browser
+connection is one example. Zelkova adds a notice for each adapter where the person has
+a linked identity.
+
+If the adapter has `sendNotice`, the kit asks Zelkova for the notice items. It calls
+`sendNotice` with the platform user ID and a message with a text and a link. A failed
+notice gets the same retries as a failed post to a thread.
+
+An adapter without `sendNotice` gets no notice items, and it works as before.
 
 ## Run the service
 

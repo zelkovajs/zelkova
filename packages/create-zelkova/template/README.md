@@ -22,6 +22,9 @@ workflow reads notes from a PostgreSQL table, and an Anthropic model writes a su
 | `sql/notes.sql` | The notes table, with two sample rows |
 | `test/summarize-notes.test.ts` | The test of the workflow, with a fake context and a scripted model |
 | `tsconfig.build.json` | The settings of `npm run build`: it compiles `src/` to `dist/` |
+| `Dockerfile` | The container image: the build output and the production dependencies, with no shell |
+| `.dockerignore` | The files that the image build does not read, with the local state of `zelkova dev` |
+| `compose.yaml` | An example deployment with Docker Compose: the instance from the image, PostgreSQL and a browser worker |
 | `pnpm-workspace.yaml` | The pnpm settings: the install scripts that pnpm runs |
 
 ## Install scripts
@@ -57,6 +60,18 @@ and then start the built entry file:
 instance needs the variables of step 3 below. The deploy guide of the Zelkova
 documentation states each step on a server.
 
+`Dockerfile` builds a container image of the project. The image needs the lockfile
+of the first install:
+
+    docker build -t my-app .
+
+The image runs `zelkova start`. It has no shell, so give a one-off command in place
+of `start`, for example `docker run --rm <variables> my-app migrate`.
+
+`compose.yaml` runs the image with Docker Compose. Its first lines state the commands.
+The service `browser-worker` starts only with `--profile browser`. It needs the
+package `@zelkovajs/adapter-browser` in the project.
+
 ## Run the instance
 
 1. Create the database of the instance and the database of the notes:
@@ -70,16 +85,20 @@ documentation states each step on a server.
        psql -d app -f sql/notes.sql
        psql -d app -c "grant select on notes to app_reader"
 
-3. Start the instance:
+3. Start the instance. `zelkova dev` uses the `env` secret store, so the two
+   credentials go in `ZELKOVA_SECRET__*` variables:
 
        export ZELKOVA_DATABASE_URL=postgres://<user>:<password>@localhost:5432/zelkova_dev
+       export ZELKOVA_SECRET__APP_DB=choose-a-password
+       export ZELKOVA_SECRET__ANTHROPIC='<Anthropic API key>'
        npm run dev
 
 4. Open the URL that the command prints, and set the password of the first owner.
 
-The instance needs two stored secrets: `connection.app-db` holds the password of
-`app_reader`, and `model.anthropic` holds the API key. Until you store them, the
+The instance needs two secrets: `connection.app-db` names `ZELKOVA_SECRET__APP_DB`,
+and `model.anthropic` names `ZELKOVA_SECRET__ANTHROPIC`. Until you set them, the
 instance starts without the adapter and the model.
 
-`docs/milestones/1-first-run.md` in the Zelkova repository states how to store the
-secrets and how to give the owner the `analyst` role.
+The page "The first run" of the Zelkova documentation states how to set the secrets
+and how to give the owner the `analyst` role:
+<https://zelkovajs.com/getting-started/first-run.html>.

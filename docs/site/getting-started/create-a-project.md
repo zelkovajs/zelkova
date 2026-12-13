@@ -40,6 +40,8 @@ The command asks no questions. It refuses a directory that exists and is not emp
 | `sql/notes.sql` | The notes table, with two sample rows |
 | `test/summarize-notes.test.ts` | The test of the workflow |
 | `tsconfig.build.json` | The settings of `npm run build`: it compiles `src/` to `dist/` |
+| `Dockerfile` and `.dockerignore` | The container image of the project |
+| `compose.yaml` | An example deployment with Docker Compose |
 
 The workflow reads the most recent notes through the tool `recent_notes`. Then a
 model writes a summary of the notes:

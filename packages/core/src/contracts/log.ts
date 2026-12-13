@@ -18,6 +18,7 @@ export interface LogEntry {
   kind: LogKind;
   requestId?: RequestId;
   runId?: RunId;
+  workflow?: string;              // the workflow of the run, for the workflow filter (milestone 5)
   accountId?: AccountId;          // the run's caller, or the administrator for 'admin'
   name?: string;                  // step, tool, model, or wait name
   outcome: 'ok' | 'error';

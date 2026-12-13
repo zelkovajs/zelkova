@@ -108,10 +108,13 @@ describe('GET /v1/openapi.json', () => {
     const h = await open();
     const owner = operations(await documentOf(h.server, h.alice.cookie));
     const member = operations(await documentOf(h.server, h.bob.cookie));
-    for (const operation of ['GET /v1/admin/accounts', 'GET /v1/admin/secrets', 'GET /v1/admin/logs', 'GET /v1/admin/roles']) {
+    for (const operation of ['GET /v1/admin/accounts', 'GET /v1/admin/secrets', 'GET /v1/admin/logs', 'GET /v1/admin/roles', 'GET /v1/admin/contexts', 'GET /v1/admin/system']) {
       expect(owner, operation).toContain(operation);
       expect(member, operation).not.toContain(operation);
     }
+    // The description states each filter of the log query, the workflow filter too.
+    const logs = (await documentOf(h.server, h.alice.cookie)).paths['/v1/admin/logs']?.['get'];
+    expect(logs?.['parameters']).toContainEqual(expect.objectContaining({ name: 'workflow', in: 'query' }));
     // A member signed in with a session may still read and revoke the own client grants.
     expect(member).toContain('GET /v1/me/grants');
     expect(member).toContain('GET /v1/runs/{id}');
@@ -138,7 +141,7 @@ describe('GET /v1/openapi.json', () => {
     expect(operations(document)).toContain('GET /v1/me');
   });
 
-  it('lists the chat route only for a session caller and a user adapter', async () => {
+  it('lists the chat route only for a session caller and a chat service adapter', async () => {
     const h = await open();
     const chat = 'POST /v1/threads/{thread}/messages';
     expect(operations(await documentOf(h.server, h.bob.cookie))).toContain(chat);
@@ -195,6 +198,20 @@ describe('GET /v1/openapi.json', () => {
     expectSchema(document, 'Me', await get('/v1/me'));
     expectSchema(document, 'AdminAccountPage', await get('/v1/admin/accounts'));
     expectSchema(document, 'ClientGrantList', await get('/v1/me/grants'));
+  });
+
+  it('describes the body of GET /v1/admin/link-blocks, with and without the account of the link', async () => {
+    const h = await open();
+    const document = await documentOf(h.server, h.alice.cookie);
+    await h.pg.query(
+      `insert into link_blocks (provider, tenant, external_id, blocked_by, display_name, account_id)
+       values ('slack', 'openapi', 'U-named', $1, 'bob.slack', $2), ('slack', 'openapi', 'U-old', $1, null, null)`,
+      [h.alice.id, h.bob.id],
+    );
+    const response = await h.server.fastify.inject({ method: 'GET', url: '/v1/admin/link-blocks', headers: { cookie: h.alice.cookie } });
+    const body = response.json<{ items: { account: unknown }[] }>();
+    expect(body.items.map((item) => item.account === null).sort()).toEqual([false, true]);
+    expectSchema(document, 'LinkBlockPage', body);
   });
 });
 

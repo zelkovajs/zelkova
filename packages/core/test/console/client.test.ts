@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { accountPath, accountRolePath, accountsPath, adminLinkPath, credentialPath, grantsPath, linkBlocksPath, runPath } from '../../console/src/app/client.js';
+import {
+  accountPath,
+  accountRolePath,
+  accountsPath,
+  adminLinkPath,
+  credentialPath,
+  grantsPath,
+  linkBlockPagePath,
+  linkBlocksPath,
+  runPath,
+} from '../../console/src/app/client.js';
 
 describe('runPath', () => {
   it('adds wait, and the known status when the page gives one', () => {
@@ -23,6 +33,8 @@ describe('the account paths', () => {
     expect(linkBlocksPath({ provider: 'slack', tenant: '', externalId: 'U 1&x' })).toBe(
       '/v1/admin/link-blocks?provider=slack&tenant=&externalId=U+1%26x',
     );
+    expect(linkBlockPagePath(50)).toBe('/v1/admin/link-blocks?limit=50');
+    expect(linkBlockPagePath(50, 'a+b=')).toBe('/v1/admin/link-blocks?limit=50&cursor=a%2Bb%3D');
     expect(accountRolePath('acc/1', 'sales team')).toBe('/v1/admin/accounts/acc%2F1/roles/sales%20team');
   });
 });

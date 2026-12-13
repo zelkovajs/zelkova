@@ -1,0 +1,55 @@
+# Arrangement A: one Zelkova instance and its Tailscale sidecar on one VM of the
+# operator's cloud. The guide "Arrangement A" of the Zelkova documentation states
+# each step. Put this file, `zelkova.env` and `.env` in one directory on each VM.
+# `.env` sets ZELKOVA_IMAGE and ZELKOVA_INSTANCE_ID for this file:
+#
+#   ZELKOVA_IMAGE=<registry>/<image>:<tag>
+#   ZELKOVA_INSTANCE_ID=<a name for this VM>
+#
+# The first start:
+#
+#   read -rs TS_AUTHKEY && export TS_AUTHKEY
+#   docker compose up -d
+#   unset TS_AUTHKEY && docker compose up -d    # removes the key from the container
+#
+# Only the sidecar has the TUN device and NET_ADMIN. The instance shares the
+# network namespace of the sidecar, so it reaches the office through the tailnet.
+name: zelkova-instance
+
+services:
+  tailscale:
+    image: tailscale/tailscale:v1.104.7
+    environment:
+      # A one-off tagged auth key. After the first start, the state volume keeps the device.
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_USERSPACE: "false"
+      TS_STATE_DIR: /var/lib/tailscale
+      # The device name in the tailnet is the instance ID.
+      TS_HOSTNAME: ${ZELKOVA_INSTANCE_ID:?Set ZELKOVA_INSTANCE_ID.}
+      # Linux turns off the subnet routes by default, so the sidecar accepts them.
+      TS_EXTRA_ARGS: --advertise-tags=tag:zelkova --accept-routes
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add: [NET_ADMIN, NET_RAW]
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    # The instance listens in the namespace of the sidecar, so the sidecar publishes its
+    # port. Let the firewall of the cloud allow this port only from the load balancer.
+    ports:
+      - 8080:8080
+    restart: unless-stopped
+
+  app:
+    image: ${ZELKOVA_IMAGE:?Set ZELKOVA_IMAGE.}
+    network_mode: service:tailscale
+    # The bootstrap variables of the deploy guide, one NAME=value line for each variable.
+    env_file: [zelkova.env]
+    environment:
+      ZELKOVA_INSTANCE_ID: ${ZELKOVA_INSTANCE_ID:?Set ZELKOVA_INSTANCE_ID.}
+    # More than app.shutdownTimeout (default 45s), so that the shutdown can end before SIGKILL.
+    stop_grace_period: 60s
+    depends_on: [tailscale]
+    restart: unless-stopped
+
+volumes:
+  tailscale-state: {}

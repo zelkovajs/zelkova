@@ -1,6 +1,7 @@
 import type { RoleDefinition } from './access/index.js';
-import type { ConfiguredAdapter, ContextClass } from './data/index.js';
-import type { ConfiguredModel } from './llm/index.js';
+import type { ContextClass } from './data/index.js';
+import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { ConfiguredModel } from '@zelkovajs/adapter-kit/contracts';
 import type { WorkflowClass } from './runtime/index.js';
 import type { ToolDefinition } from './tools/index.js';
 

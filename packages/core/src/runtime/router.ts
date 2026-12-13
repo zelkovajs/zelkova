@@ -21,7 +21,7 @@ import type { Router } from './types.js';
 export const START_RATE_WINDOW_MS = 60_000;
 
 export interface RouterOptions {
-  store: Pick<SystemStore, 'db' | 'transaction' | 'crypto' | 'secrets'>;
+  store: Pick<SystemStore, 'db' | 'transaction' | 'crypto' | 'internalKeys'>;
   records: RunRecords;
   workflows: WorkflowRegistry;
   access: Pick<AccessManagement, 'require' | 'effectivePermissions'>;
@@ -88,9 +88,10 @@ export function createRouter(options: RouterOptions): Router {
   const admit = async (request: InternalRequest) => {
     const { caller } = request;
 
-    // Check 1: the workflow exists in the code of this instance.
+    // Check 1: the workflow exists in the code of this instance. A built-in workflow
+    // exists only for a request of the scheduler with the module of its record.
     const workflow = workflows.get(request.workflow);
-    if (workflow === undefined) {
+    if (workflow === undefined || workflow.managedBy !== request.managedBy) {
       throw new ZelkovaError('not_found', 'The workflow does not exist.', { workflow: request.workflow });
     }
     // Check 2: the caller holds the permissions of the workflow.
@@ -189,11 +190,11 @@ export function createRouter(options: RouterOptions): Router {
   const idempotencyHash = async (workflow: string, input: unknown): Promise<Buffer> => {
     let value: string;
     try {
-      value = await store.secrets.use(IDEMPOTENCY_SECRET);
+      value = await store.internalKeys.use(IDEMPOTENCY_SECRET);
     } catch (error) {
-      // The upgrade hook of `zelkova migrate` creates the secret. Without it, the deployment is not migrated.
+      // The upgrade hook of `zelkova migrate` creates the key. Without it, the deployment is not migrated.
       if (error instanceof ZelkovaError && error.code === 'not_found') {
-        throw new ZelkovaError('internal', `The stored secret ${IDEMPOTENCY_SECRET} does not exist. Run zelkova migrate.`);
+        throw new ZelkovaError('internal', `The internal key ${IDEMPOTENCY_SECRET} does not exist. Run zelkova migrate.`);
       }
       throw error;
     }
@@ -224,13 +225,14 @@ export function createRouter(options: RouterOptions): Router {
       }
       const { workflow, row, created } = admitted;
       const runId = row.id as RunId;
-      logger.write({ kind: 'request', ...base, runId, outcome: 'ok' });
+      logger.write({ kind: 'request', ...base, runId, workflow: workflow.name, outcome: 'ok' });
       // A repeated key returns the run that holds the key. That run has its own state and its own place in the engine.
       if (!created) return { run: await viewOf(records, row, true), created: false };
       logger.write({
         kind: 'run.state',
         requestId: request.requestId,
         runId,
+        workflow: workflow.name,
         accountId: request.caller.accountId,
         name: workflow.name,
         outcome: 'ok',
@@ -240,7 +242,7 @@ export function createRouter(options: RouterOptions): Router {
       try {
         await options.executor().enqueue({ runId, workflow: workflow.name, version: workflow.version });
       } catch (error) {
-        // The run stays queued. The sweeper (milestone 6) gives it to the executor again.
+        // The run stays queued. After 30 seconds, sweeper task 2 gives it to the executor again.
         writeLine(out, 'runtime', 'error', 'The executor did not take a queued run.', {
           runId,
           errorCode: toZelkovaError(error).code,
@@ -253,7 +255,7 @@ export function createRouter(options: RouterOptions): Router {
       const held = await access.effectivePermissions(caller);
       return workflows
         .all()
-        .filter((workflow) => workflow.permissions.every((permission) => held.has(permission)))
+        .filter((workflow) => workflow.managedBy === undefined && workflow.permissions.every((permission) => held.has(permission)))
         .map((workflow) => ({
           name: workflow.name,
           description: workflow.description,

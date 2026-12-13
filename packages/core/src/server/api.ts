@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type {} from '@fastify/websocket';
 import type { z } from 'zod';
 
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ZelkovaError } from '../contracts/index.js';
+import { RUNS_ALL } from '../runtime/index.js';
 import type {
   Account,
   AccountId,
@@ -9,6 +11,10 @@ import type {
   AdapterRegistrationList,
   AdminAccount,
   AdminAccountPage,
+  Budget,
+  BrowserConnection,
+  BrowserConnectionList,
+  BudgetList,
   Caller,
   ConnectionList,
   ClientGrantList,
@@ -19,10 +25,15 @@ import type {
   InternalRequest,
   InvitedAccount,
   IssuedServiceCredential,
+  IssuedUploadCode,
+  LoginViewMessage,
   ServiceCredentialList,
   LinkChallenge,
   LinkCode,
   LinkId,
+  LinkStart,
+  LinkedIdentity,
+  LinkBlockPage,
   LinkedIdentityList,
   LogKind,
   LogPage,
@@ -43,19 +54,25 @@ import type {
   Schedule,
   ScheduleId,
   ScheduleInput,
+  SecretList,
+  SecretReload,
+  SystemInfo,
   ScheduleList,
   ServiceCredentialId,
   StartableWorkflowList,
   StepList,
   ThreadRef,
+  ToolsDescription,
+  UsageReport,
   WaitId,
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
+import { loginViewport } from '../browser/index.js';
+import type { LoginView, UploadCode } from '../browser/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
-import { MODELS_PERMISSION } from '../llm/index.js';
-import type { SecretInfo } from '../store/index.js';
+import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
 
-import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireSession } from './authenticate.js';
+import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireOrigin, requireSession } from './authenticate.js';
 import { createOpenApiCache, routesFor } from './openapi.js';
 import type { OpenApiDocument } from './openapi.js';
 import {
@@ -67,7 +84,11 @@ import {
   ackBody,
   adapterParams,
   answerBody,
+  browserConnectionParams,
+  loginViewInput,
+  loginViewQuery,
   cancelBody,
+  completeLinkBody,
   createScheduleBody,
   createServiceAccountBody,
   credentialParams,
@@ -76,6 +97,7 @@ import {
   incomingMessageBody,
   inviteBody,
   linkBlockQuery,
+  listLinkBlocksQuery,
   linkParams,
   linkTokenParams,
   listAccountsQuery,
@@ -83,17 +105,24 @@ import {
   listLogsQuery,
   listRunLogsQuery,
   listRunsQuery,
+  budgetBody,
+  budgetParams,
   modelBody,
   modelParams,
   outboxQuery,
+  patchBrowserConnectionBody,
   registerAdapterBody,
   runParams,
   scheduleParams,
   secretBody,
   secretParams,
   startBody,
+  startLinkBody,
+  storageStateBody,
   suspendBody,
+  systemRoleBody,
   threadParams,
+  usageQuery,
   updateScheduleBody,
   workflowParams,
 } from './routes.js';
@@ -106,10 +135,21 @@ export const MAX_WAIT_SECONDS = 30;
 export const CHAT_ROUTE_URL = '/v1/threads/:thread/messages';
 /**
  * The route patterns of the outbox endpoints, with the `/v1` prefix. They take only the
- * credential of a user adapter without a platform user. No caller of the OpenAPI
+ * credential of a chat service adapter without a platform user. No caller of the OpenAPI
  * description has that credential, so `ApiResponses` and the description do not hold them.
  */
 export const OUTBOX_ROUTE_URLS: ReadonlySet<string> = new Set(['/v1/adapter/outbox', '/v1/adapter/outbox/ack']);
+/**
+ * The route of the login view WebSocket, under `/v1`. It sends no JSON body, so
+ * `ApiResponses` and the OpenAPI description do not hold it.
+ */
+export const LOGIN_VIEW_ROUTE = '/browser-connections/:name/login-view';
+/** The most bytes that wait to go to one login view. Above it, the view skips frames. */
+const LOGIN_VIEW_BUFFER_BYTES = 1024 * 1024;
+/** The header of the one-time upload code of a browser connection. */
+export const UPLOAD_CODE_HEADER = 'zelkova-upload-code';
+/** The routes, with the `/v1` prefix, that take an upload code in place of a credential. */
+const UPLOAD_CODE_ROUTES: ReadonlySet<string> = new Set(['GET /v1/browser-connections/:name', 'PUT /v1/browser-connections/:name/session']);
 export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 
 export interface ApiOptions {
@@ -147,11 +187,15 @@ export interface ApiResponses {
   'GET /me/link-challenges/:token': LinkChallenge;
   'POST /me/link-challenges/:token/confirm': LinkCode;
   'GET /me/links': LinkedIdentityList;
+  'POST /me/links': LinkStart;
+  'POST /me/links/callback': LinkedIdentity;
   'DELETE /me/links/:id': null;
   'GET /admin/logs': LogPage;
-  'GET /admin/secrets': { items: SecretInfo[] };
+  'GET /admin/secrets': SecretList;
+  'POST /admin/secrets/reload': SecretReload;
   'PUT /admin/secrets/:name': null;
   'DELETE /admin/secrets/:name': null;
+  'GET /admin/system': SystemInfo;
   'GET /admin/accounts': AdminAccountPage;
   'POST /admin/accounts': InvitedAccount;
   'POST /admin/accounts/:id/suspend': null;
@@ -163,12 +207,20 @@ export interface ApiResponses {
   'DELETE /admin/credentials/:id': null;
   'GET /admin/accounts/:id/links': LinkedIdentityList;
   'DELETE /admin/links/:id': null;
+  'GET /admin/link-blocks': LinkBlockPage;
   'DELETE /admin/link-blocks': null;
   'PUT /admin/accounts/:id/roles/:role': null;
   'DELETE /admin/accounts/:id/roles/:role': null;
+  'PUT /admin/accounts/:id/system-role': null;
   'GET /admin/roles': RoleList;
+  'GET /admin/contexts': ToolsDescription;
   'GET /admin/models': ModelList;
   'PUT /admin/models/:name': null;
+  'GET /admin/budgets': BudgetList;
+  'GET /admin/budgets/:scope/:target': Budget;
+  'PUT /admin/budgets/:scope/:target': null;
+  'DELETE /admin/budgets/:scope/:target': null;
+  'GET /admin/usage': UsageReport;
   'GET /admin/adapters': AdapterRegistrationList;
   'POST /admin/adapters': RegisteredAdapter;
   'POST /admin/adapters/:id/rotate': RotatedAdapterCredential;
@@ -182,6 +234,12 @@ export interface ApiResponses {
   'DELETE /admin/schedules/:id': null;
   'POST /admin/schedules/:id/fire': Firing;
   'GET /admin/schedules/:id/firings': FiringPage;
+  'GET /browser-connections': BrowserConnectionList;
+  'GET /browser-connections/:name': BrowserConnection;
+  'PATCH /browser-connections/:name': BrowserConnection;
+  'PUT /browser-connections/:name/session': BrowserConnection;
+  'DELETE /browser-connections/:name/session': null;
+  'POST /browser-connections/:name/upload-codes': IssuedUploadCode;
   'POST /threads/:thread/messages': Reply;
   'GET /openapi.json': OpenApiDocument;
 }
@@ -223,12 +281,14 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 /** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store, llm, chat, schedules } = modules;
+  const { identity, access, router, runs, logger, store, llm, chat, schedules, tools, browser } = modules;
 
   /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
-  /** The user adapter of an outbox request, by request. */
+  /** The chat service adapter of an outbox request, by request. */
   const outboxAdapters = new WeakMap<FastifyRequest, AdapterRegistrationId>();
+  /** The upload code of a browser connection request that sent no other credential, by request. */
+  const uploadCodes = new WeakMap<FastifyRequest, string>();
 
   /**
    * Authenticates an outbox request: the adapter credential without a platform user.
@@ -244,7 +304,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       // A request without a valid credential gets 401, as on each other route.
       await authenticate(identity.authenticate, origins, request, reply);
     }
-    throw new ZelkovaError('permission_denied', 'The outbox takes only the credential of a user adapter, without a platform user.', {
+    throw new ZelkovaError('permission_denied', 'The outbox takes only the credential of a chat service adapter, without a platform user.', {
       reason: 'adapter_required',
     });
   };
@@ -253,6 +313,18 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   api.addHook('onRequest', async (request, reply) => {
     if (OUTBOX_ROUTE_URLS.has(request.routeOptions.url ?? '')) {
       outboxAdapters.set(request, await authenticateOutbox(request, reply));
+      return;
+    }
+    // An upload code comes with no other credential. The browser module checks the code
+    // here, before the body, and the PUT handler uses it up.
+    const code = request.headers[UPLOAD_CODE_HEADER];
+    if (code !== undefined && UPLOAD_CODE_ROUTES.has(`${request.method} ${request.routeOptions.url ?? ''}`)) {
+      if (typeof code !== 'string' || request.headers.authorization !== undefined) {
+        throw new ZelkovaError('unauthenticated', 'Send the upload code alone, with no other credential.', { reason: 'upload_code' });
+      }
+      const { name } = parse(browserConnectionParams, request.params, 'path');
+      await access.scope(() => browserOf().get({ uploadCode: code }, name));
+      uploadCodes.set(request, code);
       return;
     }
     try {
@@ -380,7 +452,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       account: await identity.accounts.get(caller.accountId),
       via: caller.via.kind,
       access: await access.explain(caller),
-      console: { links: options.consoleLinks },
+      console: { links: options.consoleLinks, linkProviders: identity.links.providers() },
     };
   });
 
@@ -411,6 +483,17 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
 
   route('GET /me/links', async ({ caller }) => ({ items: await identity.links.list(caller, caller.accountId) }));
 
+  // Flow 1 of "Linking a channel account". Identity refuses a caller without a session.
+  route('POST /me/links', async ({ request, caller }) => {
+    const { provider } = parse(startLinkBody, request.body, 'body');
+    return identity.links.startFromWeb(caller, provider);
+  });
+
+  route('POST /me/links/callback', async ({ request, caller }) => {
+    const { state, code } = parse(completeLinkBody, request.body, 'body');
+    return identity.links.completeFromWeb(caller, state, code);
+  });
+
   route('DELETE /me/links/:id', async ({ request, reply, caller }) => {
     const { id } = parse(linkParams, request.params, 'path');
     await identity.links.remove(caller, id as LinkId);
@@ -426,6 +509,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       ...(query.kind !== undefined ? { kind: query.kind as LogKind[] } : {}),
       ...(query.account !== undefined ? { accountId: query.account as AccountId } : {}),
       ...(query.run !== undefined ? { runId: query.run as RunId } : {}),
+      ...(query.workflow !== undefined ? { workflow: query.workflow } : {}),
       ...(query.since !== undefined ? { since: query.since } : {}),
       ...(query.until !== undefined ? { until: query.until } : {}),
       ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
@@ -437,24 +521,26 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     await access.require(caller, [SECRETS_PERMISSION], { attempt: 'admin:secrets' });
   };
-  const refuseInternal = async (name: string): Promise<void> => {
-    const existing = (await store.secrets.list()).find((secret) => secret.name === name);
-    if (existing?.kind === 'internal') {
-      throw new ZelkovaError('permission_denied', 'The API cannot change an internal secret.', { reason: 'internal_secret' });
-    }
-  };
-
   route('GET /admin/secrets', async ({ caller }) => {
     await secretsAdmin(caller);
-    return { items: await store.secrets.list() };
+    return { items: await store.secrets.list(), store: store.secretStoreStatus() };
+  });
+
+  route('POST /admin/secrets/reload', async ({ caller }) => {
+    await secretsAdmin(caller);
+    return { changed: await store.secrets.reload(caller.accountId) };
   });
 
   route('PUT /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
     const body = parse(secretBody, request.body, 'body');
-    await refuseInternal(name);
-    await store.secrets.put(name, body.kind, body.value, caller.accountId);
+    if ((body.ref === undefined) === (body.value === undefined)) {
+      throw new ZelkovaError('invalid_input', 'Send either "ref" or "value", not both and not neither.', { field: 'body' });
+    }
+    // The store refuses a `value` for a store outside Zelkova, and a `ref` for the `database` store.
+    const source = body.value !== undefined ? { value: body.value } : { ref: body.ref as string };
+    await store.secrets.put(name, body.kind, source, caller.accountId);
     reply.code(204);
     return null;
   });
@@ -462,10 +548,19 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   route('DELETE /admin/secrets/:name', async ({ request, reply, caller }) => {
     await secretsAdmin(caller);
     const { name } = parse(secretParams, request.params, 'path');
-    await refuseInternal(name);
     await store.secrets.delete(name, caller.accountId);
     reply.code(204);
     return null;
+  });
+
+  route('GET /admin/system', async ({ caller }) => {
+    requireSession(caller);
+    // Any administrator may read it. The body holds the ID of the master key provider, and no key or key reference.
+    await access.requireAdministrator(caller, { attempt: 'admin:system' });
+    const { masterKeyProvider, lastMigration } = await store.info();
+    // runs.stats needs zelkova:runs-all. Without it, the page shows the rest, and the route writes no access.denied entry.
+    const stats = (await access.effectivePermissions(caller)).has(RUNS_ALL) ? await runs.stats(caller) : null;
+    return { masterKeyProvider, lastMigration, stats };
   });
 
   // The account routes need a session. The admin methods of identity check each other permission.
@@ -494,7 +589,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     requireSession(caller);
     const query = parse(listAccountsQuery, request.query, 'query');
     const page = await identity.admin.listAccounts(caller, query);
-    return { items: page.items.map(adminAccount), ...(page.next !== undefined ? { next: page.next } : {}) };
+    const items = page.items.map((account) => ({ ...adminAccount(account), factors: account.factors }));
+    return { items, ...(page.next !== undefined ? { next: page.next } : {}) };
   });
 
   route('POST /admin/accounts', async ({ request, reply, caller }) => {
@@ -578,6 +674,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return null;
   });
 
+  route('GET /admin/link-blocks', async ({ request, caller }) => {
+    await linksAdmin(caller);
+    const query = parse(listLinkBlocksQuery, request.query, 'query');
+    return identity.links.listBlocks(caller, query);
+  });
+
   route('DELETE /admin/link-blocks', async ({ request, reply, caller }) => {
     await linksAdmin(caller);
     const chatAccount = parse(linkBlockQuery, request.query, 'query');
@@ -602,6 +704,15 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return null;
   });
 
+  route('PUT /admin/accounts/:id/system-role', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { id } = parse(accountParams, request.params, 'path');
+    const { role } = parse(systemRoleBody, request.body, 'body');
+    await identity.admin.setSystemRole(caller, id as AccountId, role);
+    reply.code(204);
+    return null;
+  });
+
   route('GET /admin/roles', async ({ caller }) => {
     requireSession(caller);
     // The roles file has no module method that checks a permission, so the server checks zelkova:roles.
@@ -618,6 +729,13 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       });
     }
     return { items };
+  });
+
+  route('GET /admin/contexts', async ({ caller }) => {
+    requireSession(caller);
+    // Any administrator may read the contexts: a caller with at least one zelkova: permission.
+    await access.requireAdministrator(caller, { attempt: 'admin:contexts' });
+    return tools != null ? tools.describe() : { contexts: [], tools: [] };
   });
 
   // The model routes need a session and zelkova:models. llm.admin.setAllowed checks both again.
@@ -638,6 +756,56 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     await llm.admin.setAllowed(caller, name, allowed);
     reply.code(204);
     return null;
+  });
+
+  // The budget and usage routes need a session and zelkova:models. The admin methods of the LLM provider check both again.
+  // An application without models has no LLM provider, so it has no budget and no usage.
+  const modelsAdmin = async (caller: Caller): Promise<void> => {
+    requireSession(caller);
+    await access.require(caller, [MODELS_PERMISSION], { attempt: 'admin:models' });
+  };
+
+  route('GET /admin/budgets', async ({ caller }) => {
+    await modelsAdmin(caller);
+    return { items: llm != null ? await llm.admin.budgets(caller) : [] };
+  });
+
+  route('GET /admin/budgets/:scope/:target', async ({ request, caller }) => {
+    await modelsAdmin(caller);
+    const { scope, target } = parse(budgetParams, request.params, 'path');
+    const budget = llm != null ? (await llm.admin.budgets(caller)).find((item) => item.scope === scope && item.target === target) : undefined;
+    if (budget === undefined) throw new ZelkovaError('not_found', `No ${scope} budget exists for "${target}".`, { scope, target });
+    return budget;
+  });
+
+  route('PUT /admin/budgets/:scope/:target', async ({ request, reply, caller }) => {
+    await modelsAdmin(caller);
+    const { scope, target } = parse(budgetParams, request.params, 'path');
+    const { limitUsd } = parse(budgetBody, request.body, 'body');
+    if (llm == null) throw new ZelkovaError('not_found', 'The application has no models, so it takes no budget.', { scope, target });
+    await llm.admin.setBudget(caller, { scope, target, limitUsd });
+    reply.code(204);
+    return null;
+  });
+
+  route('DELETE /admin/budgets/:scope/:target', async ({ request, reply, caller }) => {
+    await modelsAdmin(caller);
+    const { scope, target } = parse(budgetParams, request.params, 'path');
+    if (llm != null) await llm.admin.setBudget(caller, { scope, target, limitUsd: null });
+    reply.code(204);
+    return null;
+  });
+
+  route('GET /admin/usage', async ({ request, caller }) => {
+    await modelsAdmin(caller);
+    const query = parse(usageQuery, request.query, 'query');
+    const month = query.month ?? clock.now().toISOString().slice(0, 7);
+    const groupBy = query.groupBy ?? 'account';
+    if (llm == null) {
+      usageMonth(month, clock.now());
+      return { month, groupBy, items: [] };
+    }
+    return { month, groupBy, items: await llm.admin.usage(caller, { month, groupBy }) };
   });
 
   // The adapter routes need a session. The admin methods of identity check zelkova:adapters.
@@ -743,7 +911,137 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return schedulerOf().firings(caller, id as ScheduleId, cursor);
   });
 
-  // The chat endpoint takes user adapters and session callers. A platform user without a
+  // Milestone 7: the browser connections. The browser module checks the owner, zelkova:adapters and the session.
+  const browserOf = (): NonNullable<typeof browser> => {
+    if (browser == null) throw new ZelkovaError('not_found', 'This instance has no browser module.');
+    return browser;
+  };
+
+  /** A route that takes an upload code in place of a caller. */
+  const codeRoute = <R extends 'GET /browser-connections/:name' | 'PUT /browser-connections/:name/session'>(
+    key: R,
+    handler: (context: { request: FastifyRequest; who: Caller | UploadCode }) => Promise<ApiResponses[R]>,
+  ): void => {
+    const [method, url] = key.split(' ') as [Method, string];
+    api.route({
+      method,
+      url,
+      handler: async (request) => {
+        const code = uploadCodes.get(request);
+        const who = code !== undefined ? { uploadCode: code } : options.callerOf(request);
+        if (who === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
+        return access.scope(() => handler({ request, who }));
+      },
+    });
+  };
+
+  route('GET /browser-connections', async ({ caller }) => ({ items: await browserOf().list(caller) }));
+
+  codeRoute('GET /browser-connections/:name', async ({ request, who }) => {
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    return browserOf().get(who, name);
+  });
+
+  route('PATCH /browser-connections/:name', async ({ request, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    const body = parse(patchBrowserConnectionBody, request.body, 'body');
+    const changes = {
+      ...(body.owner !== undefined ? { owner: body.owner as AccountId | null } : {}),
+      ...(body.check !== undefined ? { check: body.check } : {}),
+    };
+    return browserOf().update(caller, name, changes);
+  });
+
+  codeRoute('PUT /browser-connections/:name/session', async ({ request, who }) => {
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    // The parse gives only the form. The browser module checks the state again.
+    parse(storageStateBody, request.body, 'body');
+    return browserOf().upload(who, name, request.body as Parameters<NonNullable<typeof browser>['upload']>[2]);
+  });
+
+  route('DELETE /browser-connections/:name/session', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    await browserOf().logOut(caller, name);
+    reply.code(204);
+    return null;
+  });
+
+  route('POST /browser-connections/:name/upload-codes', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    const code = await browserOf().createUploadCode(caller, name);
+    reply.code(201);
+    return code;
+  });
+
+  // The login view (#417): a WebSocket. Each binary message to the console is one JPEG
+  // frame. Each text message is a `LoginViewMessage` to the console, or a
+  // `LoginViewInput` from it. No CORS rule protects a WebSocket, so the route checks the
+  // Origin header itself, before the upgrade.
+  api.route({
+    method: 'GET',
+    url: LOGIN_VIEW_ROUTE,
+    websocket: true,
+    preValidation: async (request) => {
+      const caller = options.callerOf(request);
+      if (caller === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
+      requireOrigin(origins, request);
+      requireSession(caller);
+      const { name } = parse(browserConnectionParams, request.params, 'path');
+      parse(loginViewQuery, request.query, 'query');
+      await access.scope(() => browserOf().get(caller, name));
+    },
+    handler: async (socket, request) => {
+      const caller = options.callerOf(request)!;
+      const { name } = parse(browserConnectionParams, request.params, 'path');
+      const viewport = parse(loginViewQuery, request.query, 'query');
+      const send = (message: LoginViewMessage): void => {
+        if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+      };
+      const left = new AbortController();
+      socket.once('close', () => left.abort());
+      let view: LoginView;
+      try {
+        view = await access.scope(() => browserOf().openLoginView(caller, name, viewport, left.signal));
+      } catch (error) {
+        const busy = error instanceof ZelkovaError && error.details?.['reason'] === 'busy';
+        send(busy ? { type: 'busy', by: String(error.details?.['by']) } : { type: 'closed', reason: 'error' });
+        socket.close();
+        return;
+      }
+      // The person left the page while the view opened.
+      if (left.signal.aborted) {
+        await view.close();
+        return;
+      }
+      socket.once('close', () => void view.close());
+      send({ type: 'ready', ...loginViewport(viewport) });
+      view.onFrame((jpeg) => {
+        // A slow connection skips frames. The next frame shows the newest screen.
+        if (socket.readyState === socket.OPEN && socket.bufferedAmount < LOGIN_VIEW_BUFFER_BYTES) socket.send(jpeg, { binary: true });
+      });
+      view.onState((state) => {
+        send(state.kind === 'saved' ? { type: 'saved' } : { type: 'closed', reason: state.reason });
+        socket.close();
+      });
+      socket.on('message', (data, binary) => {
+        if (binary) return;
+        let event: unknown;
+        try {
+          event = JSON.parse(data.toString());
+        } catch {
+          return;
+        }
+        const parsed = loginViewInput.safeParse(event);
+        // A page that closed during an input ends the view through its own state.
+        if (parsed.success) view.input(parsed.data).catch(() => {});
+      });
+    },
+  });
+
+  // The chat endpoint takes chat service adapters and session callers. A platform user without a
   // link goes to handleUnlinked. Each other caller gets permission_denied.
   api.route({
     method: 'POST',
@@ -760,7 +1058,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       if (caller.via.kind === 'adapter') ref = { adapterId: caller.via.adapterId, thread };
       else if (caller.via.kind === 'session') ref = { adapterId: null, thread };
       else {
-        throw new ZelkovaError('permission_denied', 'Only a user adapter or a session caller can use the chat endpoint.', {
+        throw new ZelkovaError('permission_denied', 'Only a chat service adapter or a session caller can use the chat endpoint.', {
           reason: 'chat_caller',
         });
       }
@@ -774,17 +1072,19 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return adapterId;
   };
 
-  // The outbox of a user adapter: one long poll for all its threads.
+  // The outbox of a chat service adapter: one long poll for all its threads.
   api.route({
     method: 'GET',
     url: '/adapter/outbox',
     handler: async (request): Promise<{ items: OutboxItem[]; cursor: string | null }> => {
-      const { after, wait } = parse(outboxQuery, request.query, 'query');
+      const { after, wait, kinds } = parse(outboxQuery, request.query, 'query');
       if (chat == null) throw new ZelkovaError('not_found', 'This instance has no chat session manager.');
       const adapterId = outboxAdapterOf(request);
       const cursor = after ?? null;
+      // An unknown kind is ignored, so a newer adapter works with this instance.
+      const options = { notices: kinds?.split(',').includes('notice') === true };
       const ms = draining.aborted ? 0 : Math.min(wait ?? 0, MAX_WAIT_SECONDS) * 1_000;
-      if (ms === 0) return chat.outbox(adapterId, cursor, 0);
+      if (ms === 0) return chat.outbox(adapterId, cursor, 0, options);
       // A shutdown ends the long poll at once with the items that wait now.
       let stop!: () => void;
       const stopped = new Promise<'drained'>((resolve) => {
@@ -792,8 +1092,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       });
       draining.addEventListener('abort', stop, { once: true });
       try {
-        const result = await Promise.race([chat.outbox(adapterId, cursor, ms), stopped]);
-        return result === 'drained' ? chat.outbox(adapterId, cursor, 0) : result;
+        const result = await Promise.race([chat.outbox(adapterId, cursor, ms, options), stopped]);
+        return result === 'drained' ? chat.outbox(adapterId, cursor, 0, options) : result;
       } finally {
         draining.removeEventListener('abort', stop);
       }

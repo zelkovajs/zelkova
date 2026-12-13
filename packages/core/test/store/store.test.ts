@@ -53,7 +53,7 @@ const key = randomBytes(32).toString('base64');
 describe('startup', () => {
   it('acceptance 13: the env provider with NODE_ENV=production exits before the store opens, and names the setting', async () => {
     const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'env', ZELKOVA_MASTER_KEY: key, NODE_ENV: 'production' };
-    expect(() => readStoreEnvironment(env)).toThrow(/ZELKOVA_MASTER_KEY_PROVIDER/);
+    await expect(readStoreEnvironment(env)).rejects.toThrow(/ZELKOVA_MASTER_KEY_PROVIDER/);
 
     const { connection, uses } = unreachableConnection();
     const failure = await openSystemStore({
@@ -117,11 +117,12 @@ describe('health and info', () => {
       const store = await openMigrated(harness);
       expect(await store.health()).toEqual({
         ok: true,
-        checks: { database: 'ok', masterKey: 'ok', secretNotifications: 'ok' },
+        checks: { database: 'ok', masterKey: 'ok', secretNotifications: 'ok', secretStore: 'ok' },
       });
       expect(await store.info()).toEqual({
         masterKeyProvider: 'env',
-        lastMigration: { id: '202611260100_fakelog_init', appliedAt: expect.any(String) },
+        secretStore: 'fake',
+        lastMigration: { id: '202612110000_store_lost-data-keys', appliedAt: expect.any(String) },
       });
       await store.close();
     } finally {
@@ -131,76 +132,80 @@ describe('health and info', () => {
 });
 
 describe('configuration', () => {
-  it('reads the bootstrap settings from the environment', () => {
-    const result = readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: key });
+  it('reads the bootstrap settings from the environment', async () => {
+    const result = await readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: key });
     expect(result.databaseUrl).toBe('postgres://zelkova@db/zelkova');
     expect(result.masterKeyProvider.id).toBe('env');
     expect(result.masterKeyProvider.keyRef).toMatch(/^sha256:[0-9a-f]{16}$/);
   });
 
-  it('names each missing or invalid setting', () => {
-    expect(() => readStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).toThrow(/ZELKOVA_DATABASE_URL/);
-    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova' })).toThrow(/ZELKOVA_MASTER_KEY/);
-    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })).toThrow(
+  it('names each missing or invalid setting', async () => {
+    await expect(readStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).rejects.toThrow(/ZELKOVA_DATABASE_URL/);
+    await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova' })).rejects.toThrow(/ZELKOVA_MASTER_KEY/);
+    // The compose.yaml of a new project gives an empty ZELKOVA_MASTER_KEY when the operator sets no key.
+    await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: '' })).rejects.toThrow(
+      'The environment variable ZELKOVA_MASTER_KEY is not set.',
+    );
+    await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })).rejects.toThrow(
       /32 bytes/,
     );
-    expect(() =>
-      readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'aws-kms' }),
-    ).toThrow(/not available/);
-    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'other' })).toThrow(
+    await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'aws-kms' })).rejects.toThrow(
+      'ZELKOVA_MASTER_KEY_PROVIDER "aws-kms" is not known. Use env or gcp-kms.',
+    );
+    await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'other' })).rejects.toThrow(
       /not known/,
     );
   });
 
-  it('refuses a database URL that is not a PostgreSQL URL, and the message does not hold the value', () => {
+  it('refuses a database URL that is not a PostgreSQL URL, and the message does not hold the value', async () => {
     for (const url of ['not a url', 'http://db/zelkova', 'host=db password=pw-in-dsn']) {
-      expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: url, ZELKOVA_MASTER_KEY: key })).toThrow(/ZELKOVA_DATABASE_URL/);
+      await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: url, ZELKOVA_MASTER_KEY: key })).rejects.toThrow(/ZELKOVA_DATABASE_URL/);
     }
-    expect(() => readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'host=db password=pw-in-dsn', ZELKOVA_MASTER_KEY: key })).not.toThrow(
+    await expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'host=db password=pw-in-dsn', ZELKOVA_MASTER_KEY: key })).rejects.not.toThrow(
       /pw-in-dsn/,
     );
-    expect(readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgresql://u:p@db:5432/z', ZELKOVA_MASTER_KEY: key }).databaseUrl).toBe(
+    expect((await readStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgresql://u:p@db:5432/z', ZELKOVA_MASTER_KEY: key })).databaseUrl).toBe(
       'postgresql://u:p@db:5432/z',
     );
   });
 
-  it('checks no bootstrap variable if none is set', () => {
-    expect(checkStoreEnvironment({})).toEqual([]);
-    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: '', ZELKOVA_MASTER_KEY_PROVIDER: '' })).toEqual([]);
+  it('checks no bootstrap variable if none is set', async () => {
+    expect(await checkStoreEnvironment({})).toEqual([]);
+    expect(await checkStoreEnvironment({ ZELKOVA_DATABASE_URL: '', ZELKOVA_MASTER_KEY_PROVIDER: '' })).toEqual([]);
   });
 
-  it('checks each bootstrap variable if one is set, as startup does, and gives each problem', () => {
-    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: key })).toEqual([]);
-    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova' })).toEqual([
+  it('checks each bootstrap variable if one is set, as startup does, and gives each problem', async () => {
+    expect(await checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: key })).toEqual([]);
+    expect(await checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova' })).toEqual([
       'The environment variable ZELKOVA_MASTER_KEY is not set.',
     ]);
-    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).toEqual(['The environment variable ZELKOVA_DATABASE_URL is not set.']);
-    const problems = checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'not a url', ZELKOVA_MASTER_KEY_PROVIDER: 'other' });
+    expect(await checkStoreEnvironment({ ZELKOVA_MASTER_KEY: key })).toEqual(['The environment variable ZELKOVA_DATABASE_URL is not set.']);
+    const problems = await checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'not a url', ZELKOVA_MASTER_KEY_PROVIDER: 'other' });
     expect(problems).toHaveLength(2);
     expect(problems[0]).toContain('ZELKOVA_DATABASE_URL');
     expect(problems[1]).toContain('not known');
-    expect(checkStoreEnvironment({ ZELKOVA_MASTER_KEY_PROVIDER: 'env' })).toEqual([
+    expect(await checkStoreEnvironment({ ZELKOVA_MASTER_KEY_PROVIDER: 'env' })).toEqual([
       'The environment variable ZELKOVA_DATABASE_URL is not set.',
       'The environment variable ZELKOVA_MASTER_KEY is not set.',
     ]);
-    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })).toEqual([
+    expect(await checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY: 'c2hvcnQ=' })).toEqual([
       'ZELKOVA_MASTER_KEY must be 32 bytes in Base64.',
     ]);
-    expect(checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_REF: 'arn:aws:kms:key' })).toEqual([
+    expect(await checkStoreEnvironment({ ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_REF: 'arn:aws:kms:key' })).toEqual([
       'The environment variable ZELKOVA_MASTER_KEY is not set.',
     ]);
   });
 
-  it('accepts a Unix socket in the host parameter of a database URL with a user name and a host name', () => {
+  it('accepts a Unix socket in the host parameter of a database URL with a user name and a host name', async () => {
     // A manual check on 2026-11-30 against PostgreSQL 16 on a socket only: pg and DBOS
     // both connected with this form. The host parameter replaces localhost.
     const url = 'postgresql://zelkova@localhost/db?host=/var/run/postgresql';
     const env = { ZELKOVA_DATABASE_URL: url, ZELKOVA_MASTER_KEY: key };
-    expect(checkStoreEnvironment(env)).toEqual([]);
-    expect(readStoreEnvironment(env).databaseUrl).toBe(url);
+    expect(await checkStoreEnvironment(env)).toEqual([]);
+    expect((await readStoreEnvironment(env)).databaseUrl).toBe(url);
   });
 
-  it('refuses a database URL that DBOS refuses, and names the socket form that works', () => {
+  it('refuses a database URL that DBOS refuses, and names the socket form that works', async () => {
     // pg connects with the first URL, but DBOS 5.7.0 refuses it when the executor starts:
     // "Invalid database URL: missing required field(s): username, hostname".
     const cases: [string, string][] = [
@@ -211,29 +216,40 @@ describe('configuration', () => {
     ];
     for (const [url, problem] of cases) {
       const env = { ZELKOVA_DATABASE_URL: url, ZELKOVA_MASTER_KEY: key };
-      const problems = checkStoreEnvironment(env);
+      const problems = await checkStoreEnvironment(env);
       expect(problems).toHaveLength(1);
       expect(problems[0]).toContain(`ZELKOVA_DATABASE_URL ${problem}`);
       expect(problems[0]).toContain('postgresql://<user>@localhost/<database>?host=/var/run/postgresql');
       expect(problems[0]).not.toContain('pw-in-url');
-      expect(() => readStoreEnvironment(env)).toThrow(expect.objectContaining({ code: 'invalid_input' }));
+      await expect(readStoreEnvironment(env)).rejects.toThrow(expect.objectContaining({ code: 'invalid_input' }));
     }
     const long = { ZELKOVA_DATABASE_URL: `postgres://zelkova@db/${'d'.repeat(64)}`, ZELKOVA_MASTER_KEY: key };
-    expect(checkStoreEnvironment(long)).toEqual([
+    expect(await checkStoreEnvironment(long)).toEqual([
       'The database name in ZELKOVA_DATABASE_URL is longer than 63 characters. DBOS refuses a longer name.',
     ]);
-    expect(checkStoreEnvironment({ ...long, ZELKOVA_DATABASE_URL: `postgres://zelkova@db/${'d'.repeat(63)}` })).toEqual([]);
+    expect(await checkStoreEnvironment({ ...long, ZELKOVA_DATABASE_URL: `postgres://zelkova@db/${'d'.repeat(63)}` })).toEqual([]);
   });
 
   it('applies the defaults of the store settings', () => {
     const retentionDefaults = { retentionIntervalMs: 600_000, retentionBatchSize: 1000, retentionMaxRuntimeMs: 300_000 };
-    expect(resolveStoreSettings()).toEqual({ poolMax: 20, statementTimeoutMs: 30_000, secretCacheTtlMs: 60_000, ...retentionDefaults });
-    expect(resolveStoreSettings({ pool: { max: 5 }, statementTimeout: '5s', secretCacheTtl: '1m' })).toEqual({
-      poolMax: 5,
-      statementTimeoutMs: 5_000,
-      secretCacheTtlMs: 60_000,
+    const rotation = { dataKeyRotationMs: 30 * 86_400_000 };
+    expect(resolveStoreSettings()).toEqual({
+      poolMax: 20,
+      statementTimeoutMs: 30_000,
+      secretCheckIntervalMs: 900_000,
+      ...rotation,
       ...retentionDefaults,
     });
+    expect(resolveStoreSettings({ pool: { max: 5 }, statementTimeout: '5s', secretCheckInterval: '5m' })).toEqual({
+      poolMax: 5,
+      statementTimeoutMs: 5_000,
+      secretCheckIntervalMs: 300_000,
+      ...rotation,
+      ...retentionDefaults,
+    });
+    expect(() => resolveStoreSettings({ secretCheckInterval: '4m' })).toThrow(/store.secretCheckInterval must be 5m or longer/);
+    expect(resolveStoreSettings({ dataKeyRotation: '7d' })).toMatchObject({ dataKeyRotationMs: 7 * 86_400_000 });
+    expect(() => resolveStoreSettings({ dataKeyRotation: '0s' })).toThrow(/store.dataKeyRotation/);
     expect(resolveStoreSettings({ retention: { interval: '1m', batchSize: 10, maxRuntime: '30s' } })).toMatchObject({
       retentionIntervalMs: 60_000,
       retentionBatchSize: 10,

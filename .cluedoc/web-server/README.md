@@ -93,11 +93,12 @@ sequenceDiagram
 ```
 
 - The server makes each request ID. It does not trust an ID from a client.
-- The server tries the `Authorization` header first. A bearer token goes to identity for the resource `api`, and the server does not read the cookie. A different scheme, or a user adapter credential, gets "unauthenticated" with the reason `unsupported_credential`.
+- The server tries the `Authorization` header first. A bearer token goes to identity for the resource `api`, and the server does not read the cookie. A different scheme, or a chat service adapter credential, gets "unauthenticated" with the reason `unsupported_credential`.
 - A bearer request needs no `Origin` check, because a browser does not send the header by itself.
 - A grant caller gets 403 with the reason `session_required` on each administration route and on the grant routes.
 - When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
 - A cookie request that changes data must come from the public URL or an allowed origin. Otherwise the server refuses it.
+- The login view WebSocket (`@fastify/websocket`) is a `GET`, but no CORS rule protects a WebSocket. So its route checks the `Origin` header itself, before the upgrade. A message is at most 64 KiB.
 - The access log line holds the route pattern, the status and the duration. It never holds the raw path, a query value, a header value or the body.
 - The line of an `/mcp` request also holds the MCP method, and the run ID of a `tasks/*` method. The [MCP server](mcp-server/README.md) paper states how it reads them.
 - The same values without the IDs go to the request metric. The [application](../application/README.md) paper states the metrics.
@@ -120,7 +121,8 @@ sequenceDiagram
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
-| GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `since`, `until`, `cursor` and `limit` |
+| GET /v1/admin/system | `{ masterKeyProvider, lastMigration, stats }` from the system store's `info()` and `runs.stats()`. The provider is an ID, such as `env`. The body never holds a key, a key reference or a data key. Any administrator, as for `GET /v1/admin/contexts`. `stats` is `null` without `zelkova:runs-all`, with no `access.denied` entry. The attempt of the `access.denied` entry is `admin:system` |
+| GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `workflow`, `since`, `until`, `cursor` and `limit` |
 | GET /v1/admin/accounts | identity's `admin.listAccounts`, with the filters `status`, `kind`, `role`, `cursor` and `limit`. Each account also has `unknownRoles` |
 | POST /v1/admin/accounts | identity's `admin.invite`. It answers 201 with the account and the invitation URL |
 | POST /v1/admin/accounts/{id}/suspend | identity's `admin.suspend`, with the body `{ reason }`. It answers 204 |
@@ -132,21 +134,26 @@ sequenceDiagram
 | DELETE /v1/admin/credentials/{id} | identity's `admin.revokeServiceCredential`. It answers 204 |
 | PUT /v1/admin/accounts/{id}/roles/{role} | identity's `admin.assignRole`. It answers 204 |
 | DELETE /v1/admin/accounts/{id}/roles/{role} | identity's `admin.removeRole`. It answers 204 |
+| PUT /v1/admin/accounts/{id}/system-role | identity's `admin.setSystemRole`, with the body `{ role }`. It answers 204. The last active owner gives 409 |
 | GET /v1/admin/accounts/{id}/links | identity's `links.list` for the account, after a check of `zelkova:accounts` |
 | DELETE /v1/admin/links/{id} | identity's `links.remove`, after a check of `zelkova:accounts`. It answers 204, and identity stores a block of the automatic link |
+| GET /v1/admin/link-blocks | identity's `links.listBlocks`, after a check of `zelkova:accounts`, with the query `cursor` and `limit`. It answers with a `LinkBlockPage`, the newest first |
 | DELETE /v1/admin/link-blocks | identity's `links.unblock`, with the query `provider`, `tenant` and `externalId`. It answers 204, also for a chat account without a block |
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
+| GET /v1/admin/contexts | the tools module's `describe()` as it is: each context with its restriction, adapters and operations, and each tool, in name order. Any administrator: the route needs a session and at least one `zelkova:` permission. Else `access.requireAdministrator` writes an `access.denied` entry and answers `permission_denied`. Without a tools module, both lists are empty |
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
-| GET /v1/admin/adapters | identity's `admin.listAdapters`: the user adapter registrations, the newest first, with the revoked ones |
+| GET /v1/admin/budgets; GET, PUT, DELETE /v1/admin/budgets/{scope}/{target} | after a check of the session and `zelkova:models`: the LLM provider's `admin.budgets` and `admin.setBudget`. The server decodes the path, so `%2A` becomes the target `*`. PUT takes `{ limitUsd }`. PUT and DELETE answer 204. An application without models gives an empty list |
+| GET /v1/admin/usage | after a check of the session and `zelkova:models`: the LLM provider's `admin.usage`. The default month is the current month, and the default group is `account` |
+| GET /v1/admin/adapters | identity's `admin.listAdapters`: the chat service adapter registrations, the newest first, with the revoked ones |
 | POST /v1/admin/adapters | identity's `admin.registerAdapter`, with the body `{ name, provider, tenant?, autoLinkByEmail? }`. It answers 201 with the registration and the credential |
 | POST /v1/admin/adapters/{id}/rotate | identity's `admin.rotateAdapterCredential`. It answers with the new credential. The old credential stops at once |
 | DELETE /v1/admin/adapters/{id} | identity's `admin.revokeAdapter`. It answers 204 |
 | GET /v1/admin/connections | after a check of the session and `zelkova:adapters`: in `items`, access management's `connections()`, each data and storage adapter with its secret name, its status and its last error. In `models`, the LLM provider's `models()`, each model with its status and its last error. An application without models gives an empty `models` |
 | /v1/admin/schedules | the scheduler's `SchedulerAdmin`: `GET` and `POST` on the collection, `GET /workflows`, `GET`, `PATCH` and `DELETE` on `/{id}`, `POST /{id}/fire` and `GET /{id}/firings`. Each route needs a session |
-| POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a user adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
-| GET /v1/adapter/outbox | the chat session manager's `outbox`, with `?after=<cursor>&wait=<seconds>`. The wait is at most 30 seconds, and a shutdown ends it at once. Only a user adapter credential without the platform user header passes |
-| POST /v1/adapter/outbox/ack | the chat session manager's `ack`, with the body `{ upTo }`. It answers 204. Only a user adapter credential without the platform user header passes |
+| POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a chat service adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
+| GET /v1/adapter/outbox | the chat session manager's `outbox`, with `?after=<cursor>&wait=<seconds>`. The wait is at most 30 seconds, and a shutdown ends it at once. Only a chat service adapter credential without the platform user header passes |
+| POST /v1/adapter/outbox/ack | the chat session manager's `ack`, with the body `{ upTo }`. It answers 204. Only a chat service adapter credential without the platform user header passes |
 | GET /v1/openapi.json | the OpenAPI 3.1 description of the routes and the workflows that the caller may use |
 
 The server gives each route handler the response type of its route. The [core contracts](../core-contracts/README.md#the-response-types-of-the-api) export these types. So the typecheck fails if a route returns a different type, and a test checks that the list of types covers each route.
@@ -161,7 +168,7 @@ The log endpoint of a run needs no session. The logger gives the entries to the 
 
 The answer endpoint and the cancel endpoint need no session. The [run service](../workflow-runs/README.md) applies the rules. An answer to a wait that is not open gets 409 "conflict". A caller that the rule of the wait does not allow gets 403. A value that fails the answer schema gets 400 "invalid input". Only the starter and an administrator in a session may cancel. A caller who may answer the wait, but may not cancel, gets 403. Each other caller gets 404.
 
-The secret endpoints need a session and the secrets permission. They refuse to change an internal secret, because the core creates those secrets for its own use.
+The secret endpoints need a session and the secrets permission. A change takes a name, a kind and a reference. With the `database` secret store, a change takes the value in place of the reference. The server refuses a body with both or neither, and the store refuses the wrong one. The reload endpoint reads each reference again on each instance, and it answers the names whose value changed. The list also gives the status of the secret store adapter.
 
 The account endpoints need a session. The server does not check the other permissions. Each admin method of [identity](../identity/README.md) checks them through access management, and writes its admin log entry in the transaction of the change.
 
@@ -231,7 +238,7 @@ The built-in console gets its name from the configuration. The server writes the
 
 The server also checks the console links of the configuration when it starts. Each link needs a label. Its target must be a path on the origin of the console or an `https` URL. A path that starts with two slashes goes to a different host, so the server refuses it. The server also refuses a target with a space, a control character or a backslash. The links do not change the content security policy, because a link loads no script.
 
-The content security policy has a fixed default. A custom console often loads fonts or images from a CDN, so the configuration can add sources to five directives: scripts, styles, images, fonts and connections. The server checks each source at startup. It accepts an `https` source with a host, a hash for scripts and styles, `data:` for images and fonts, and a `wss` source for connections. It refuses each other value, such as `*` or `'unsafe-inline'`. No setting can change the default source, the frame ancestors or the base URI. So no other site can frame the console. The server then sends the same policy on each response.
+The content security policy has a fixed default. A custom console often loads fonts or images from a CDN. So the configuration can add sources to six directives: scripts, styles, images, fonts, media and connections. The server checks each source at startup. It accepts an `https` source with a host and a hash for scripts and styles. It also accepts `data:` for images, fonts and media, and a `wss` source for connections. It refuses each other value, such as `*` or `'unsafe-inline'`. No setting can change the default source, the frame ancestors or the base URI. So no other site can frame the console. The server then sends the same policy on each response.
 
 ```mermaid
 flowchart LR

@@ -1,0 +1,3 @@
+# The log of a run and the logs of the instances. README.md states how to make them.
+*.log
+logs/

@@ -98,5 +98,6 @@ A data key encrypts each value, and one master key encrypts each data key. A cop
 the database without the master key shows no secret. The API never returns the value
 of a secret.
 
-[Secrets and connections](../concepts/secrets-and-connections.md) and
-[The master key](../guides/master-key.md) state the details.
+[Data security](../concepts/data-security.md) states which data stays plain, and what
+a stolen copy of the database shows. [Secrets and connections](../concepts/secrets-and-connections.md)
+and [The master key](../guides/master-key.md) state the details.

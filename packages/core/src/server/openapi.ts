@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ERROR_CODES } from '../contracts/index.js';
+import { ERROR_CODES, isAdministrator } from '../contracts/index.js';
 import type { Caller, Permission, StartableWorkflow } from '../contracts/index.js';
 import { LOG_KINDS } from '../logger/index.js';
 import { RUN_STATUSES } from '../runtime/index.js';
@@ -86,13 +86,17 @@ const SCHEMAS: Json = {
   },
   RunView: {
     type: 'object',
-    required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt'],
+    required: ['id', 'workflow', 'workflowVersion', 'status', 'trigger', 'createdAt', 'startedAt', 'finishedAt', 'restrictedModels', 'restrictedContexts'],
     properties: {
       id: { type: 'string' },
       workflow: { type: 'string' },
       workflowVersion: { type: 'integer' },
       status: { type: 'string', enum: [...RUN_STATUSES] },
       trigger: { type: 'string', enum: ['api', 'mcp', 'chat', 'schedule'] },
+      accountId: {
+        type: 'string',
+        description: 'The account that started the run. Only GET /v1/runs with all=true or account=<id> sets it. Both need zelkova:runs-all.',
+      },
       createdAt: timestamp,
       startedAt: nullableTimestamp,
       finishedAt: nullableTimestamp,
@@ -103,6 +107,26 @@ const SCHEMAS: Json = {
         properties: { code: { type: 'string', enum: [...ERROR_CODES] }, step: { type: ['string', 'null'] }, message: { type: 'string' } },
       },
       cancelReason: { type: 'string' },
+      lost: {
+        type: 'array',
+        items: { type: 'string', enum: ['result', 'error.message', 'wait.question'] },
+        description:
+          'Each field whose value a lost data key encrypted, after zelkova keys reset. The view does not hold the value. A lost wait.question is an empty string. Absent when nothing is lost.',
+      },
+      restrictedModels: {
+        type: ['array', 'null'],
+        items: { type: 'string' },
+        description: 'The models that the run may use after it read a restricted data context. null before such a read.',
+      },
+      restrictedContexts: {
+        type: ['array', 'null'],
+        items: {
+          type: 'object',
+          required: ['name', 'models'],
+          properties: { name: { type: 'string' }, models: { type: 'array', items: { type: 'string' } } },
+        },
+        description: 'The restricted data contexts that the run read, in the order of the first read of each. Each holds the models that the run may use after that read. null before such a read.',
+      },
       wait: {
         type: 'object',
         required: ['id', 'name', 'question', 'answerSchema', 'timeoutAt', 'mayAnswer'],
@@ -113,6 +137,12 @@ const SCHEMAS: Json = {
           answerSchema: { type: 'object', description: 'The schema of the answer, as a JSON Schema.' },
           timeoutAt: nullableTimestamp,
           mayAnswer: { type: 'boolean' },
+          relogin: {
+            type: 'object',
+            required: ['connection', 'loginViewUrl'],
+            properties: { connection: { type: 'string' }, loginViewUrl: { type: 'string' } },
+            description: 'Only on a re-login wait of a browser connection. A saved session ends the wait, so the client shows this link and no answer form.',
+          },
         },
       },
     },
@@ -127,6 +157,7 @@ const SCHEMAS: Json = {
       kind: { type: 'string', enum: [...LOG_KINDS] },
       requestId: { type: 'string' },
       runId: { type: 'string' },
+      workflow: { type: 'string' },
       accountId: { type: 'string' },
       name: { type: 'string' },
       outcome: { type: 'string', enum: ['ok', 'error'] },
@@ -149,6 +180,11 @@ const SCHEMAS: Json = {
       finishedAt: nullableTimestamp,
       result: {},
       errorCode: { type: 'string', enum: [...ERROR_CODES] },
+      lost: {
+        type: 'array',
+        items: { type: 'string', enum: ['result'] },
+        description: 'The result is lost after zelkova keys reset, and the step has no result. Absent when nothing is lost.',
+      },
     },
   }),
   Account: {
@@ -190,7 +226,7 @@ const SCHEMAS: Json = {
       revokedAt: nullableTimestamp,
     },
   }),
-  LinkedIdentityList: list({
+  LinkedIdentity: {
     type: 'object',
     required: ['id', 'accountId', 'provider', 'tenant', 'externalId', 'displayName', 'verifiedVia', 'verifiedAt'],
     properties: {
@@ -203,7 +239,35 @@ const SCHEMAS: Json = {
       verifiedVia: { type: 'string', enum: ['oauth', 'channel-code', 'email-policy'] },
       verifiedAt: timestamp,
     },
-  }),
+  },
+  LinkedIdentityList: list('LinkedIdentity'),
+  LinkBlockAccount: {
+    type: 'object',
+    required: ['id', 'displayName', 'email'],
+    properties: { id: { type: 'string' }, displayName: { type: 'string' }, email: { type: ['string', 'null'] } },
+  },
+  LinkBlock: {
+    type: 'object',
+    required: ['provider', 'tenant', 'externalId', 'displayName', 'account', 'blockedBy', 'createdAt'],
+    properties: {
+      provider: { type: 'string' },
+      tenant: { type: 'string' },
+      externalId: { type: 'string', description: 'The user ID on the platform.' },
+      displayName: { type: ['string', 'null'], description: 'The name of the chat account. `null` when Zelkova does not know it.' },
+      account: {
+        oneOf: [{ $ref: '#/components/schemas/LinkBlockAccount' }, { type: 'null' }],
+        description: 'The account of the removed link. `null` for a block from before the migration of issue #510.',
+      },
+      blockedBy: { $ref: '#/components/schemas/LinkBlockAccount' },
+      createdAt: timestamp,
+    },
+  },
+  LinkBlockPage: page('LinkBlock'),
+  LinkStart: {
+    type: 'object',
+    required: ['url', 'expiresAt'],
+    properties: { url: { type: 'string', description: 'The URL of the sign-in page of the chat service.' }, expiresAt: timestamp },
+  },
   LinkChallenge: {
     type: 'object',
     required: ['provider', 'displayName', 'expiresAt'],
@@ -217,24 +281,133 @@ const SCHEMAS: Json = {
       expiresAt: timestamp,
     },
   },
-  SecretList: list({
+  SecretList: {
     type: 'object',
-    required: ['name', 'kind', 'usedBy', 'updatedAt', 'updatedBy'],
+    required: ['items', 'store'],
     properties: {
-      name: { type: 'string' },
-      kind: { type: 'string' },
-      usedBy: { type: 'array', items: { type: 'string' } },
-      updatedAt: timestamp,
-      updatedBy: { type: 'string' },
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'kind', 'ref', 'usedBy', 'updatedAt', 'updatedBy', 'hasValue', 'lastRead'],
+          properties: {
+            name: { type: 'string' },
+            kind: { type: 'string' },
+            ref: { type: 'string', description: 'The reference in the secret store. It is not a secret. For the database store, it is the name.' },
+            usedBy: { type: 'array', items: { type: 'string' } },
+            updatedAt: timestamp,
+            updatedBy: { type: 'string' },
+            hasValue: { type: 'boolean', description: 'True if this instance holds a value for the name.' },
+            lastRead: {
+              type: ['object', 'null'],
+              required: ['at', 'code', 'reason'],
+              properties: {
+                at: timestamp,
+                code: { type: ['string', 'null'], description: 'null after a good read.' },
+                reason: { type: ['string', 'null'], description: 'details.reason of a failed read, for example data_key_lost.' },
+              },
+            },
+          },
+        },
+      },
+      store: {
+        type: 'object',
+        required: ['id', 'state', 'code', 'at'],
+        description: 'The ID of the secret store adapter and the result of its last call.',
+        properties: {
+          id: { type: 'string' },
+          state: { type: 'string', enum: ['ok', 'unavailable', 'unknown'] },
+          code: { type: ['string', 'null'] },
+          at: { type: ['string', 'null'], format: 'date-time' },
+        },
+      },
     },
-  }),
+  },
+  SecretReload: {
+    type: 'object',
+    required: ['changed'],
+    properties: { changed: { type: 'array', items: { type: 'string' }, description: 'The names whose value changed on this instance.' } },
+  },
+  SystemInfo: {
+    type: 'object',
+    required: ['masterKeyProvider', 'lastMigration', 'stats'],
+    description: 'The body never holds a key, a key reference or a data key.',
+    properties: {
+      masterKeyProvider: { type: 'string', description: 'The ID of the master key provider, for example env or gcp-kms.' },
+      lastMigration: {
+        type: ['object', 'null'],
+        required: ['id', 'appliedAt'],
+        description: 'The last migration that the store applied.',
+        properties: { id: { type: 'string' }, appliedAt: { type: 'string', format: 'date-time' } },
+      },
+      stats: {
+        type: ['object', 'null'],
+        required: ['byStatus', 'oldestQueuedSeconds', 'instances'],
+        description: 'The run counts and the instances. Null if the caller does not hold zelkova:runs-all.',
+        properties: {
+          byStatus: {
+            type: 'object',
+            required: [...RUN_STATUSES],
+            properties: Object.fromEntries(RUN_STATUSES.map((status) => [status, { type: 'integer' }])),
+          },
+          oldestQueuedSeconds: { type: ['number', 'null'], description: 'The age of the oldest queued run. Null if no run is queued.' },
+          instances: { type: 'array', items: { $ref: '#/components/schemas/InstanceView' } },
+        },
+      },
+    },
+  },
+  InstanceView: {
+    type: 'object',
+    required: ['id', 'host', 'version', 'startedAt', 'lastSeenAt', 'running', 'state', 'logger'],
+    properties: {
+      id: { type: 'string' },
+      host: { type: 'string' },
+      version: { type: 'string' },
+      startedAt: { type: 'string', format: 'date-time' },
+      lastSeenAt: { type: 'string', format: 'date-time', description: 'The last heartbeat.' },
+      running: { type: 'integer', description: 'The runs that the instance executed at its last heartbeat.' },
+      state: { type: 'string', enum: ['live', 'lost', 'stopped'], description: 'lost: no heartbeat for runtime.instanceTimeout.' },
+      logger: {
+        type: ['object', 'null'],
+        required: ['status', 'buffered', 'droppedLast5m', 'lastWriteError'],
+        description: 'The logger health at the last heartbeat.',
+        properties: {
+          status: { type: 'string', enum: ['ok', 'degraded'] },
+          buffered: { type: 'integer' },
+          droppedLast5m: { type: 'integer' },
+          lastWriteError: {
+            type: ['object', 'null'],
+            required: ['at', 'error'],
+            properties: { at: { type: 'string', format: 'date-time' }, error: { type: 'string' } },
+          },
+        },
+      },
+    },
+  },
   AdminAccount: {
     allOf: [
       { $ref: '#/components/schemas/Account' },
       { type: 'object', required: ['unknownRoles'], properties: { unknownRoles: { type: 'array', items: { type: 'string' } } } },
     ],
   },
-  AdminAccountPage: page('AdminAccount'),
+  ListedAdminAccount: {
+    allOf: [
+      { $ref: '#/components/schemas/AdminAccount' },
+      {
+        type: 'object',
+        required: ['factors'],
+        properties: {
+          factors: {
+            type: ['object', 'null'],
+            required: ['passkeys', 'totp', 'required'],
+            properties: { passkeys: { type: 'integer' }, totp: { type: 'boolean' }, required: { type: 'boolean' } },
+            description: 'The second factors of a person, as counts and flags only. null for a service account.',
+          },
+        },
+      },
+    ],
+  },
+  AdminAccountPage: page('ListedAdminAccount'),
   InvitedAccount: {
     type: 'object',
     required: ['account', 'inviteUrl'],
@@ -265,6 +438,55 @@ const SCHEMAS: Json = {
       accounts: { type: 'array', items: { type: 'object' } },
     },
   }),
+  ToolsDescription: {
+    type: 'object',
+    required: ['contexts', 'tools'],
+    properties: {
+      contexts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'restrictedModels', 'adapters', 'operations'],
+          properties: {
+            name: { type: 'string' },
+            restrictedModels: {
+              type: ['array', 'null'],
+              items: { type: 'string' },
+              description: 'The models that may read the results of the context. `null` when the context is not restricted.',
+            },
+            adapters: { type: 'array', items: { type: 'string' } },
+            operations: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['name', 'permissions', 'effect', 'onSourceFailure'],
+                properties: {
+                  name: { type: 'string' },
+                  permissions: { type: 'array', items: { type: 'string' } },
+                  effect: { type: 'string', enum: ['read', 'write'] },
+                  onSourceFailure: { type: 'string', enum: ['fail', 'partial'] },
+                },
+              },
+            },
+          },
+        },
+      },
+      tools: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'description', 'effect', 'permissions', 'repeatSafe'],
+          properties: {
+            name: { type: 'string' },
+            description: { type: 'string' },
+            effect: { type: 'string', enum: ['read', 'action'] },
+            permissions: { type: 'array', items: { type: 'string' } },
+            repeatSafe: { type: 'boolean' },
+          },
+        },
+      },
+    },
+  },
   ModelList: list({
     type: 'object',
     required: ['name', 'kind', 'allowed', 'available', 'lastErrorCode', 'lastErrorAt', 'capabilities', 'price'],
@@ -279,6 +501,42 @@ const SCHEMAS: Json = {
       price: { type: ['object', 'null'] },
     },
   }),
+  Budget: {
+    type: 'object',
+    required: ['scope', 'target', 'limitUsd', 'updatedBy', 'updatedAt'],
+    properties: {
+      scope: { type: 'string', enum: ['account', 'workflow', 'run'] },
+      target: { type: 'string', description: 'An account ID for account, a workflow name for workflow and run, or * for the default of the scope.' },
+      limitUsd: { type: 'number' },
+      updatedBy: { type: 'string' },
+      updatedAt: timestamp,
+    },
+  },
+  BudgetList: list('Budget'),
+  UsageReport: {
+    type: 'object',
+    required: ['month', 'groupBy', 'items'],
+    properties: {
+      month: { type: 'string', description: 'A calendar month in UTC: YYYY-MM.' },
+      groupBy: { type: 'string', enum: ['account', 'workflow', 'model'] },
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['key', 'costUsd', 'inputTokens', 'outputTokens', 'cachedInputTokens', 'calls', 'failedCalls'],
+          properties: {
+            key: { type: ['string', 'null'], description: 'The account ID, the workflow name or the model name. null for the chat calls in a report by workflow.' },
+            costUsd: { type: 'number' },
+            inputTokens: { type: 'integer' },
+            outputTokens: { type: 'integer' },
+            cachedInputTokens: { type: 'integer' },
+            calls: { type: 'integer', description: 'Each recorded adapter call, also each failed call.' },
+            failedCalls: { type: 'integer', description: 'The failed calls. They add no tokens and no cost.' },
+          },
+        },
+      },
+    },
+  },
   AdapterRegistration: {
     type: 'object',
     required: ['id', 'name', 'provider', 'tenant', 'autoLinkByEmail', 'status', 'createdAt', 'lastUsedAt'],
@@ -344,7 +602,7 @@ const SCHEMAS: Json = {
   },
   Schedule: {
     type: 'object',
-    required: ['id', 'name', 'workflow', 'input', 'when', 'runAs', 'missed', 'overlap', 'enabled', 'nextDueAt', 'pausedReason', 'lastRunId'],
+    required: ['id', 'name', 'workflow', 'input', 'when', 'runAs', 'missed', 'overlap', 'enabled', 'nextDueAt', 'pausedReason', 'lastRunId', 'managedBy'],
     properties: {
       id: { type: 'string' },
       name: { type: 'string' },
@@ -364,6 +622,16 @@ const SCHEMAS: Json = {
       nextDueAt: nullableTimestamp,
       pausedReason: { type: ['string', 'null'], enum: ['account-suspended', null] },
       lastRunId: { type: ['string', 'null'] },
+      managedBy: {
+        type: ['string', 'null'],
+        enum: ['browser', null],
+        description: 'The module that keeps the record. A person changes such a record only through that module.',
+      },
+      lost: {
+        type: 'array',
+        items: { type: 'string', enum: ['input'] },
+        description: 'The input is lost after zelkova keys reset, and input is null. A change of the schedule then needs a new input. Absent when nothing is lost.',
+      },
     },
   },
   ScheduleList: list('Schedule'),
@@ -378,6 +646,45 @@ const SCHEMAS: Json = {
     },
   },
   FiringPage: page('Firing'),
+  BrowserConnection: {
+    type: 'object',
+    description: 'A browser connection. It never holds the session itself.',
+    required: ['name', 'adapter', 'origins', 'loginUrl', 'owner', 'status', 'inUse', 'check', 'lastCheck', 'expiredAt', 'session'],
+    properties: {
+      name: { type: 'string' },
+      adapter: { type: 'string' },
+      origins: { type: 'array', items: { type: 'string' } },
+      loginUrl: { type: 'string' },
+      owner: { type: ['string', 'null'] },
+      status: { type: 'string', enum: ['needs-login', 'active', 'expired'] },
+      inUse: { type: 'boolean', description: 'False when the code no longer declares the connection.' },
+      check: {
+        type: ['object', 'null'],
+        required: ['cron', 'timezone', 'paused'],
+        properties: {
+          cron: { type: 'string' },
+          timezone: { type: 'string' },
+          paused: {
+            type: 'boolean',
+            description: 'True when a suspension of the owner paused the check. A change of the owner or of the check setting turns it on again.',
+          },
+        },
+      },
+      lastCheck: { type: ['object', 'null'], required: ['at', 'ok'], properties: { at: timestamp, ok: { type: 'boolean' } } },
+      expiredAt: nullableTimestamp,
+      session: {
+        type: ['object', 'null'],
+        required: ['updatedAt', 'updatedBy'],
+        properties: { updatedAt: timestamp, updatedBy: { type: ['string', 'null'] } },
+      },
+    },
+  },
+  BrowserConnectionList: list('BrowserConnection'),
+  UploadCode: {
+    type: 'object',
+    required: ['code', 'expiresAt'],
+    properties: { code: { type: 'string', description: 'The code. No later reply holds it.' }, expiresAt: timestamp },
+  },
   OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
 };
 
@@ -393,7 +700,7 @@ const SECURITY_SCHEMES: Json = {
     type: 'http',
     scheme: 'bearer',
     description:
-      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`. A user adapter sends its `zka_` credential here, with the platform user in the `Zelkova-Platform-User` header.',
+      'An OAuth access token for the resource `api`. The metadata of the authorization server is at `/.well-known/oauth-authorization-server`. A chat service adapter sends its `zka_` credential here, with the platform user in the `Zelkova-Platform-User` header.',
   },
 };
 
@@ -499,6 +806,7 @@ export function routesFor(via: Caller['via']['kind'], permissions: ReadonlySet<P
     const doc = ROUTE_DOCS[route];
     if (doc.session === true && via !== 'session') return false;
     if (doc.via !== undefined && !doc.via.includes(via)) return false;
+    if (doc.administrator === true && !isAdministrator(permissions)) return false;
     return (doc.permissions ?? []).every((permission) => permissions.has(permission));
   });
 }

@@ -1,5 +1,5 @@
-import { ModelAdapterKind } from '@zelkovajs/core/contracts';
-import type { ConfigurableModel, ModelAdapter, ModelConfig, ModelRequest, ModelResponse } from '@zelkovajs/core/contracts';
+import { ModelAdapterKind } from '@zelkovajs/adapter-kit/contracts';
+import type { ConfigurableModel, ModelAdapter, ModelConfig, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import { scriptedLlm } from '@zelkovajs/core/testing';
 import type { ScriptedTurn } from '@zelkovajs/core/testing';
 

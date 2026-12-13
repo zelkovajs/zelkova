@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatDuration, formatValue } from '../../console/src/app/format.js';
+import { formatDuration, formatUsd, formatValue } from '../../console/src/app/format.js';
 import { en, t } from '../../console/src/app/messages.js';
 
 describe('formatValue', () => {
@@ -9,6 +9,14 @@ describe('formatValue', () => {
     expect(formatValue({ a: [1] })).toBe('{\n  "a": [\n    1\n  ]\n}');
     expect(formatValue(null)).toBe('null');
     expect(formatValue(undefined)).toBe('');
+  });
+});
+
+describe('formatUsd', () => {
+  it('keeps two decimals at least and six at most, the scale of a cost in the store', () => {
+    expect(formatUsd(12.5)).toBe('$12.50');
+    expect(formatUsd(0.000123)).toBe('$0.000123');
+    expect(formatUsd(1234567.5)).toBe('$1,234,567.50');
   });
 });
 

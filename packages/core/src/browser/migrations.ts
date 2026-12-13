@@ -1,0 +1,109 @@
+import type { ColumnType } from 'kysely';
+
+import type { Migration, RetentionTarget } from '../store/index.js';
+
+/** A row of the `browser_connections` table of SPECS.md, section "Browser connections", part "3. Data". */
+export interface BrowserConnectionsTable {
+  name: string;
+  adapter: string;
+  origins: string[];
+  login_url: string;
+  owner_id: string | null;
+  status: 'needs-login' | 'active' | 'expired';
+  expired_at: Date | null;
+  in_use: ColumnType<boolean, boolean | undefined, boolean>;
+  check_cron: string | null;
+  check_timezone: string | null;
+  last_check_at: Date | null;
+  last_check_ok: boolean | null;
+  session_enc: Buffer | null;
+  /** PostgreSQL gives a `bigint` as a string. */
+  session_version: ColumnType<string, number | undefined, number>;
+  session_updated_at: Date | null;
+  session_updated_by: string | null;
+  updated_at: ColumnType<Date, Date | undefined, Date>;
+}
+
+export interface BrowserLeasesTable {
+  id: string;
+  connection: string;
+  purpose: 'operation' | 'check' | 'login-view';
+  instance_id: string;
+  run_id: string | null;
+  account_id: string | null;
+  expires_at: Date;
+  created_at: ColumnType<Date, Date | undefined, never>;
+}
+
+export interface BrowserUploadCodesTable {
+  code_hash: Buffer;
+  connection: string;
+  created_by: string;
+  expires_at: Date;
+  used_at: Date | null;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  purge_after: Date;
+}
+
+declare module '../store/index.js' {
+  interface Database {
+    browser_connections: BrowserConnectionsTable;
+    browser_leases: BrowserLeasesTable;
+    browser_upload_codes: BrowserUploadCodesTable;
+  }
+}
+
+/** The migrations of the browser module. The browser module comes last, so each ID sorts after each other migration. */
+export const browserMigrations: Migration[] = [
+  {
+    // The migration only adds tables, so an older instance runs on the new schema.
+    id: '202612100100_browser_connections',
+    sql: [
+      `create table browser_connections (
+        name                text primary key,
+        adapter             text not null,
+        origins             text[] not null,
+        login_url           text not null,
+        owner_id            text references accounts(id),
+        status              text not null check (status in ('needs-login','active','expired')),
+        expired_at          timestamptz,
+        in_use              boolean not null default true,
+        check_cron          text,
+        check_timezone      text,
+        last_check_at       timestamptz,
+        last_check_ok       boolean,
+        session_enc         bytea,
+        session_version     bigint not null default 0,
+        session_updated_at  timestamptz,
+        session_updated_by  text references accounts(id),
+        updated_at          timestamptz not null default now(),
+        check ((check_cron is null) = (check_timezone is null))
+      )`,
+      `create table browser_leases (
+        id           text primary key,
+        connection   text not null references browser_connections(name) on delete cascade,
+        purpose      text not null check (purpose in ('operation','check','login-view')),
+        instance_id  text not null,
+        run_id       text,
+        account_id   text references accounts(id),
+        expires_at   timestamptz not null,
+        created_at   timestamptz not null default now()
+      )`,
+      `create index browser_leases_by_connection on browser_leases (connection, expires_at)`,
+      `create unique index browser_leases_one_view on browser_leases (connection) where purpose = 'login-view'`,
+      `create table browser_upload_codes (
+        code_hash    bytea primary key,
+        connection   text not null references browser_connections(name) on delete cascade,
+        created_by   text not null references accounts(id),
+        expires_at   timestamptz not null,
+        used_at      timestamptz,
+        created_at   timestamptz not null default now(),
+        purge_after  timestamptz not null
+      )`,
+      `create index browser_upload_codes_by_purge on browser_upload_codes (purge_after)`,
+    ],
+  },
+];
+
+/** The retention target of the browser module: each upload code after its `purge_after`. */
+export const browserRetention: RetentionTarget[] = [{ table: 'browser_upload_codes', column: 'purge_after', idColumn: 'code_hash' }];

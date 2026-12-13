@@ -5,10 +5,10 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
-import type { AdminAccount, AdminAccountPage } from '../../../../src/contracts/views.js';
+import type { AdminAccount } from '../../../../src/contracts/views.js';
 import { ApiError } from '../api.js';
 import type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList, StartableWorkflow } from '../api.js';
-import { LIST_REFRESH_MS, accountsPath, api, schedulesPath } from '../client.js';
+import { LIST_REFRESH_MS, accountLabel, allAccounts, api, schedulesPath } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
 import { describeError, missingPermissions } from '../errors.js';
@@ -40,25 +40,6 @@ const OUTCOME_VARIANTS: Record<Firing['outcome'], BadgeVariant> = {
   'skipped-overlap': 'outline',
   failed: 'destructive',
 };
-
-/** Each account of the instance for `runAs`: the service accounts first, then the people. */
-async function allAccounts(signal: AbortSignal): Promise<AdminAccount[]> {
-  const items: AdminAccount[] = [];
-  for (const kind of ['service', 'person'] as const) {
-    let cursor: string | undefined;
-    do {
-      const page = await api.request<AdminAccountPage>(accountsPath(kind, 200, cursor), { signal });
-      items.push(...page.items);
-      cursor = page.next;
-    } while (cursor !== undefined);
-  }
-  return items;
-}
-
-function accountLabel(account: AdminAccount): string {
-  const detail = account.kind === 'service' ? account.serviceName : account.email;
-  return detail === null ? account.displayName : `${account.displayName} (${detail})`;
-}
 
 function nameOf(accounts: readonly AdminAccount[] | undefined, id: string): string {
   const account = accounts?.find((item) => item.id === id);
@@ -152,8 +133,10 @@ function ScheduleForm({
   const queryClient = useQueryClient();
   const [base, setBase] = useState(schedule);
   const [draft, setDraft] = useState<ScheduleDraft>(() => draftOf(schedule));
-  const [input, setInput] = useState<unknown>(schedule?.input);
-  const [inputText, setInputText] = useState(() => (schedule === undefined ? '{}' : JSON.stringify(schedule.input, null, 2)));
+  // A lost input (#683) starts as an empty form, so the administrator enters it again.
+  const known = schedule?.lost === undefined ? schedule : undefined;
+  const [input, setInput] = useState<unknown>(known?.input);
+  const [inputText, setInputText] = useState(() => (known === undefined ? '{}' : JSON.stringify(known.input, null, 2)));
   const [jsonError, setJsonError] = useState(false);
   const workflow = workflows.find((item) => item.name === draft.workflow.trim());
   const update = (changes: Partial<ScheduleDraft>): void => setDraft((current) => ({ ...current, ...changes }));
@@ -175,8 +158,8 @@ function ScheduleForm({
     const fresh = await queryClient.fetchQuery({ queryKey: [...SCHEDULES_KEY, base.id], queryFn: () => api.request<Schedule>(schedulesPath(base.id)), staleTime: 0 });
     setBase(fresh);
     setDraft(draftOf(fresh));
-    setInput(fresh.input);
-    setInputText(JSON.stringify(fresh.input, null, 2));
+    setInput(fresh.lost === undefined ? fresh.input : undefined);
+    setInputText(fresh.lost === undefined ? JSON.stringify(fresh.input, null, 2) : '{}');
     save.reset();
     await queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY });
   };
@@ -305,6 +288,11 @@ function ScheduleForm({
         <Checkbox id="schedule-enabled" checked={draft.enabled} onCheckedChange={(checked) => update({ enabled: checked === true })} />
         <Label htmlFor="schedule-enabled">{t('schedules.enabled')}</Label>
       </div>
+      {base?.lost !== undefined && (
+        <p className="text-sm text-destructive" data-lost="input">
+          {t('schedules.inputLost')}
+        </p>
+      )}
       {workflow !== undefined ? (
         // The key gives a new form for each workflow. A change of the workflow also clears the input.
         <ThemedForm
@@ -604,7 +592,19 @@ export function SchedulesPage() {
             <TableBody>
               {items.map((schedule) => (
                 <TableRow key={schedule.id} data-schedule-id={schedule.id}>
-                  <TableCell className="font-medium">{schedule.name}</TableCell>
+                  <TableCell className="font-medium">
+                    {schedule.name}
+                    {schedule.managedBy !== null && (
+                      <p className="mt-1 text-xs font-normal text-muted-foreground" data-managed-by={schedule.managedBy}>
+                        {t(`schedules.managedBy.${schedule.managedBy}` as MessageKey)}
+                      </p>
+                    )}
+                    {schedule.lost !== undefined && (
+                      <p className="mt-1 text-xs font-normal text-destructive" data-lost="input">
+                        {t('schedules.inputLost')}
+                      </p>
+                    )}
+                  </TableCell>
                   <TableCell>{schedule.workflow}</TableCell>
                   <TableCell className="font-mono text-xs">{timetable(schedule)}</TableCell>
                   <TableCell>{nameOf(accountList, schedule.runAs)}</TableCell>
@@ -615,35 +615,41 @@ export function SchedulesPage() {
                     </Badge>
                     {schedule.pausedReason !== null && (
                       <p className="mt-1 text-xs text-muted-foreground" data-paused-reason={schedule.pausedReason}>
-                        {t(`schedules.pausedReason.${schedule.pausedReason}` as MessageKey)}
+                        {schedule.managedBy !== null
+                          ? t('schedules.pausedReason.managed')
+                          : t(`schedules.pausedReason.${schedule.pausedReason}` as MessageKey)}
                       </p>
                     )}
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-2">
-                      <Button type="button" size="sm" variant="outline" aria-label={t('schedules.editLabel', { name: schedule.name })} onClick={() => setEditing(schedule)}>
-                        {t('schedules.edit')}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        aria-label={t(schedule.enabled ? 'schedules.pauseLabel' : 'schedules.resumeLabel', { name: schedule.name })}
-                        onClick={() => toggle.mutate({ schedule, enabled: !schedule.enabled })}
-                      >
-                        {schedule.enabled ? t('schedules.pause') : t('schedules.resume')}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        aria-label={t('schedules.fireLabel', { name: schedule.name })}
-                        onClick={() => fire.mutate(schedule)}
-                      >
-                        {t('schedules.fire')}
-                      </Button>
+                      {schedule.managedBy === null && (
+                        <>
+                          <Button type="button" size="sm" variant="outline" aria-label={t('schedules.editLabel', { name: schedule.name })} onClick={() => setEditing(schedule)}>
+                            {t('schedules.edit')}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            aria-label={t(schedule.enabled ? 'schedules.pauseLabel' : 'schedules.resumeLabel', { name: schedule.name })}
+                            onClick={() => toggle.mutate({ schedule, enabled: !schedule.enabled })}
+                          >
+                            {schedule.enabled ? t('schedules.pause') : t('schedules.resume')}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            aria-label={t('schedules.fireLabel', { name: schedule.name })}
+                            onClick={() => fire.mutate(schedule)}
+                          >
+                            {t('schedules.fire')}
+                          </Button>
+                        </>
+                      )}
                       <Button
                         type="button"
                         size="sm"
@@ -653,16 +659,18 @@ export function SchedulesPage() {
                       >
                         {t('schedules.firings')}
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        disabled={busy}
-                        aria-label={t('schedules.deleteLabel', { name: schedule.name })}
-                        onClick={() => setDeleting(schedule)}
-                      >
-                        {t('schedules.delete')}
-                      </Button>
+                      {schedule.managedBy === null && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={busy}
+                          aria-label={t('schedules.deleteLabel', { name: schedule.name })}
+                          onClick={() => setDeleting(schedule)}
+                        >
+                          {t('schedules.delete')}
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>

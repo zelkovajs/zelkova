@@ -1,5 +1,6 @@
+import type { KeyProvider } from '@zelkovajs/adapter-kit/contracts';
 import type { Kysely, Transaction } from 'kysely';
-import type { AccountId } from '../contracts/index.js';
+import type { AccountId, SecretView } from '../contracts/index.js';
 
 import type { Database } from './database.js';
 
@@ -12,9 +13,15 @@ export interface SystemStore {
   transaction<T>(fn: (tx: Transaction<Database>) => Promise<T>): Promise<T>;
   crypto: Crypto;
   secrets: SecretStore;
+  internalKeys: InternalKeys;
   health(): Promise<{ ok: boolean; checks: Record<string, 'ok' | string> }>;
   /** For the console's System and Secrets pages. */
-  info(): Promise<{ masterKeyProvider: string; lastMigration: { id: string; appliedAt: string } | null }>;
+  info(): Promise<{
+    masterKeyProvider: string;
+    /** The ID of the secret store adapter, for example `1password`. `none` for a store that a command opened without one. */
+    secretStore: string;
+    lastMigration: { id: string; appliedAt: string } | null;
+  }>;
 }
 
 /** Binds a blob to its row, so a blob copied to another row or column fails to decrypt. */
@@ -26,30 +33,41 @@ export interface Crypto {
   decrypt<T = unknown>(blob: Buffer, ctx: EncContext): Promise<T>;
 }
 
-export type SecretKind = 'connection' | 'model' | 'adapter' | 'internal';
-// 'internal' secrets are created by modules for their own use. The API lists them but refuses to replace or delete them.
+// Milestone 7 removes the kind 'internal'. The keys that Zelkova makes for itself go to InternalKeys.
+export type SecretKind = SecretView['kind'];
 
-export interface SecretInfo {
-  name: string; kind: SecretKind;
-  usedBy: string[];               // e.g. ['adapter:crm-db']
-  updatedAt: string; updatedBy: AccountId;
-}
+// The core contracts own the shape, because `GET /v1/admin/secrets` returns it and the console reads it.
+export type SecretInfo = SecretView;
 
 export interface SecretStore {
-  put(name: string, kind: SecretKind, value: string, actor: AccountId): Promise<void>;
-  /** The plain value, for the module that needs it. Never logged, never returned by any API. */
+  /**
+   * With the `database` store, it takes the value and stores it encrypted. With each
+   * other store, it takes the reference and never a value.
+   */
+  put(name: string, kind: SecretKind, source: { ref: string } | { value: string }, actor: AccountId): Promise<void>;
+  /** The last good value, from memory. It makes no call. Never logged, never returned by any API. */
   use(name: string): Promise<string>;
   list(): Promise<SecretInfo[]>;   // never includes values
   delete(name: string, actor: AccountId): Promise<void>;
+  /** Reads each reference again on every instance. Gives the names whose value changed on this instance. */
+  reload(actor: AccountId): Promise<string[]>;
+  /** Calls the listener with each name whose value changed on this instance. Returns a function that removes it. */
+  onChange(listener: (name: string) => void): () => void;
 }
 
-/** One implementation per key service: env, aws-kms, gcp-kms, vault-transit. */
-export interface MasterKeyProvider {
-  id: string;                      // e.g. 'aws-kms'
-  keyRef: string;                  // e.g. the KMS key ARN
-  wrap(dataKey: Buffer): Promise<Buffer>;
-  unwrap(wrapped: Buffer): Promise<Buffer>;
+/** The keys that Zelkova makes for itself. Each is 32 random bytes, encrypted with the data keys. */
+export interface InternalKeys {
+  /** Creates the key if it does not exist. An upgrade hook calls it. */
+  create(name: string): Promise<void>;
+  /** The key as base64. Throws not_found if it does not exist. */
+  use(name: string): Promise<string>;
 }
+
+/**
+ * The key provider of `@zelkovajs/adapter-kit/contracts`. The core keeps the `env`
+ * provider, and a package gives each other provider, for example `gcp-kms`.
+ */
+export type MasterKeyProvider = KeyProvider;
 
 /** What each module contributes at startup. */
 export interface StoreContribution {

@@ -1,10 +1,7 @@
-import { ZelkovaError, parseDuration } from '../contracts/index.js';
+import { ZelkovaError, isSecretName, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
-/**
- * The identity settings that the code reads. The sign-in providers and
- * `identity.requireMfaForAdmins` arrive in later milestones.
- */
+/** The identity settings that the code reads. The sign-in providers arrive in a later milestone. */
 export interface IdentitySettingsInput {
   /** `server.publicUrl`, shared with the entry points. */
   publicUrl: string;
@@ -17,7 +14,44 @@ export interface IdentitySettingsInput {
   linkChallengeTtl?: Duration;
   /** The lifetimes of the tokens that the OAuth authorization server issues. */
   oauth?: { accessTokenTtl?: Duration; refreshTokenTtl?: Duration };
+  /** `identity.linkProviders`: the chat services that a person can link from My account. */
+  linkProviders?: readonly LinkProviderInput[];
+  /** `identity.requireMfaForAdmins`: an owner or an administrator needs a passkey or TOTP for a session. */
+  requireMfaForAdmins?: boolean;
 }
+
+/** The chat services of `identity.linkProviders`. `oidc` is a generic OpenID Connect provider. */
+export type LinkProviderName = 'slack' | 'discord' | 'oidc';
+
+/** One entry of `identity.linkProviders`. */
+export interface LinkProviderInput {
+  provider: LinkProviderName;
+  /**
+   * The OpenID Connect issuer. The default for Slack is `https://slack.com`. `oidc` has
+   * no default. Discord is not an OpenID Connect provider: its `issuer` is the base URL
+   * of its sign-in page and its API, `https://discord.com` by default.
+   */
+  issuer?: string;
+  clientId: string;
+  /** The name of a stored secret of kind `adapter` that holds the client secret, never the value itself. */
+  clientSecret: string;
+}
+
+/** One entry of `identity.linkProviders` after `resolveIdentitySettings` checked it. */
+export interface LinkProviderSetting {
+  provider: LinkProviderName;
+  /** The issuer without a trailing slash. */
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+/** The default issuer of each chat service. `oidc` has no default, so its entry needs an issuer. */
+export const LINK_PROVIDER_ISSUERS: { readonly [P in LinkProviderName]: string | null } = {
+  slack: 'https://slack.com',
+  discord: 'https://discord.com',
+  oidc: null,
+};
 
 /** The identity settings after `resolveIdentitySettings` parsed them. */
 export interface IdentitySettings {
@@ -33,6 +67,10 @@ export interface IdentitySettings {
   oauthAccessTokenTtlMs: number;
   /** `identity.oauth.refreshTokenTtl`: the lifetime of an OAuth refresh token. */
   oauthRefreshTokenTtlMs: number;
+  /** `identity.linkProviders`, in the order of the setting. */
+  linkProviders: LinkProviderSetting[];
+  /** `identity.requireMfaForAdmins`. */
+  requireMfaForAdmins: boolean;
 }
 
 export const IDENTITY_SETTING_DEFAULTS = {
@@ -42,6 +80,7 @@ export const IDENTITY_SETTING_DEFAULTS = {
   invitationTtl: '7d',
   linkChallengeTtl: '15m',
   oauth: { accessTokenTtl: '1h', refreshTokenTtl: '30d' },
+  requireMfaForAdmins: true,
 } as const;
 
 /** Better Auth refuses a password longer than this. */
@@ -97,7 +136,45 @@ export function resolveIdentitySettings(input: IdentitySettingsInput): IdentityS
       'identity.oauth.refreshTokenTtl',
       input.oauth?.refreshTokenTtl ?? IDENTITY_SETTING_DEFAULTS.oauth.refreshTokenTtl,
     ),
+    linkProviders: linkProviders(input.linkProviders ?? []),
+    requireMfaForAdmins: input.requireMfaForAdmins ?? IDENTITY_SETTING_DEFAULTS.requireMfaForAdmins,
   };
+}
+
+/** Checks `identity.linkProviders`: one entry for each chat service, an issuer URL and a secret name. */
+function linkProviders(input: readonly LinkProviderInput[]): LinkProviderSetting[] {
+  const setting = 'identity.linkProviders';
+  const fail = (message: string): never => {
+    throw new ZelkovaError('invalid_input', `The setting ${setting} is not valid: ${message}`, { setting });
+  };
+  const seen = new Set<string>();
+  return input.map((entry) => {
+    if (!Object.hasOwn(LINK_PROVIDER_ISSUERS, entry.provider)) fail(`the provider "${String(entry.provider)}" is not known.`);
+    if (seen.has(entry.provider)) fail(`the provider "${entry.provider}" occurs more than one time.`);
+    seen.add(entry.provider);
+    if (typeof entry.clientId !== 'string' || entry.clientId === '') fail('each entry needs a clientId.');
+    if (typeof entry.clientSecret !== 'string' || !isSecretName(entry.clientSecret)) {
+      fail('each clientSecret must be the name of a stored secret, such as identity.link.slack.');
+    }
+    const value = entry.issuer ?? LINK_PROVIDER_ISSUERS[entry.provider];
+    if (value === null) return fail(`the provider "${entry.provider}" needs an issuer.`);
+    return { provider: entry.provider, issuer: issuer(value, fail), clientId: entry.clientId, clientSecret: entry.clientSecret };
+  });
+}
+
+/** An `https` issuer, or an `http` issuer on the loopback host for a test. */
+function issuer(value: string, fail: (message: string) => never): string {
+  let url: URL | null = null;
+  try {
+    url = new URL(value);
+  } catch {
+    // The check below refuses the value.
+  }
+  const loopback = url?.hostname === 'localhost' || url?.hostname === '127.0.0.1';
+  if (url === null || !(url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) || url.search !== '' || url.hash !== '') {
+    fail('each issuer must be an https URL without a query.');
+  }
+  return value.replace(/\/+$/, '');
 }
 
 function publicUrl(value: string): string {

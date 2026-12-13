@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/model-anthropic",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "The Anthropic model adapter of Zelkova.",
   "license": "Apache-2.0",
   "repository": {
@@ -32,9 +32,10 @@
     "@anthropic-ai/sdk": "1.14.0"
   },
   "peerDependencies": {
-    "@zelkovajs/core": "workspace:^"
+    "@zelkovajs/adapter-kit": "workspace:^"
   },
   "devDependencies": {
+    "@zelkovajs/adapter-kit": "workspace:*",
     "@zelkovajs/core": "workspace:*"
   },
   "engines": {

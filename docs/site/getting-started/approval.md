@@ -15,6 +15,10 @@ One role starts the workflow, and a second role approves the result:
 
 <<< ../../../examples/monthly-sales-report/src/roles.ts
 
+The example roles also hold the permissions of later pages. Leave out `crm:remind` and
+`model:private` until you do those pages. A role that names an unknown
+permission stops the instance at startup.
+
 The run acts with the permissions of the person who started it. So the role
 `sales-analyst` also grants `reports:write`, the permission that saves the file. The
 approver needs only `reports:approve`.
@@ -57,9 +61,11 @@ approving the own run:
 - The wait fails the run with `timeout` if nobody answers within 3 days.
 - The step `save-report` runs only after the approval.
 - The workflow of this page had `version: 2`, because the wait and the step were new.
-  The example now has `version: 4`. [From an AI assistant](./from-an-ai-assistant.md)
+  The example now has `version: 6`. [From an AI assistant](./from-an-ai-assistant.md)
   offers tools to the model, and [Every night, and from Slack](./every-night-and-from-slack.md)
-  makes the month optional. Leave out those changes until you do those pages.
+  makes the month optional. [Safe with real data](./safe-with-real-data.md) adds the
+  self-hosted model, and [Automate a website](../guides/browser-adapter.md) adds the
+  supplier report. Leave out those changes until you do those pages.
 
 [Workflows and runs](../concepts/workflows-and-runs.md#waits) explains each option of
 a wait.
@@ -78,7 +84,7 @@ files in memory, and the test reads the file back:
 
 Start the instance, and sign in as the owner. Then do these steps on the People page:
 
-1. Open **People** in the header.
+1. Open **People** in the sidebar.
 2. Invite Alice with the system role `member`. Copy her invitation URL.
 3. Invite Bob with the system role `member`. Copy his invitation URL.
 4. In the row of Alice, select `sales-analyst`, and click **Assign**.

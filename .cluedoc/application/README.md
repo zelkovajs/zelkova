@@ -18,7 +18,7 @@ flowchart TB
     end
     subgraph start["Start: steps 4 to 8, exit code 1 on a problem"]
         s4["4. Open the system store, lock the instance ID"]
-        s5["5. Logger, then identity"]
+        s5["5. Logger, then identity: end old sessions of administrators with no factor"]
         s6["6. Access management and data adapters, then the LLM provider"]
         s7["7. Data contexts, tools, runtime and executor, chat, scheduler"]
         s8["8. Web server: /readyz answers 200"]
@@ -49,6 +49,7 @@ The same module class serves each environment. A value that changes between envi
 - [LLM provider](../llm-provider/README.md) — the model adapters of step 6.
 - [Web server](../web-server/README.md) — the entry point of step 8.
 - [Testing module](../testing-module/README.md) — starts the application inside a test, with configuration values in place of the file.
+- [Browser worker](browser-worker/README.md) — the child paper: the worker container, its settings and the local worker of the dev command.
 
 ## Description
 
@@ -142,10 +143,13 @@ The collector can ask for an auth header. The exporter reads the headers from `O
 | migrate | Applies the migrations and the upgrade hooks; the status option only lists them |
 | keys rewrap | Wraps each data key with a new master key; no encrypted row changes |
 | accounts create-owner | Creates the first owner, or a recovery owner, and prints the invitation URL; the role option gives the owner application roles |
+| accounts reset-factors | Issues a new invitation for an active person; its acceptance deletes the passkeys and the TOTP of the account |
 
 One table in the CLI holds each command, its options, its environment variables and the meaning of its exit codes. The usage text of the command line comes from that table. The build of the documentation website reads that table and the configuration schema, which holds the description of each setting. Then it generates the two reference pages. So a new command or a new setting appears on the site with no change to a page. A test fails if a setting has no description.
 
 The dev command refuses to run in production. It uses the database of the database address, and it starts no database. On its first run it makes a development master key in the local state directory, applies the migrations, and prints an owner invitation if no active owner exists. It compiles with SWC, because SWC keeps the decorator metadata. It runs the application in a child process with its own process group, so one stop signal reaches the child once.
+
+A project can depend on `@zelkovajs/adapter-browser` and have no worker URL. Then the dev command also starts a local browser worker in Docker, and stops it at its end. The [browser worker](browser-worker/README.md) paper states the steps.
 
 The role option of create-owner reads the roles file through the built entry file, as the start command does. If the project has no build output, the command compiles the source as the dev command does, into a temporary directory, and deletes that directory after the read. While the command reads it, the create step of the application stops before step 1, so nothing opens. If the roles file does not declare a name, the command exits with the code 2 and creates no account.
 
@@ -162,8 +166,10 @@ The `create-zelkova` package starts a new project. `npm create zelkova@latest <d
 ```
  create-zelkova <dir>
  1. copy the template          zelkova.config.ts, src/roles.ts, src/app.module.ts,
-                               one workflow, one data context, one tool, one test
+                               one workflow, one data context, one tool, one test,
+                               Dockerfile, .dockerignore, compose.yaml
  2. write package.json         each @zelkovajs/* dependency at the version of create-zelkova,
+                               @zelkovajs/cli under dependencies, for the image,
                                allowScripts for the @swc/core postinstall (npm),
                                the scripts dev, build, start, migrate, test, typecheck
     write pnpm-workspace.yaml  allowBuilds for the same script (pnpm)
@@ -172,6 +178,23 @@ The `create-zelkova` package starts a new project. `npm create zelkova@latest <d
 ```
 
 The template uses the PostgreSQL adapter for its data and the Anthropic adapter for its model. The `@swc/core` postinstall checks the native SWC binary and installs `@swc/wasm` if the binary does not load. pnpm 11 stops the install when it skips a script that no setting allows, so the new project allows this script. The `build` script compiles `src/` with `tsconfig.build.json` to `dist/`. So the entry is `dist/main.js`, the default entry of the start command, and the `start` script gives no `--entry`. A test writes a project into an empty directory, compiles it as the dev command does, typechecks it, and runs its own test against the workspace packages. A second test runs `npm run build` in a new project and checks that `dist/main.js` exists and that `dist/` holds no test.
+
+### The container image
+
+The `Dockerfile` of a new project has two stages. The build stage starts from `node:24-trixie-slim`. It installs from the lockfile with npm, pnpm or yarn, runs the `build` script, and installs again without the dev dependencies. The runtime stage starts from the distroless image `gcr.io/distroless/nodejs24-debian13:nonroot`, so it has no shell. It copies `package.json`, each `zelkova*.config.ts` file, `dist/` and `node_modules/` into `/app`. Root owns these files, and the process runs as UID 65532.
+
+```
+ docker build                      docker run <image> [command]
+ build stage (node, shell)         runtime stage (distroless)
+   install from the lockfile  ──►    /app/package.json, zelkova*.config.ts
+   build                             /app/dist, /app/node_modules (production)
+   install without dev deps          ENTRYPOINT node .../@zelkovajs/cli/dist/bin.js
+                                     CMD start        (or migrate, check, ...)
+```
+
+The example project is a member of the pnpm workspace, so its own `Dockerfile` builds from the root of the repository with `pnpm deploy`. A test checks that its runtime stage is equal to the runtime stage of the template. `scripts/check-image.mjs` builds the image of a new project from tarballs of the checkout. It runs `migrate` and `start` against a PostgreSQL container, and lists the files of the image. It also builds the image of the example and runs `check` in it. No hook runs this script, because it needs Docker and the npm registry.
+
+The `compose.yaml` of a new project runs the image with PostgreSQL on one server. It gives `ZELKOVA_MASTER_KEY` an empty default, and the core reads an empty value as an unset one. So an override file can select `gcp-kms` with no edit of `compose.yaml`, and the `env` provider still stops at startup without a key. The service `app` has a `stop_grace_period` of 60 seconds, more than the default `app.shutdownTimeout` of 45 seconds.
 
 ### Tests
 

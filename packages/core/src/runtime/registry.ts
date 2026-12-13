@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ZelkovaError, isPermission, isValidName, parseDuration, standardOutput, writeLine } from '../contracts/index.js';
+import { ZelkovaError, isPermission, isValidName, isWorkflowName, parseDuration, standardOutput, writeLine } from '../contracts/index.js';
 import type { OutputLine, Permission } from '../contracts/index.js';
 import type { DeclaredPermissions } from '../access/index.js';
 
@@ -27,6 +27,17 @@ export interface WorkflowDefinition {
   autoApprove: readonly string[];
   /** The class. The executor creates an instance of it for each run. */
   target: WorkflowClass;
+  /**
+   * Milestone 7: the module of a built-in workflow. The router starts it only for a request
+   * with the same `managedBy`, and lists it to no caller.
+   */
+  managedBy?: 'browser';
+}
+
+/** A built-in workflow of a module. Its name starts with `zelkova.`, so it never matches the name of an application workflow. */
+export interface BuiltInWorkflow {
+  target: WorkflowClass;
+  managedBy: 'browser';
 }
 
 /** The workflows of the application, by name. */
@@ -45,6 +56,8 @@ export interface DefineWorkflowsOptions {
   tools?: ReadonlySet<string>;
   /** Receives each line for standard output. The default writes to standard output. */
   out?: OutputLine;
+  /** The built-in workflows of the modules, such as `zelkova.browser.check-session`. */
+  builtIns?: readonly BuiltInWorkflow[];
 }
 
 /**
@@ -58,7 +71,8 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
   const problems: string[] = [];
   const byName = new Map<string, WorkflowDefinition>();
 
-  for (const target of classes) {
+  const entries: Array<{ target: WorkflowClass; managedBy?: 'browser' }> = [...classes.map((target) => ({ target })), ...(options.builtIns ?? [])];
+  for (const { target, managedBy } of entries) {
     const opts = workflowOptionsOf(target);
     if (opts === undefined) {
       problems.push(`The class "${target.name}" has no @Workflow decorator.`);
@@ -67,7 +81,8 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
     const label = typeof opts.name === 'string' ? `The workflow "${opts.name}"` : `The workflow of the class "${target.name}"`;
     const before = problems.length;
 
-    if (typeof opts.name !== 'string' || !isValidName(opts.name)) {
+    const builtInName = managedBy !== undefined && typeof opts.name === 'string' && opts.name.startsWith('zelkova.') && isWorkflowName(opts.name);
+    if (typeof opts.name !== 'string' || !(builtInName || isValidName(opts.name))) {
       problems.push(`${label} has a name that does not match ^[a-z][a-z0-9_-]{0,62}$.`);
     } else if (byName.has(opts.name)) {
       problems.push(`Two workflows have the name "${opts.name}".`);
@@ -136,6 +151,7 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
       concurrency: opts.concurrency,
       autoApprove: [...autoApprove],
       target,
+      ...(managedBy !== undefined ? { managedBy } : {}),
     });
   }
 

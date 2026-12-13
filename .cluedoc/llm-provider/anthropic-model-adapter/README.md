@@ -32,7 +32,7 @@ The Anthropic model adapter connects the LLM provider to the Anthropic Messages 
 
 ## Introduction
 
-The LLM provider does not know the format of a vendor. It sends one model request for each turn, and it expects one model response or one Zelkova error. Each vendor needs an adapter for this change. Zelkova ships one adapter, for Anthropic. The adapter uses the official vendor SDK, so it does not build HTTP requests itself.
+The LLM provider does not know the format of a vendor. It sends one model request for each turn, and it expects one model response or one Zelkova error. Each vendor needs an adapter for this change. This adapter is for Anthropic. The adapter uses the official vendor SDK, so it does not build HTTP requests itself.
 
 The configuration has the model ID of the vendor, the name of the stored key, and the price per million tokens. A test or a proxy can also set the base URL of the API.
 
@@ -41,6 +41,7 @@ The configuration has the model ID of the vendor, the name of the stored key, an
 - [LLM provider](../README.md) — the parent paper. The provider opens the adapter, sends each turn and retries in place.
 - [Model adapter conformance](../model-adapter-conformance/README.md) — the tests that each model adapter must pass. This adapter passes them.
 - [Core contracts](../../core-contracts/README.md) — the error codes and their retry rules.
+- [OpenAI-compatible model adapter](../openai-model-adapter/README.md) — the other shipped model adapter. It builds HTTP requests itself.
 
 ## Description
 
@@ -52,6 +53,8 @@ The provider opens the adapter with the stored key. The adapter then asks the Mo
 - The reply gives the context size of the model and tells if the model supports structured output.
 
 Before open, the adapter reports a context size of 200,000 tokens and no structured output. It always reports tool support. If the key is missing, open fails as "source unavailable".
+
+The open ends within 30 seconds. After that time, it fails as "source unavailable" with the reason `timeout`. The request of each turn keeps the SDK timeout of 10 minutes, because the provider sets its own call timeout.
 
 ### One call
 
@@ -103,6 +106,7 @@ The API alternates the user role and the assistant role. A tool message becomes 
 | Status 429 | rate limited, with the wait that the vendor asks for | — |
 | Status 529, overload, or a status of 500 and more | source unavailable | — |
 | Status 401, a rejected key | source unavailable | credential rejected |
+| Status 408 | source unavailable | request timeout |
 | A prompt that is too long, or status 413 | invalid input | context too long |
 | A different status 400 or 422 | invalid input | — |
 | No connection | source unavailable | connection failed |

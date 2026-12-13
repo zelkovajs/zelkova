@@ -4,7 +4,7 @@ import type { Caller, Reply, ThreadRef } from '../../src/contracts/index.js';
 import { z } from 'zod';
 
 import { CHAT_ACTION, chatContribution } from '../../src/chat/index.js';
-import { runRetention } from '../../src/store/index.js';
+import { encodeBlob, runRetention } from '../../src/store/index.js';
 import { PUBLIC_URL, newChatHarness, say, script } from './support/harness.js';
 import type { ChatHarness } from './support/harness.js';
 
@@ -170,6 +170,19 @@ describe('the conversation flow', () => {
     expect(line).toMatchObject({ level: 'warn', accountId: bob.accountId, errorCode: 'permission_denied' });
   }, TIMEOUT_MS);
 
+  it('acceptance 13: Alice gets a message that points to the console when her chat model budget is spent, and no model call', async () => {
+    const h = await open();
+    // Alice is the owner, so she holds zelkova:models. A limit of 0 is spent before the first call.
+    await h.modules.access.scope(() => h.modules.llm!.admin.setBudget(h.alice, { scope: 'account', target: h.alice.accountId, limitUsd: 0 }));
+    const { caller, thread } = await slackAlice(h);
+    const reply = await h.send(caller, thread, { kind: 'text', text: 'November sales for Korea' });
+    expect(reply.kind).toBe('message');
+    expect(reply.text).toContain('console');
+    expect(script.requests).toEqual([]);
+    const line = h.lines.map((text) => JSON.parse(text) as Record<string, unknown>).find((entry) => entry['module'] === 'chat');
+    expect(line).toMatchObject({ level: 'warn', accountId: h.alice.accountId, errorCode: 'budget_exceeded' });
+  }, TIMEOUT_MS);
+
   it('replies that the person goes too fast after chat.messageRate messages in a minute, with no model call', async () => {
     const h = await open({ chat: { messageRate: 2 } });
     const { caller, thread } = await slackAlice(h);
@@ -267,6 +280,36 @@ describe('the confirm flow', () => {
     const [session] = await rows(h, 'select id, state, turns from chat_sessions');
     expect(session).toMatchObject({ state: 'collecting', turns: 1 });
     expect(session.id).not.toBe(sessionId);
+  }, TIMEOUT_MS);
+
+  it('starts again when a lost data key encrypted the messages or the proposal of the session (#683)', async () => {
+    const h = await open();
+    const { caller, thread } = await slackAlice(h);
+    // A data key that zelkova keys reset marked lost, and a value that names it.
+    await h.db.pg.query(
+      `insert into data_keys (id, wrapped_key, master_key_provider, master_key_ref, retired_at, lost_at) values ('dk_lost', '\\x00', 'env', 'lost', now(), now())`,
+    );
+    const lostBlob = encodeBlob({ keyId: 'dk_lost', nonce: Buffer.alloc(12), ciphertext: Buffer.alloc(1), tag: Buffer.alloc(16) });
+
+    script.replies.push(say({ action: 'ask', question: 'Which month?' }));
+    await h.send(caller, thread, { kind: 'text', text: 'sales' });
+    const [before] = await rows(h, 'select id from chat_sessions');
+    await h.db.pg.query('update chat_sessions set messages_enc = $1', [lostBlob]);
+    script.replies.push(say({ action: 'ask', question: 'What do you want to run?' }));
+    expect(await h.send(caller, thread, { kind: 'text', text: 'hello' })).toEqual({ kind: 'question', text: 'What do you want to run?' });
+    const [after] = await rows(h, 'select id, turns from chat_sessions');
+    expect(after).toMatchObject({ turns: 1 });
+    expect(after.id).not.toBe(before.id);
+
+    script.replies.push(NOVEMBER_KR);
+    const { sessionId } = confirmOf(await h.send(caller, thread, { kind: 'text', text: 'November sales for Korea' }));
+    await h.db.pg.query('update chat_sessions set input_enc = $1', [lostBlob]);
+    expect(await h.send(caller, thread, { kind: 'confirm', sessionId, start: true })).toEqual({
+      kind: 'message',
+      text: 'This proposal is not open any more. Tell me again what you want to run.',
+    });
+    expect(await rows(h, 'select id from chat_sessions')).toEqual([]);
+    expect(await rows(h, 'select id from runs')).toEqual([]);
   }, TIMEOUT_MS);
 
   it('lets the retention job delete an expired session at once', async () => {

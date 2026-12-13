@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAccess } from '@zelkovajs/core/internal';
 import { MIGRATE_ACTOR } from '@zelkovajs/core/contracts';
 import type { Permission } from '@zelkovajs/core/contracts';
-import { moduleContributions } from '@zelkovajs/core';
+import { moduleContributions, moduleOptionsOf } from '@zelkovajs/core';
+import type { ZelkovaModuleOptions } from '@zelkovajs/core';
 import { createIdentity } from '@zelkovajs/core/internal';
 import { createLogger } from '@zelkovajs/core/internal';
 import { envMasterKeyProvider, openSystemStore } from '@zelkovajs/core/internal';
@@ -21,9 +22,11 @@ import type { MasterKeyProvider } from '@zelkovajs/core/internal';
 // by a relative path.
 import { PUBLIC_URL, cookiesOf, send, tokenOf } from '../../core/test/identity/support/harness.js';
 import { newPglite, pgliteConnection } from '../../core/src/testing/pglite.js';
-import { DEV_KEY_FILE, compileProject, devSetup, main } from '../src/index.js';
+import { DEV_KEY_FILE, compileProject, devSetup, main, runDev } from '../src/index.js';
+import { DEV_WORKER_SECRET_FILE, startDevWorker } from '../src/browser-worker.js';
 import type { CliContext } from '../src/index.js';
 
+const FIXTURE = pathToFileURL(join(import.meta.dirname, 'fixtures', 'check-app.ts')).href;
 const CONFIG = `export default { server: { publicUrl: 'http://localhost:8080' } };\n`;
 
 let pg: PGlite;
@@ -74,6 +77,9 @@ describe('zelkova dev', () => {
     expect(setup.env['ZELKOVA_MASTER_KEY']).toBe((await readFile(keyFile, 'utf8')).trim());
     // The application process allows each new model.
     expect(setup.env['ZELKOVA_DEV']).toBe('1');
+    // zelkova dev keeps the env secret store as its default, and keeps a store that the person names.
+    expect(setup.env['ZELKOVA_SECRET_STORE']).toBe('env');
+    expect((await devSetup(context({ env: { ...context().env, ZELKOVA_SECRET_STORE: 'database' } }))).env['ZELKOVA_SECRET_STORE']).toBe('database');
 
     // The second run reuses the key and applies nothing. The owner is still invited only.
     const again = await devSetup(context());
@@ -104,6 +110,191 @@ describe('zelkova dev', () => {
     expect(await compileProject(dir)).toEqual(['main.js', 'workflows/report.js']);
     const compiled = await readFile(join(dir, '.zelkova', 'dev', 'workflows', 'report.js'), 'utf8');
     expect(compiled).toMatch(/design:paramtypes[\s\S]*Formatter/);
+  });
+});
+
+// A fake `docker` command. It writes each call to the file FAKE_DOCKER_LOG. `run` prints
+// the ready line of the worker, and waits for SIGTERM, as `docker run` of the worker does.
+// The first FAKE_DOCKER_BUSY calls of `run` fail, as Docker fails for a port in use.
+const FAKE_DOCKER = `#!${process.execPath}
+const { appendFileSync, readFileSync } = process.getBuiltinModule('node:fs');
+const log = (line) => appendFileSync(process.env.FAKE_DOCKER_LOG, line + '\\n');
+const args = process.argv.slice(2);
+log(JSON.stringify({ args, secret: process.env.ZELKOVA_BROWSER_WORKER_SECRET ?? null }));
+if (args[0] !== 'run') process.exit(0);
+const runs = readFileSync(process.env.FAKE_DOCKER_LOG, 'utf8').split('\\n').filter((line) => line.startsWith('{"args":["run"')).length;
+if (runs <= Number(process.env.FAKE_DOCKER_BUSY ?? 0)) {
+  const published = args[args.indexOf('-p') + 1].split(':');
+  process.stderr.write('docker: Error response from daemon: driver failed programming external connectivity on endpoint x: Bind for ' + published[0] + ':' + published[1] + ' failed: port is already allocated.\\n');
+  process.exit(125);
+}
+process.on('SIGTERM', () => { log('stopped'); process.exit(0); });
+console.log('The browser worker is ready on 0.0.0.0:3000.');
+setInterval(() => {}, 1000);
+`;
+
+describe('zelkova dev with a browser adapter', () => {
+  let bin: string;
+  let log: string;
+
+  /** A project that lists the browser adapter package, with the package installed. */
+  async function browserProject(): Promise<void> {
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'app', type: 'module', dependencies: { '@zelkovajs/adapter-browser': '0.8.0' } }));
+    const pkg = join(dir, 'node_modules', '@zelkovajs', 'adapter-browser');
+    await mkdir(join(pkg, 'worker'), { recursive: true });
+    await writeFile(join(pkg, 'package.json'), JSON.stringify({ name: '@zelkovajs/adapter-browser', version: '0.8.0' }));
+    await writeFile(join(pkg, 'worker', 'Dockerfile'), 'FROM scratch\n');
+  }
+
+  /**
+   * Writes `src/main.ts`. zelkova dev reads the module in its own process, which has no
+   * ZELKOVA_DEV. There the entry gives the module `name` of the fixture to Zelkova.create.
+   * The application process has ZELKOVA_DEV, and it cannot import the TypeScript fixture.
+   * There the entry writes the worker settings that it got, and ends. `beforeRead` runs
+   * before the read.
+   */
+  async function devEntry(name: string, beforeRead = ''): Promise<void> {
+    await mkdir(join(dir, 'src'), { recursive: true });
+    await writeFile(
+      join(dir, 'src', 'main.ts'),
+      `import { writeFileSync } from 'node:fs';
+if (process.env.ZELKOVA_DEV === '1') {
+  writeFileSync('worker.json', JSON.stringify({ url: process.env.ZELKOVA__BROWSER__WORKER_URL, secret: process.env.ZELKOVA_BROWSER_WORKER_SECRET }));
+} else {
+  ${beforeRead}
+  const { Zelkova } = await import('@zelkovajs/core');
+  const fixture = await import('${FIXTURE}');
+  await Zelkova.create(fixture.${name});
+}
+`,
+    );
+  }
+
+  /** Waits for the worker settings that the application process writes. */
+  async function workerSettings(): Promise<{ url?: string; secret?: string }> {
+    const settings = join(dir, 'worker.json');
+    for (let i = 0; i < 300 && !existsSync(settings); i++) await new Promise((wait) => setTimeout(wait, 100));
+    return JSON.parse(await readFile(settings, 'utf8')) as { url?: string; secret?: string };
+  }
+
+  const calls = async (): Promise<Array<{ args: string[]; secret: string | null } | 'stopped'>> =>
+    (await readFile(log, 'utf8').catch(() => ''))
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => (line === 'stopped' ? 'stopped' : JSON.parse(line)));
+
+  beforeEach(async () => {
+    bin = join(dir, 'bin');
+    log = join(dir, 'docker.log');
+    await mkdir(bin);
+    await writeFile(join(bin, 'docker'), FAKE_DOCKER, { mode: 0o755 });
+  });
+
+  const dockerEnv = (): Record<string, string> => ({ PATH: `${bin}:${process.env['PATH']}`, FAKE_DOCKER_LOG: log });
+
+  it('acceptance 25: starts a local worker with a new secret, gives the application its URL, and stops the worker at its end', async () => {
+    await browserProject();
+    await devEntry('BrowserModule');
+    const end = new AbortController();
+    const done = runDev(context({ env: dockerEnv() }), { signal: end.signal });
+    const got = (await workerSettings()) as { url: string; secret: string };
+    expect(await calls()).not.toContain('stopped');
+    end.abort();
+    expect(await done).toBe(0);
+
+    const secret = (await readFile(join(dir, DEV_WORKER_SECRET_FILE), 'utf8')).trim();
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(statSync(join(dir, DEV_WORKER_SECRET_FILE)).mode & 0o777).toBe(0o600);
+    expect(got.secret).toBe(secret);
+    const run = (await calls()).find((call) => call !== 'stopped' && call.args[0] === 'run') as { args: string[]; secret: string };
+    // The secret goes to the worker in the environment, never in the arguments.
+    expect(run.secret).toBe(secret);
+    expect(run.args.join(' ')).not.toContain(secret);
+    const published = run.args[run.args.indexOf('-p') + 1]!;
+    expect(published).toMatch(/^127\.0\.0\.1:\d+:3000$/);
+    expect(got.url).toBe(`ws://127.0.0.1:${published.split(':')[1]}/`);
+    expect((await calls()).at(-1)).toBe('stopped');
+    expect(printed.join('\n')).toContain(`Started a local browser worker at ${got.url}.`);
+  }, 60_000);
+
+  it('starts no worker and reads no module when the configuration has browser.workerUrl, or the project has no browser adapter package', async () => {
+    let reads = 0;
+    const read = async (): Promise<ZelkovaModuleOptions> => {
+      reads++;
+      return moduleOptionsOf((await import(FIXTURE)).BrowserModule)!;
+    };
+    const config = (await devSetup(context())).config;
+    expect(await startDevWorker(context({ env: dockerEnv() }), config, read)).toBeNull();
+    await browserProject();
+    // A new file name, because Node keeps each imported configuration file.
+    await writeFile(join(dir, 'worker.config.ts'), `export default { server: { publicUrl: 'http://localhost:8080' }, browser: { workerUrl: 'ws://worker:3000/' } };\n`);
+    const withUrl = (await devSetup(context({ env: { ZELKOVA_CONFIG: 'worker.config.ts' } }))).config;
+    expect(await startDevWorker(context({ env: dockerEnv() }), withUrl, read)).toBeNull();
+    expect(reads).toBe(0);
+    expect(await calls()).toEqual([]);
+  });
+
+  it('#633: starts no worker for an application module without a browser adapter, in a project with the browser adapter package', async () => {
+    await browserProject();
+    await devEntry('GoodModule');
+    const end = new AbortController();
+    const done = runDev(context({ env: dockerEnv() }), { signal: end.signal });
+    const got = await workerSettings();
+    end.abort();
+    expect(await done).toBe(0);
+    expect(got.url).toBeUndefined();
+    expect(got.secret).toBeUndefined();
+    expect(await calls()).toEqual([]);
+    expect(existsSync(join(dir, DEV_WORKER_SECRET_FILE))).toBe(false);
+    expect(errors).toEqual([]);
+  }, 60_000);
+
+  it('starts no worker, and prints the error, when it cannot read the application module', async () => {
+    await browserProject();
+    const config = (await devSetup(context())).config;
+    expect(await startDevWorker(context({ env: dockerEnv() }), config, () => Promise.reject(new Error('The compile failed.')))).toBeNull();
+    expect(errors.join('\n')).toContain('could not read the application module, so it started no local browser worker');
+    expect(errors.join('\n')).toContain('The compile failed.');
+    expect(await calls()).toEqual([]);
+  });
+
+  it('stops the worker when the command fails after the worker start', async () => {
+    await browserProject();
+    // The entry deletes the source directory while zelkova dev reads it. So the watch of
+    // the source directory fails after the worker start.
+    await devEntry('BrowserModule', `(await import('node:fs')).rmSync(${JSON.stringify(join(dir, 'src'))}, { recursive: true });`);
+    await expect(runDev(context({ env: dockerEnv() }))).rejects.toThrow(/ENOENT/);
+    expect((await calls()).some((call) => call !== 'stopped' && call.args[0] === 'run')).toBe(true);
+    expect((await calls()).at(-1)).toBe('stopped');
+  });
+
+  it('#654: runs the worker again on a new free port when Docker finds the port in use', async () => {
+    await browserProject();
+    const config = (await devSetup(context())).config;
+    const read = async (): Promise<ZelkovaModuleOptions> => moduleOptionsOf((await import(FIXTURE)).BrowserModule)!;
+    const worker = (await startDevWorker(context({ env: { ...dockerEnv(), FAKE_DOCKER_BUSY: '1' } }), config, read))!;
+    await worker.stop();
+
+    const docker = (await calls()).filter((call) => call !== 'stopped').map((call) => call.args[0]);
+    // A `docker rm` before each `docker run` removes the container of the earlier attempt.
+    expect(docker).toEqual(['build', 'rm', 'run', 'rm', 'run']);
+    const run = (await calls()).filter((call) => call !== 'stopped' && call.args[0] === 'run').at(-1) as { args: string[] };
+    expect(worker.url).toBe(`ws://127.0.0.1:${run.args[run.args.indexOf('-p') + 1]!.split(':')[1]}/`);
+  });
+
+  it('#654: stops with the error of Docker after three ports in use', async () => {
+    await browserProject();
+    const config = (await devSetup(context())).config;
+    const read = async (): Promise<ZelkovaModuleOptions> => moduleOptionsOf((await import(FIXTURE)).BrowserModule)!;
+    await expect(startDevWorker(context({ env: { ...dockerEnv(), FAKE_DOCKER_BUSY: '3' } }), config, read)).rejects.toThrow(/did not start\.\n.*port is already allocated/);
+    expect((await calls()).filter((call) => call !== 'stopped' && call.args[0] === 'run')).toHaveLength(3);
+  });
+
+  it('says what to install when Docker is missing', async () => {
+    await browserProject();
+    const config = (await devSetup(context())).config;
+    const read = async (): Promise<ZelkovaModuleOptions> => moduleOptionsOf((await import(FIXTURE)).BrowserModule)!;
+    await expect(startDevWorker(context({ env: { PATH: join(dir, 'empty') } }), config, read)).rejects.toThrow(/needs Docker to start a local browser worker\. Install Docker/);
   });
 });
 
@@ -183,6 +374,73 @@ describe('zelkova accounts create-owner', () => {
   });
 });
 
+describe('zelkova accounts reset-factors', () => {
+  /** Accepts an invitation with a password through identity, and returns the response body. */
+  async function accept(inviteUrl: string, masterKeyProvider: MasterKeyProvider): Promise<unknown> {
+    const store = await openSystemStore({
+      connection: pgliteConnection(pg),
+      masterKeyProvider,
+      contributions: moduleContributions({ databaseUrl: null }),
+      nodeEnv: 'test',
+      out: () => {},
+    });
+    const logger = createLogger({ store, out: () => {} });
+    store.attachLogger(logger);
+    try {
+      const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL } });
+      const accepted = await send(identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: 'correct horse battery' } });
+      expect(accepted.status).toBe(200);
+      return await accepted.json();
+    } finally {
+      await logger.close();
+      await store.close();
+    }
+  }
+
+  async function count(query: string): Promise<number> {
+    return ((await pg.query<{ n: number }>(query)).rows[0]?.n ?? -1);
+  }
+
+  it('acceptance 28: issues an invitation for an active owner, prints its URL, and writes one entry; an unknown email exits with 2 and changes nothing', async () => {
+    const key = withKey();
+    expect(await main(['migrate'], context(key))).toBe(0);
+    printed = [];
+    expect(await main(['accounts', 'create-owner', '--email', 'alice@example.com', '--name', 'Alice'], context(key))).toBe(0);
+    // An invited owner is not active yet.
+    expect(await main(['accounts', 'reset-factors', '--email', 'alice@example.com'], context(key))).toBe(2);
+    expect(await accept(printed[1] ?? '', key.masterKeyProvider!)).toEqual({ enroll: true });
+    await pg.query(`insert into auth_passkeys (id, public_key, user_id, credential_id, counter, device_type, backed_up)
+      select 'pk1', 'key', id, 'cred', 0, 'singleDevice', false from accounts where email = 'alice@example.com'`);
+
+    const invitations = await count('select count(*)::int as n from invitations');
+    errors = [];
+    expect(await main(['accounts', 'reset-factors', '--email', 'nobody@example.com'], context(key))).toBe(2);
+    expect(errors.join('\n')).toContain('No active account has the email nobody@example.com');
+    expect(await count('select count(*)::int as n from invitations')).toBe(invitations);
+    expect(await count(`select count(*)::int as n from logs where meta->>'action' = 'account.reset-factors'`)).toBe(0);
+
+    printed = [];
+    expect(await main(['accounts', 'reset-factors', '--email', 'Alice@Example.com'], context(key))).toBe(0);
+    expect(printed[0]).toBe('Issued a new invitation for alice@example.com. The invitation URL is valid for 24 hours:');
+    expect(printed[1]).toMatch(/^http:\/\/localhost:8080\/invite\/.+/);
+    expect(await count('select count(*)::int as n from invitations')).toBe(invitations + 1);
+    const entries = await pg.query<{ account_id: string; meta: Record<string, string> }>(
+      `select account_id, meta from logs where meta->>'action' = 'account.reset-factors'`,
+    );
+    expect(entries.rows).toHaveLength(1);
+    expect(entries.rows[0]?.account_id).toBe(MIGRATE_ACTOR);
+
+    // The acceptance deletes the passkey, and the owner enrolls again.
+    expect(await accept(printed[1] ?? '', key.masterKeyProvider!)).toEqual({ enroll: true });
+    expect(await count('select count(*)::int as n from auth_passkeys')).toBe(0);
+  });
+
+  it('exits with the code 2 without --email', async () => {
+    expect(await main(['accounts', 'reset-factors'], context(withKey()))).toBe(2);
+    expect(errors.join('\n')).toContain('zelkova accounts reset-factors needs --email.');
+  });
+});
+
 // A built entry file, as `zelkova start` imports it. The application must not start
 // while create-owner reads it, so `start` writes a marker that the test checks.
 const ENTRY = `import { writeFileSync } from 'node:fs';
@@ -222,7 +480,8 @@ async function permissionsAfterInvitation(inviteUrl: string, masterKeyProvider: 
   const logger = createLogger({ store, out: () => {} });
   store.attachLogger(logger);
   try {
-    const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL } });
+    // The owner signs in with a password only, so the factor rule is off.
+    const identity = await createIdentity({ store, logger, settings: { publicUrl: PUBLIC_URL, requireMfaForAdmins: false } });
     const accepted = await send(identity, 'POST', `/auth/invite/${tokenOf(inviteUrl)}`, { body: { password: 'correct horse battery' } });
     expect(accepted.status).toBe(200);
     const caller = await identity.authenticate.session(new Headers({ cookie: cookiesOf(accepted) }));
@@ -418,5 +677,100 @@ describe('zelkova keys rewrap', () => {
     expect(errors.join('\n')).toContain('Give the master key that wrapped it');
     expect((await pg.query('select * from data_keys')).rows).toEqual(before);
     expect(await rewrapEntries()).toEqual([]);
+  });
+});
+
+describe('zelkova keys reset', () => {
+  const openWith = (key: Buffer) =>
+    openSystemStore({
+      connection: pgliteConnection(pg),
+      masterKeyProvider: envMasterKeyProvider(key),
+      contributions: moduleContributions({ databaseUrl: null }),
+      nodeEnv: 'test',
+      out: () => {},
+    });
+
+  it('changes nothing without --confirm-data-loss, and lets the store open with the new key after it', async () => {
+    const lostKey = randomBytes(32);
+    const newKey = randomBytes(32);
+    expect(await main(['migrate'], context({ masterKeyProvider: envMasterKeyProvider(lostKey) }))).toBe(0);
+    const ctx = { table: 't', column: 'c_enc', rowId: 'r' };
+    const old = await openWith(lostKey);
+    const blob = await old.crypto.encrypt('old row', ctx);
+    await old.close();
+    const { rows: before } = await pg.query<{ id: string }>('select id from data_keys order by id');
+
+    printed = [];
+    expect(await main(['keys', 'reset'], context({ masterKeyProvider: envMasterKeyProvider(newKey) }))).toBe(1);
+    expect(printed[0]).toBe('Nobody can unwrap these 1 data key(s). Each value that they encrypt is lost:');
+    expect(printed[1]).toContain(`  ${before[0]!.id} (env `);
+    expect(printed.at(-1)).toBe('The command changed nothing. To make the change, run: zelkova keys reset --confirm-data-loss');
+    expect((await pg.query('select id from data_keys where lost_at is not null')).rows).toEqual([]);
+
+    printed = [];
+    expect(await main(['keys', 'reset', '--confirm-data-loss'], context({ masterKeyProvider: envMasterKeyProvider(newKey) }))).toBe(0);
+    expect(printed.join('\n')).toContain('Gave a new value to these internal keys: identity.auth-secret, runtime.idempotency-key.');
+    const reopened = await openWith(newKey);
+    await expect(reopened.crypto.decrypt(blob, ctx)).rejects.toMatchObject({ code: 'non_retryable', details: { reason: 'data_key_lost' } });
+    expect(await reopened.crypto.decrypt(await reopened.crypto.encrypt('new row', ctx), ctx)).toBe('new row');
+    await reopened.close();
+
+    // A second run finds nothing lost.
+    expect(await main(['keys', 'reset', '--confirm-data-loss'], context({ masterKeyProvider: envMasterKeyProvider(newKey) }))).toBe(1);
+    expect(errors.join('\n')).toContain('No data key is lost.');
+  });
+
+  it('prints the help, and exits with the code 2 for an unknown option', async () => {
+    expect(await main(['keys', 'reset', '--help'], context())).toBe(0);
+    expect(printed.join('\n')).toContain('Usage: zelkova keys reset [--confirm-data-loss]');
+    expect(await main(['keys', 'reset', '--yes'], context())).toBe(2);
+    expect(errors.join('\n')).toContain('zelkova keys reset does not know: --yes.');
+  });
+});
+
+describe('zelkova secrets', () => {
+  /** Writes a credential to the table `secrets`, as v0.8.0 did. */
+  async function legacySecret(key: Buffer, name: string, value: string): Promise<void> {
+    const store = await openSystemStore({
+      connection: pgliteConnection(pg),
+      masterKeyProvider: envMasterKeyProvider(key),
+      contributions: moduleContributions({ databaseUrl: null }),
+      nodeEnv: 'test',
+      out: () => {},
+    });
+    const valueEnc = await store.crypto.encrypt(value, { table: 'secrets', column: 'value_enc', rowId: name });
+    await store.close();
+    await pg.query(`insert into secrets (name, kind, value_enc, updated_by) values ($1, 'connection', $2, $3)`, [name, valueEnc, MIGRATE_ACTOR]);
+  }
+
+  it('exports the old values to a new file, and purge refuses until each credential has a reference', async () => {
+    const key = randomBytes(32);
+    const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova@unused/zelkova', ZELKOVA_MASTER_KEY: key.toString('base64') };
+    expect(await main(['migrate'], context({ masterKeyProvider: envMasterKeyProvider(key) }))).toBe(0);
+    await legacySecret(key, 'connection.crm-db', 'postgres-password-123');
+
+    const file = join(dir, 'secrets.jsonl');
+    printed = [];
+    expect(await main(['secrets', 'export', '--out', file], context({ env }))).toBe(0);
+    expect(printed).toContain('  connection.crm-db');
+    expect(printed.join('\n')).not.toContain('postgres-password-123');
+    expect(JSON.parse((await readFile(file, 'utf8')).trim())).toEqual({ name: 'connection.crm-db', kind: 'connection', value: 'postgres-password-123' });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // A second export does not replace the file.
+    expect(await main(['secrets', 'export', '--out', file], context({ env }))).toBe(2);
+
+    expect(await main(['secrets', 'purge'], context({ env }))).toBe(2);
+    expect(errors.join('\n')).toContain('connection.crm-db');
+    expect((await pg.query('select name from secrets')).rows).toHaveLength(1);
+
+    printed = [];
+    expect(await main(['secrets', 'purge', '--force'], context({ env }))).toBe(0);
+    expect(printed).toContain('  connection.crm-db');
+    expect((await pg.query('select name from secrets')).rows).toEqual([]);
+  });
+
+  it('exits with the code 2 for a bad command line', async () => {
+    expect(await main(['secrets', 'export'], context())).toBe(2);
+    expect(await main(['secrets', 'other'], context())).toBe(2);
   });
 });

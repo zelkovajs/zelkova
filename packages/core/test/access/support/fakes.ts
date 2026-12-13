@@ -56,6 +56,15 @@ export interface FakeBinding extends ConnectionBinding {
   closed: unknown[];
   /** Each call of the adapter instance. */
   calls: string[];
+  /** If it is true, the next `open` fails. A test can change it. */
+  failOpen: boolean;
+}
+
+/** The instance that a `FakeBinding` opens. */
+export interface FakeInstance {
+  adapter: string;
+  credential: string | null;
+  query(q: string): void;
 }
 
 export function fakeBinding(adapter: string, options: { secret?: string | null; failOpen?: boolean } = {}): FakeBinding {
@@ -66,10 +75,11 @@ export function fakeBinding(adapter: string, options: { secret?: string | null; 
     opened: [],
     closed: [],
     calls: [],
-    async open(credential) {
+    failOpen: options.failOpen === true,
+    async open(credential): Promise<FakeInstance> {
       binding.opened.push(credential);
-      if (options.failOpen === true) throw new ZelkovaError('source_unavailable', `cannot reach ${adapter} with ${credential}`);
-      return { adapter, query: (q: string) => binding.calls.push(q) };
+      if (binding.failOpen) throw new ZelkovaError('source_unavailable', `cannot reach ${adapter} with ${credential}`);
+      return { adapter, credential, query: (q: string) => binding.calls.push(q) };
     },
     async close(instance) {
       binding.closed.push(instance);
@@ -85,6 +95,26 @@ export function fakeSecrets(values: Record<string, string>): AccessOptions['secr
       const value = values[name];
       if (value === undefined) throw new ZelkovaError('not_found', `The secret "${name}" does not exist.`, { secret: name });
       return value;
+    },
+  };
+}
+
+/** A secret store on a map, with change notices. `change` sets a value and calls each listener, as a reload does. */
+export function changingSecrets(values: Record<string, string>): AccessOptions['secrets'] & {
+  change(name: string, value: string): void;
+} {
+  const listeners = new Set<(name: string) => void>();
+  return {
+    ...fakeSecrets(values),
+    onChange(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    change(name, value) {
+      values[name] = value;
+      for (const listener of listeners) listener(name);
     },
   };
 }

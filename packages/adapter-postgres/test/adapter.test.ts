@@ -2,7 +2,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { ZelkovaError } from '@zelkovajs/core/contracts';
+import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 import { defineAdapters } from '@zelkovajs/core/contracts';
 import { databaseAdapterConformance } from '@zelkovajs/core/testing/database';
 

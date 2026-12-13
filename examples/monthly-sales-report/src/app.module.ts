@@ -2,6 +2,7 @@ import { PostgresAdapter } from '@zelkovajs/adapter-postgres';
 import { FileSystemAdapter, ZelkovaModule, setting } from '@zelkovajs/core';
 import type { ConfiguredAdapter, ZelkovaModuleOptions } from '@zelkovajs/core';
 import { AnthropicModel } from '@zelkovajs/model-anthropic';
+import { OpenAIModel } from '@zelkovajs/model-openai';
 
 import { CrmContext } from './contexts/crm.context.js';
 import { ReportsContext } from './contexts/reports.context.js';
@@ -18,6 +19,10 @@ import { ReadReport } from './workflows/read-report.workflow.js';
  * The values that change between environments come from `zelkova.config.ts` through
  * `setting('app.*')`. The passwords and the API key are stored secrets:
  * `connection.crm-db` and `model.anthropic`.
+ *
+ * The model `default` is a hosted model. The model `private` runs on a computer of the
+ * organization, for example in Ollama, and needs no key. The `crm` context approves only
+ * `private`, so the CRM data does not leave the organization.
  */
 export function appModuleOptions(reportsStore: ConfiguredAdapter): ZelkovaModuleOptions {
   return {
@@ -42,6 +47,15 @@ export function appModuleOptions(reportsStore: ConfiguredAdapter): ZelkovaModule
     // #region models
     models: {
       default: AnthropicModel.configure({ model: setting('app.model'), credentials: 'anthropic' }),
+      private: OpenAIModel.configure({
+        model: setting('app.privateModel.model'),
+        baseUrl: setting('app.privateModel.baseUrl'),
+        // Set the same context size in the runtime, for example OLLAMA_CONTEXT_LENGTH=32768.
+        contextTokens: 32_768,
+        // An internal price in USD for each million tokens. The organization chooses it, so
+        // the model budgets also apply to the self-hosted model.
+        price: { inputPerMTok: 0.5, outputPerMTok: 2 },
+      }),
     },
     // #endregion models
   };

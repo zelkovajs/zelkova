@@ -16,9 +16,11 @@ import { CONSENT_PERMISSIONS_FIELD, dropConsent } from '../grants.js';
 import type { ConsentGrants } from '../grants.js';
 import { completeInvitation, findOpenInvitation } from '../invitations.js';
 import { PASSWORD_MAX_LENGTH } from '../settings.js';
-import type { SignInLimit } from '../sign-in-limit.js';
+import type { SignInAttempt, SignInLimit } from '../sign-in-limit.js';
 import { authIdGenerator } from './ids.js';
 import { createAccessTokenCheck } from './access-token.js';
+import { checkFactor, factorPlugins, factorRuleApplies, needsFactor, startEnrollment } from './factors.js';
+import type { TwoFactorApi } from './factors.js';
 import { OAUTH_DISABLED_PATHS, apiResource, oauthPlugins } from './oauth.js';
 import type { AuthEngine, ClientMetadataFetch } from './port.js';
 
@@ -46,7 +48,22 @@ const SERVED: readonly { pattern: RegExp; methods: readonly string[] }[] = [
   // The error page of Better Auth. An authorization request with a bad client or
   // redirect URI goes there, and never to the client.
   { pattern: /^\/error$/, methods: ['GET'] },
+  // The passkeys and the two-factor sign-in of milestone 5. Zelkova sends no email, so
+  // the email codes of the `twoFactor` plugin are not served.
+  { pattern: /^\/passkey\/(generate-register-options|generate-authenticate-options|list-user-passkeys)$/, methods: ['GET'] },
+  { pattern: /^\/passkey\/(verify-registration|verify-authentication|delete-passkey)$/, methods: ['POST'] },
+  { pattern: /^\/two-factor\/(enable|disable|verify-totp|verify-backup-code|generate-backup-codes)$/, methods: ['POST'] },
+  // The TOTP enrollment of an owner or an administrator with no factor.
+  { pattern: /^\/enroll\/totp(\/verify)?$/, methods: ['POST'] },
 ];
+
+/**
+ * The paths of the `twoFactor` plugin that check the password of a signed-in person.
+ * Each wrong password counts in the limit of failed sign-ins for the email of the
+ * session, and the limit refuses these paths too. `/enroll/totp` calls
+ * `/two-factor/enable`, so the rule applies to it as well.
+ */
+const PASSWORD_PATHS: ReadonlySet<string> = new Set(['/two-factor/enable', '/two-factor/disable', '/two-factor/generate-backup-codes']);
 
 /**
  * The metadata documents of the OAuth server, outside `/auth`. The authorization
@@ -70,6 +87,8 @@ export interface BetterAuthEngineOptions {
   onKeyCreated?: (() => void) | undefined;
   /** Resolves true if the account may create an OAuth client: an administrator with `zelkova:accounts`. */
   clientPrivileges?: ((accountId: string) => Promise<boolean>) | undefined;
+  /** The endpoints of the `twoFactor` plugin, for the enrollment endpoints. `createBetterAuthEngine` gives them. */
+  twoFactorApi?: (() => TwoFactorApi) | undefined;
 }
 
 /** The server-only endpoint of `@better-auth/oauth-provider` that creates a client. The plugin list has no static type. */
@@ -99,6 +118,15 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
         clientMetadataFetch: options.clientMetadataFetch,
         onKeyCreated: options.onKeyCreated,
         clientPrivileges: options.clientPrivileges,
+      }),
+      ...factorPlugins({
+        deps,
+        sessionOf: (ctx) => clockSession(ctx, deps),
+        toApiError,
+        twoFactorApi: () => {
+          if (options.twoFactorApi === undefined) throw new ZelkovaError('internal', 'The engine has no twoFactor endpoints.');
+          return options.twoFactorApi();
+        },
       }),
       zelkovaPlugin(options),
     ],
@@ -162,13 +190,15 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
           // Better Auth reads the system time for a new session. This hook moves the
           // three times to the Clock and keeps the lifetime that Better Auth chose.
           // A suspended account gets no new session, so a sign-in after the suspension fails.
-          before: async (session) => {
+          // An owner or an administrator gets a session only on a path that proves a factor.
+          before: async (session, ctx) => {
             const account = await deps.store.db
               .selectFrom('accounts')
-              .select('status')
+              .select(['status', 'system_role'])
               .where('id', '=', session.userId)
               .executeTakeFirst();
             if (account?.status === 'suspended') throw toApiError(suspendedError());
+            if (factorRuleApplies(deps, account?.system_role)) await checkFactor(deps, ctx, session.userId);
             return { data: { ...session, ...clockTimes(session, deps.clock.now()) } };
           },
         },
@@ -194,7 +224,9 @@ export async function createBetterAuthEngine(options: BetterAuthEngineOptions): 
     accessTokens.keysChanged();
     options.onKeyCreated?.();
   };
-  const auth = betterAuth(betterAuthOptions({ ...options, onKeyCreated }));
+  // The enrollment endpoints call two endpoints of the `twoFactor` plugin of this instance.
+  const twoFactorApi = (): TwoFactorApi => auth.api as unknown as TwoFactorApi;
+  const auth = betterAuth(betterAuthOptions({ ...options, onKeyCreated, twoFactorApi }));
   await auth.$context;
   return {
     async handler(request) {
@@ -310,11 +342,12 @@ export function suspendedError(): ZelkovaError {
 }
 
 /**
- * The plugin of identity: the invitation endpoints, the limit of failed sign-ins and
- * the client grant of each consent.
+ * The plugin of identity: the invitation endpoints, the limit of failed sign-ins (also
+ * for the password checks of `PASSWORD_PATHS`) and the client grant of each consent.
  *
  * - `GET /auth/invite/<token>` shows the invited person and the expiry time.
- * - `POST /auth/invite/<token>` with `{ password }` accepts the invitation and starts a session.
+ * - `POST /auth/invite/<token>` with `{ password }` accepts the invitation and starts a
+ *   session, or answers `{ enroll: true }` for an owner or an administrator.
  */
 function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
   const { deps, signInLimit, consent } = options;
@@ -323,6 +356,30 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
   const tokenOf = (params: unknown): string => {
     const token = (params as { token?: unknown } | undefined)?.token;
     return typeof token === 'string' ? token : '';
+  };
+
+  /**
+   * The attempt that the before hook reserved, for the after hook of the same request.
+   * Better Auth gives both hooks the same `ctx.context` object.
+   */
+  const attempts = new WeakMap<object, SignInAttempt>();
+
+  /** Reserves a password check for the email, or refuses the request with `429 rate_limited`. */
+  const reserveAttempt = async (ctx: HookContext, email: string, message: string): Promise<void> => {
+    const attempt = await signInLimit.reserve(email);
+    if (attempt === null) throw new APIError('TOO_MANY_REQUESTS', { code: 'rate_limited', message });
+    attempts.set(ctx.context, attempt);
+  };
+
+  /**
+   * Keeps the reservation as a failure, or releases it. If the endpoint stops with an
+   * error that is not an `APIError`, this hook does not run, and the reservation stays
+   * as a failure.
+   */
+  const endAttempt = async (ctx: HookContext, failed: boolean): Promise<void> => {
+    const attempt = attempts.get(ctx.context);
+    attempts.delete(ctx.context);
+    if (attempt !== undefined && !failed) await attempt.release();
   };
 
   return {
@@ -370,7 +427,13 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           }
           await completeInvitation(deps, invitation);
 
-          // Step 4: a session starts.
+          // Step 4: a session starts. Under `identity.requireMfaForAdmins`, an owner or an
+          // administrator gets the enrollment cookie and no session. The acceptance of an
+          // active account deleted each factor, so the account has none.
+          if (await needsFactor(deps, user.id)) {
+            await startEnrollment(deps, ctx, user.id);
+            return ctx.json({ enroll: true });
+          }
           const session = await adapter.createSession(user.id, false);
           await setSessionCookie(ctx, { session, user });
           return ctx.json({ accountId: invitation.accountId });
@@ -398,13 +461,17 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           handler: createAuthMiddleware(async (ctx) => {
             const email = emailOf(ctx.body);
             if (email === null) return;
-            const until = await signInLimit.lockedUntil(email);
-            if (until !== null) {
-              throw new APIError('TOO_MANY_REQUESTS', {
-                code: 'rate_limited',
-                message: 'Too many failed sign-ins for this email. Try again later.',
-              });
-            }
+            await reserveAttempt(ctx, email, 'Too many failed sign-ins for this email. Try again later.');
+          }),
+        },
+        {
+          // A person with a stolen session must not guess the password without a limit.
+          // Without a session, the endpoint of Better Auth refuses the request.
+          matcher: (ctx) => PASSWORD_PATHS.has(ctx.path ?? ''),
+          handler: createAuthMiddleware(async (ctx) => {
+            const found = await clockSession(ctx, deps);
+            if (found === null) return;
+            await reserveAttempt(ctx, normalizeEmail(found.user.email), 'Too many wrong passwords for this account. Try again later.');
           }),
         },
         {
@@ -427,12 +494,18 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
       ],
       after: [
         {
+          // A `401` is a failed sign-in, so its reservation stays as the failure.
           matcher: (ctx) => ctx.path === '/sign-in/email',
           handler: createAuthMiddleware(async (ctx) => {
             const returned: unknown = ctx.context.returned;
-            if (!isAPIError(returned) || returned.statusCode !== 401) return;
-            const email = emailOf(ctx.body);
-            if (email !== null) await signInLimit.recordFailure(email);
+            await endAttempt(ctx, isAPIError(returned) && returned.statusCode === 401);
+          }),
+        },
+        {
+          matcher: (ctx) => PASSWORD_PATHS.has(ctx.path ?? ''),
+          handler: createAuthMiddleware(async (ctx) => {
+            const returned: unknown = ctx.context.returned;
+            await endAttempt(ctx, isAPIError(returned) && returned.body?.code === 'INVALID_PASSWORD');
           }),
         },
         {

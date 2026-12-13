@@ -5,8 +5,8 @@ import { drive as driveClient } from '@googleapis/drive';
 import type { drive_v3 } from '@googleapis/drive';
 import { JWT, UserRefreshClient } from 'google-auth-library';
 
-import { StorageAdapter, ZelkovaError, pathProblem } from '@zelkovajs/core/contracts';
-import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from '@zelkovajs/core/contracts';
+import { StorageAdapter, ZelkovaError, pathProblem } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';
 
 import { toDriveError } from './errors.js';
 
@@ -175,7 +175,7 @@ export class GoogleDriveAdapter implements FileAdapter {
       }
     } catch (error) {
       const failure = toDriveError(error);
-      const later = failure.code === 'rate_limited' || failure.code === 'timeout' || ['unreachable', 'server_error'].includes(String(failure.details?.reason));
+      const later = failure.code === 'rate_limited' || failure.code === 'timeout' || ['unreachable', 'server_error', 'request_timeout'].includes(String(failure.details?.reason));
       if (!later) throw failure;
     }
     this.#api = api;

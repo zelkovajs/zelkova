@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Zelkova trial 0005</title>
+  <!-- No inline script and no inline style: the Content-Security-Policy of SPECS.md refuses both. -->
+  <script src="/assets/webauthn.js"></script>
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <h1 id="title">Zelkova trial 0005</h1>
+  <p id="status">Loading.</p>
+
+  <section id="sign-in" hidden>
+    <h2>Sign in</h2>
+    <form id="password-form">
+      <label>Email <input id="email" type="email" autocomplete="username webauthn"></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password"></label>
+      <button id="password-sign-in" type="submit">Sign in with a password</button>
+    </form>
+    <button id="passkey-sign-in" type="button">Sign in with a passkey</button>
+    <form id="totp-form" hidden>
+      <label>TOTP code or backup code <input id="totp-code" autocomplete="one-time-code"></label>
+      <button id="totp-submit" type="submit">Send the TOTP code</button>
+      <button id="backup-submit" type="button">Send a backup code</button>
+    </form>
+  </section>
+
+  <section id="invite" hidden>
+    <h2>Accept the invitation</h2>
+    <p id="invite-who"></p>
+    <button id="invite-passkey" type="button">Use a passkey</button>
+    <form id="invite-password-form">
+      <label>New password <input id="invite-password" type="password" autocomplete="new-password"></label>
+      <button id="invite-password-submit" type="submit">Set the password</button>
+    </form>
+  </section>
+
+  <section id="enroll" hidden>
+    <h2>Enroll a second factor</h2>
+    <p>An owner or an administrator needs a passkey or TOTP before the first session.</p>
+    <button id="enroll-passkey" type="button">Register a passkey</button>
+    <form id="enroll-totp-form">
+      <label>Password <input id="enroll-password" type="password" autocomplete="current-password"></label>
+      <button id="enroll-totp-start" type="submit">Set up TOTP</button>
+    </form>
+    <div id="totp-setup" hidden>
+      <p>Add this key to your authenticator app: <code id="totp-secret"></code></p>
+      <p>URI: <code id="totp-uri"></code></p>
+      <canvas id="totp-canvas" width="8" height="8"></canvas>
+      <p>Backup codes: <code id="backup-codes"></code></p>
+      <form id="enroll-totp-verify-form">
+        <label>First code <input id="enroll-code" autocomplete="one-time-code"></label>
+        <button id="enroll-totp-verify" type="submit">Check the code</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="account" hidden>
+    <h2>My account</h2>
+    <p id="account-who"></p>
+    <p>Passkeys: <span id="passkey-count"></span>. TOTP: <span id="totp-state"></span>.</p>
+    <button id="add-passkey" type="button">Add a passkey</button>
+    <button id="sign-out" type="button">Sign out</button>
+  </section>
+
+  <section id="consent" hidden>
+    <h2>Consent</h2>
+    <p id="consent-client"></p>
+  </section>
+</body>
+</html>

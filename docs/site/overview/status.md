@@ -12,48 +12,67 @@ also states the main limits of this version, and the reason for each limit.
 | 2. Approval | Alice starts the report, and Bob approves it before the run saves it | Complete |
 | 3. From an AI assistant | Alice runs the report from Claude, and approves the action of the model in the console | Complete |
 | 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Complete |
-| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Planned. Some parts are available |
-| 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Planned. Some parts are available |
+| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Complete |
+| 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Complete |
 | 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
 
 The [Getting started](../getting-started/index.md) pages follow the scenarios of
-milestones 1 to 4.
+milestones 1 to 5.
 
-## Parts of later milestones that are available now
+## The parts of milestone 6
 
-Some parts of milestones 5 and 6 came early. You can use them now:
+You can use these parts of milestone 6 now:
 
 - two or more instances on one database, with the recovery of the runs of a lost
   instance;
 - the health endpoints, a graceful shutdown and OpenTelemetry metrics;
-- `zelkova check`, and `zelkova keys rewrap` for a new master key;
-- the HTTP API adapter;
-- the Logs page of the console.
+- `zelkova check`;
+- the container image of an application, and the rolling upgrade.
 
-[Deploy an instance](../guides/deploy.md) and [The master key](../guides/master-key.md)
-state these parts.
+[Deploy an instance](../guides/deploy.md) states these parts.
+
+The operator guides of milestone 6 are also available:
+
+- [Arrangement A: run Zelkova in the cloud of the operator](../guides/arrangement-a.md);
+- [Arrangement B: run Zelkova on an office server](../guides/arrangement-b.md);
+- [Backup and restore](../guides/backup-and-restore.md);
+- [Reach the office through Tailscale](../guides/tailscale.md).
+
+The milestone 6 check by hand passed on 2026-12-11. All its instances ran on one
+computer, and they used the `env` secret store.
+[The result of the check](https://github.com/zelkovajs/zelkova/issues/618#issuecomment-7614972490)
+lists each limit of the run.
+
+On 2026-12-11, a check by hand of the Tailscale setup passed on a test tailnet with a
+stand-in office. The milestone 6 check by hand used a test tailnet and the same
+stand-in office. A real NAS and the maintenance path of arrangement B have no check
+yet. The Tailscale guide states each part that the check did not cover.
+
+The automated tests of the model adapter for OpenAI-compatible APIs use a fake API. The
+milestone 5 check by hand passed with Ollama on 2026-12-09. A check by hand on
+2026-12-08 also passed against OpenAI and vLLM.
+[Use an OpenAI-compatible model](../guides/openai-compatible.md) states the adapter.
 
 ## Planned features
 
-This version does not have these features. They come in later milestones.
+This version does not have these features.
 
 | Feature | Milestone |
 | --- | --- |
-| Restricted data contexts, which allow only approved models to see their data | 5 |
-| Budgets for model use, for each account, each workflow or each run | 5 |
-| Key services for the master key: AWS KMS, Google Cloud KMS and Vault | 5 |
-| Passkeys and a second factor for administrators | 5 |
-| More adapters: a model adapter for OpenAI-compatible APIs, and S3 | 5 |
-| Deployments that an operator runs for an organization | 6 |
 | The browser module, which uses a real browser to automate a website that has no API | 7 |
+| A check of the 1Password secret store against a real vault. The store and its tests on a fake 1Password client are complete | 7 |
+| More key services for the master key, such as AWS KMS and Vault | When somebody asks for them |
+| An S3 storage adapter | When somebody asks for it |
 
 ## Production use
 
-This version supports a trial deployment only. A production deployment needs a key
-service for the master key, and the key services are not available yet. The `env`
-provider keeps the master key beside the database, so an instance refuses it when
-`NODE_ENV` is `production`. [The master key](../guides/master-key.md#the-rules-for-production)
-states the rule.
+A production deployment needs a key service for the master key. The `env` provider
+keeps the master key beside the database, so an instance refuses it when `NODE_ENV` is
+`production`. Use the provider `gcp-kms` of Google Cloud KMS.
+[The master key](../guides/master-key.md#the-rules-for-production) states the rule.
+
+The automated tests of `gcp-kms` use a fake KMS. The milestone 5 check by hand passed
+with a real Cloud KMS key on 2026-12-09.
 
 ## The limits of this version
 
@@ -62,7 +81,7 @@ Zelkova makes some trade-offs on purpose, so that it stays small.
 | Area | Limit | Reason |
 | --- | --- | --- |
 | Data access | An adapter reaches each system with one connection secret. The permissions of Zelkova are the only check for each person | Identity stays small, and a run needs no sign-in of a person at its time of execution |
-| Secrets | Zelkova keeps the secrets encrypted in its own database | A small installation needs no extra infrastructure |
+| Secrets | The default `database` secret store keeps each value in the database, encrypted with the data keys. Each instance of a deployment uses one store | A small organization needs no secret service. A store outside Zelkova, such as 1Password, keeps the credentials out of a copy of the database |
 | Tenancy | One deployment serves one organization | The data of each organization stays in a deployment of its own |
 | Execution | One process serves the requests and executes the runs. A long run keeps its place for its full time | You build, deploy and monitor one image |
 | System store | PostgreSQL only | The queue, the saved steps and the stored results need its features |

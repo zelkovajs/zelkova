@@ -1,30 +1,68 @@
-import { randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 
 import type { Selectable } from 'kysely';
 
 import { ACCOUNTS_PERMISSION, ZelkovaError, hasIdPrefix } from '../contracts/index.js';
-import type { AccountId, Caller, LinkId } from '../contracts/index.js';
+import type { AccountId, Caller, LinkBlock, LinkId } from '../contracts/index.js';
 import type { Transaction } from '../store/index.js';
 
 import { ADAPTER_TEXT_MAX } from './adapters.js';
 import type { LinkChallengesTable, LinkedIdentitiesTable } from './database.js';
 import type { IdentityDeps } from './deps.js';
+import { authorizationUrl, discover, exchange } from './link-oidc.js';
+import type { ProviderEndpoints } from './link-oidc.js';
 import { hashToken, newToken } from './tokens.js';
 import type { AdminAccess, LinkedIdentity, Links } from './types.js';
 
-// SPECS.md, section Identity, part 4: "Linking a channel account", flows 2 and 3.
+// SPECS.md, section Identity, part 4: "Linking a channel account", flows 1, 2 and 3.
 
 /** The path of the link page. The link URL is `<publicUrl>/link/<token>`. */
 export const LINK_PATH = '/link/';
+/** The console page that the sign-in of a chat service returns to: the redirect URL of flow 1. */
+export const LINK_CALLBACK_PATH = '/account/link-callback';
+/** How long a `state` of flow 1 stays valid. */
+export const LINK_STATE_TTL_MS = 10 * 60_000;
 /** The fifth wrong code deletes the challenge. */
 export const LINK_CODE_MAX_ATTEMPTS = 5;
 
+/** The page size of `listBlocks` without a limit, and the largest limit. */
+export const LINK_BLOCK_LIMIT_DEFAULT = 50;
+export const LINK_BLOCK_LIMIT_MAX = 200;
+
 const CODE_PATTERN = /^\d{6}$/;
+
+/** The sort key of a block: the time, the provider, the tenant and the external ID. */
+type BlockKey = [createdAt: string, provider: string, tenant: string, externalId: string];
+
+/** The cursor of `listBlocks` is the sort key of the last block on the page, as JSON in base64url. */
+function encodeBlockCursor(key: BlockKey): string {
+  return Buffer.from(JSON.stringify(key), 'utf8').toString('base64url');
+}
+
+function decodeBlockCursor(cursor: unknown): BlockKey {
+  let key: unknown;
+  try {
+    key = typeof cursor === 'string' ? JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) : undefined;
+  } catch {
+    key = undefined;
+  }
+  if (
+    !Array.isArray(key) ||
+    key.length !== 4 ||
+    !key.every((part) => typeof part === 'string') ||
+    Number.isNaN(Date.parse(key[0] as string))
+  ) {
+    throw new ZelkovaError('invalid_input', 'The cursor is not valid.', { field: 'cursor' });
+  }
+  return key as BlockKey;
+}
 
 export interface LinksContext {
   deps: IdentityDeps;
   /** Access management, after `attachAccess`. */
   access(): AdminAccess;
+  /** Reads a stored secret: the client secret of a chat service of flow 1. */
+  secret(name: string): Promise<string>;
 }
 
 /** What a new link holds. */
@@ -57,7 +95,7 @@ function newCode(): string {
 
 function sessionRequired(actor: Caller): void {
   if (actor.via.kind !== 'session') {
-    throw new ZelkovaError('permission_denied', 'Only a caller that signed in with a session can confirm a link.', {
+    throw new ZelkovaError('permission_denied', 'Only a caller that signed in with a session can make a link.', {
       reason: 'session_required',
     });
   }
@@ -65,6 +103,11 @@ function sessionRequired(actor: Caller): void {
 
 function challengeNotFound(): ZelkovaError {
   return new ZelkovaError('not_found', 'The link does not exist or has expired. Ask the bot for a new link.');
+}
+
+/** The OpenID Connect nonce of a `state`. The ID token must hold it, so the code belongs to this sign-in. */
+function nonceOf(state: string): string {
+  return createHash('sha256').update(`nonce:${state}`, 'utf8').digest('base64url');
 }
 
 /**
@@ -119,9 +162,21 @@ export async function insertLink(deps: IdentityDeps, tx: Transaction, link: NewL
   return { accountId: link.accountId, created: true };
 }
 
-/** `Links` without `startFromWeb`, which arrives in a later milestone. */
 export function createLinks(context: LinksContext): Links {
   const { deps } = context;
+  const redirectUri = `${deps.settings.publicUrl}${LINK_CALLBACK_PATH}`;
+
+  /** The discovery document of each chat service. A failed read is not kept, so the next call reads again. */
+  const discovered = new Map<string, Promise<ProviderEndpoints>>();
+  const endpointsOf = (provider: (typeof deps.settings.linkProviders)[number]): Promise<ProviderEndpoints> => {
+    let endpoints = discovered.get(provider.provider);
+    if (endpoints === undefined) {
+      endpoints = discover(provider);
+      discovered.set(provider.provider, endpoints);
+      endpoints.catch(() => discovered.delete(provider.provider));
+    }
+    return endpoints;
+  };
 
   /** Resolves if the actor may act on the links of the account. */
   const mayActFor = async (actor: Caller, accountId: string): Promise<boolean> => {
@@ -152,6 +207,87 @@ export function createLinks(context: LinksContext): Links {
   };
 
   return {
+    providers() {
+      return deps.settings.linkProviders.map((entry) => entry.provider);
+    },
+
+    async startFromWeb(actor, provider) {
+      sessionRequired(actor);
+      const setting = deps.settings.linkProviders.find((entry) => entry.provider === provider);
+      if (setting === undefined) {
+        throw new ZelkovaError('invalid_input', 'The chat service is not in identity.linkProviders.', { field: 'provider' });
+      }
+      const endpoints = await endpointsOf(setting);
+      // A missing client secret fails here, before the person signs in to the chat service.
+      await context.secret(setting.clientSecret);
+      const state = newToken();
+      const expiresAt = new Date(deps.clock.now().getTime() + LINK_STATE_TTL_MS);
+      await deps.store.db
+        .insertInto('link_states')
+        .values({
+          state_hash: hashToken(state),
+          account_id: actor.accountId,
+          provider: setting.provider,
+          expires_at: expiresAt,
+          created_at: deps.clock.now(),
+        })
+        .execute();
+      const url = authorizationUrl(setting, endpoints, { redirectUri, state, nonce: nonceOf(state) });
+      return { url, expiresAt: expiresAt.toISOString() };
+    },
+
+    async completeFromWeb(actor, state, code) {
+      sessionRequired(actor);
+      if (typeof state !== 'string' || state === '' || typeof code !== 'string' || code === '') {
+        throw new ZelkovaError('invalid_input', 'The callback needs a state and a code.', { field: 'state' });
+      }
+      // The delete uses the state once. A state of a different account looks unknown and stays.
+      const row = await deps.store.db
+        .deleteFrom('link_states')
+        .where('state_hash', '=', hashToken(state))
+        .where('account_id', '=', actor.accountId)
+        .returningAll()
+        .executeTakeFirst();
+      const setting = deps.settings.linkProviders.find((entry) => entry.provider === row?.provider);
+      if (row === undefined || row.expires_at <= deps.clock.now() || setting === undefined) {
+        throw new ZelkovaError('not_found', 'The sign-in to the chat service does not exist or has expired. Start the link again.');
+      }
+      const account = await exchange(setting, await endpointsOf(setting), {
+        code,
+        redirectUri,
+        clientSecret: await context.secret(setting.clientSecret),
+        nonce: nonceOf(state),
+        now: deps.clock.now(),
+      });
+      const chatAccount = { provider: setting.provider, tenant: account.tenant, externalId: account.externalId };
+      return deps.store.transaction(async (tx) => {
+        const stored = await insertLink(deps, tx, {
+          accountId: actor.accountId,
+          ...chatAccount,
+          displayName: account.displayName?.slice(0, ADAPTER_TEXT_MAX) ?? null,
+          verifiedVia: 'oauth',
+        });
+        if (stored.accountId !== actor.accountId) {
+          throw new ZelkovaError('conflict', 'This chat account has a link to a different account.', { reason: 'linked_elsewhere' });
+        }
+        // The person started this link, so it ends the block of the automatic link, as a link with a code does.
+        await tx
+          .deleteFrom('link_blocks')
+          .where('provider', '=', chatAccount.provider)
+          .where('tenant', '=', chatAccount.tenant)
+          .where('external_id', '=', chatAccount.externalId)
+          .execute();
+        const link = await tx
+          .selectFrom('linked_identities')
+          .selectAll()
+          .where('provider', '=', chatAccount.provider)
+          .where('tenant', '=', chatAccount.tenant)
+          .where('external_id', '=', chatAccount.externalId)
+          .executeTakeFirstOrThrow();
+        return toLink(link);
+      });
+    },
+
     async startFromChannel(adapterId, platformUserId, displayName) {
       if (typeof platformUserId !== 'string' || platformUserId === '' || platformUserId.length > ADAPTER_TEXT_MAX) {
         throw new ZelkovaError('invalid_input', `The platform user ID must have 1 to ${ADAPTER_TEXT_MAX} characters.`, {
@@ -305,6 +441,8 @@ export function createLinks(context: LinksContext): Links {
             provider: link.provider,
             tenant: link.tenant,
             external_id: link.external_id,
+            display_name: link.display_name,
+            account_id: link.account_id,
             blocked_by: actor.accountId,
             created_at: deps.clock.now(),
           })
@@ -326,6 +464,65 @@ export function createLinks(context: LinksContext): Links {
           },
         });
       });
+    },
+
+    async listBlocks(actor, query) {
+      const access = context.access();
+      await access.scope(() => access.require(actor, [ACCOUNTS_PERMISSION], { attempt: 'links.listBlocks' }));
+      const limit = query?.limit ?? LINK_BLOCK_LIMIT_DEFAULT;
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > LINK_BLOCK_LIMIT_MAX) {
+        throw new ZelkovaError('invalid_input', `The limit must be a whole number from 1 to ${LINK_BLOCK_LIMIT_MAX}.`, { field: 'limit' });
+      }
+      const after = query?.cursor === undefined ? undefined : decodeBlockCursor(query.cursor);
+
+      let select = deps.store.db
+        .selectFrom('link_blocks')
+        .innerJoin('accounts as blocker', 'blocker.id', 'link_blocks.blocked_by')
+        .leftJoin('accounts as owner', 'owner.id', 'link_blocks.account_id')
+        .selectAll('link_blocks')
+        .select([
+          'blocker.display_name as blocker_name',
+          'blocker.email as blocker_email',
+          'owner.display_name as owner_name',
+          'owner.email as owner_email',
+        ]);
+      // The removal writes created_at from the clock, in milliseconds, so the time of the cursor is exact.
+      if (after !== undefined) {
+        const [createdAt, provider, tenant, externalId] = after;
+        select = select.where((eb) =>
+          eb(
+            eb.refTuple('link_blocks.created_at', 'link_blocks.provider', 'link_blocks.tenant', 'link_blocks.external_id'),
+            '<',
+            eb.tuple(new Date(createdAt), provider, tenant, externalId),
+          ),
+        );
+      }
+      const rows = await select
+        .orderBy('link_blocks.created_at', 'desc')
+        .orderBy('link_blocks.provider', 'desc')
+        .orderBy('link_blocks.tenant', 'desc')
+        .orderBy('link_blocks.external_id', 'desc')
+        .limit(limit + 1)
+        .execute();
+      const page = rows.slice(0, limit);
+      const items = page.map(
+        (row): LinkBlock => ({
+          provider: row.provider,
+          tenant: row.tenant,
+          externalId: row.external_id,
+          displayName: row.display_name,
+          account:
+            row.account_id === null || row.owner_name === null
+              ? null
+              : { id: row.account_id as AccountId, displayName: row.owner_name, email: row.owner_email },
+          blockedBy: { id: row.blocked_by as AccountId, displayName: row.blocker_name, email: row.blocker_email },
+          createdAt: row.created_at.toISOString(),
+        }),
+      );
+      const last = page[page.length - 1];
+      return rows.length > limit && last !== undefined
+        ? { items, next: encodeBlockCursor([last.created_at.toISOString(), last.provider, last.tenant, last.external_id]) }
+        : { items };
     },
 
     async unblock(actor, chatAccount) {

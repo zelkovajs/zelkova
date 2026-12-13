@@ -12,23 +12,26 @@ flowchart TB
     owner["Create the first owner"]
     invite["Invitation: one-time token, 24 hours"]
     accept["Accept: set the password"]
-    signin["Sign in: email and password"]
+    signin["Sign in: email and password, then TOTP if on; or a passkey"]
+    factors["Factors: passkeys, TOTP, backup codes"]
     session["Session cookie"]
     caller["Caller for each request"]
     roles["Role reader, for access management"]
     reader["Account reader, for GET /v1/me"]
-    admin["Administration: invite, roles, suspend"]
+    admin["Administration: invite, roles, system roles, suspend"]
     oauth["OAuth server: code and tokens for an MCP client"]
     grants["Client grants: the ticked permissions of each consent"]
     bearer["Access token check: signature, resource, grant, account"]
     adapters["Adapter registrations: zka_ credential, hash only"]
     adaptercheck["Adapter check: registration, link, account"]
-    links["Links: URL from the bot, six-digit code, or verified email"]
+    links["Links: URL from the bot, six-digit code, verified email, or the sign-in of Slack, Discord or OpenID Connect"]
     services["Service accounts: up to two client credentials each"]
 
     owner --> invite --> accept --> session
     admin --> invite
     signin --> session
+    session -->|"add and remove, fresh session for a passkey"| factors
+    factors -.->|"second step"| signin
     session -->|"each request"| caller
     caller -.-> roles
     caller -.-> reader
@@ -50,7 +53,7 @@ flowchart TB
 
 ## Abstract
 
-Identity keeps the accounts of the organization and turns a sign-in session, an OAuth access token or a user adapter credential into a caller. It is also the OAuth authorization server for MCP clients and service accounts. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles, suspends accounts, creates service accounts and registers user adapters through identity. Access management reads the roles of each account through identity.
+Identity keeps the accounts of the organization and turns a sign-in session, an OAuth access token or a chat service adapter credential into a caller. It is also the OAuth authorization server for MCP clients and service accounts. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles, suspends accounts, creates service accounts and registers chat service adapters through identity. Access management reads the roles of each account through identity.
 
 ## Introduction
 
@@ -60,7 +63,7 @@ Identity uses a sign-in library for passwords and sessions. Only one small inter
 
 Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
 
-The fourth milestone adds the user adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. The link with an OAuth sign-in to the platform and the system-role change arrive in later issues.
+The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. Issue #520 adds Discord and a generic OpenID Connect provider. The fifth milestone adds the change of a system role. Issue #484 adds passkeys and two-factor sign-in with TOTP and backup codes. Issue #485 adds the rule that an owner or an administrator needs a second factor, and the reset of the factors.
 
 ## Related Work
 
@@ -69,7 +72,8 @@ The fourth milestone adds the user adapter registrations: a chat adapter, such a
 - [System store](../system-store/README.md) — keeps the accounts and the sign-in secret.
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
 - [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
-- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, and asks identity for the caller of each request. It maps the `/v1/admin/accounts`, `/v1/admin/adapters`, `/v1/me/grants`, `/v1/me/links` and `/v1/me/link-challenges` routes onto the methods of identity.
+- [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, and asks identity for the caller of each request. It maps the `/v1/admin/accounts`, `/v1/admin/adapters`, `/v1/me/grants`, `/v1/me/links`, `/v1/me/links/callback` and `/v1/me/link-challenges` routes onto the methods of identity.
+- [Console](../console/README.md) — shows a button such as "Connect Slack for chat" on My account, and serves the callback page of the sign-in.
 
 ## Description
 
@@ -140,14 +144,18 @@ The `admin` part of identity changes accounts for an administrator. Identity sta
 | `suspend` | `zelkova:accounts` | Status suspended; deletes the sessions; emits `account.suspended` after the commit. The runtime then cancels the unfinished runs of the account |
 | `reactivate` | `zelkova:accounts` | Status active, or invited for a person without a password |
 | `assignRole`, `removeRole` | `zelkova:roles` | One application role |
-| `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor |
+| `setSystemRole` | `zelkova:admins` | The system role. A change to admin or owner deletes the sessions of the account |
+| `listAccounts` | `zelkova:accounts` | No change; filters by status, kind and role, with a cursor. Each person has `factors`, a service account `null`. The section "The factor rule for administrators" states the field |
 | `createServiceAccount`, `issueServiceCredential`, `listServiceCredentials`, `revokeServiceCredential` | `zelkova:accounts` | A service account and its client credentials. The section "Service accounts" states them |
 
 - A target with the system role admin or owner also needs `zelkova:admins`. An invitation of an admin or an owner needs it too. Only an owner holds it.
 - An invitation with application roles also needs `zelkova:roles`.
 - `assignRole` and `invite` refuse a role that the roles file does not define. `removeRole` accepts it, so an administrator can remove a role that a deploy removed.
 - An email that a different account uses gives "conflict".
-- A suspension of the last active owner gives "conflict". The suspension holds the lock of create-owner, so two changes at once cannot end the last owner.
+- A suspension or a demotion of the last active owner gives "conflict". Both changes hold the lock of create-owner, so two changes at once cannot end the last owner.
+- Only an owner can change a system role, also for an invited or a suspended account. An owner can demote themself when a second active owner exists.
+- A change of the system role to admin or owner deletes each session of the account, so the person signs in again. A change to member keeps the sessions, because access management reads the role at the next request.
+- A service account keeps the system role member. A different role gives "invalid input".
 - A change that does not change the data, such as a second assignment of the same role, writes no entry.
 
 ```mermaid
@@ -166,7 +174,7 @@ Each change writes one admin entry in its transaction. The entry holds the actor
 
 ### Sessions
 
-Identity serves only a few sign-in paths: sign in with an email, sign out, read the session, and the two invitation paths. It also serves the OAuth paths of the next section. It refuses each other path of the library with "not found". So no path of the library can change an account outside the rules of identity.
+Identity serves only a few sign-in paths: sign in with an email, sign out, read the session, and the two invitation paths. It also serves the passkey and two-factor paths of the section "Passkeys and two-factor sign-in", and the OAuth paths of the next section. It refuses each other path of the library with "not found". So no path of the library can change an account outside the rules of identity.
 
 - A session lasts 7 days by default.
 - The session extends when it is older than 1 day by default.
@@ -176,6 +184,49 @@ Identity serves only a few sign-in paths: sign in with an email, sign out, read 
 - Only the `HttpOnly` session cookie carries the session token. Identity removes the token from each response body of the sign-in paths, because a page script can read a body.
 
 When a request arrives, identity finds the account of the session cookie. An invited account gets "unauthenticated". A suspended account gets "permission denied" with the reason "suspended". Identity creates no session for a suspended account, so a sign-in after a suspension also gets "permission denied".
+
+### Passkeys and two-factor sign-in
+
+Decision 0005 adds two plugins of the library: `@better-auth/passkey` and `twoFactor`. `engine/factors.ts` builds them, and one plugin of identity, `zelkova-factors`, adds the rules of Zelkova. The tables `auth_passkeys` and `auth_two_factors` are migrations of identity, and `auth_users` gets `two_factor_enabled`.
+
+```mermaid
+flowchart TB
+    pw["POST /auth/sign-in/email"] -->|"two-factor off"| session["session cookie"]
+    pw -->|"two-factor on: twoFactorRedirect"| step["cookie of the second step, 10 minutes"]
+    step -->|"verify-totp or verify-backup-code"| session
+    pk["passkey: generate-authenticate-options, verify-authentication"] --> session
+    inv["invitation: generate-register-options?context=invite:token"] -->|"verify-registration: new user row, completeInvitation"| session
+```
+
+- **The RP ID.** The RP ID is the host name of `server.publicUrl`, and the only origin of a ceremony is its origin. `server.allowedOrigins` does not add an origin.
+- **Invitation.** A registration without a session needs the context `invite:<token>` of an open invitation. Without it, identity answers "unauthenticated". An unknown token gives "not found". After the verification, identity creates the user row and completes the invitation, as a password acceptance does. So a passkey can be the only credential of an account. Better Auth then writes the passkey outside that transaction. If the account then has no passkey, an after hook reopens the invitation and writes the entry `invitation.reopen`.
+- **A fresh session.** With a session, a new passkey needs a session younger than 10 minutes on the Clock of identity. An older session gets 403 `fresh_session_required`.
+- **TOTP.** The library makes the secret and 10 backup codes, and it keeps both encrypted with the sign-in secret. The library reads `Date.now()` for the code, not the Clock. `trustDevice` gets "invalid input", so each sign-in asks for the code. The second step accepts `oauth_query`, so an MCP sign-in continues to the consent page.
+- **Closed paths.** Identity serves only the paths that the console uses. The paths of email and SMS codes, `get-totp-uri` and `update-passkey` give "not found".
+- **Admin entries.** An after hook writes `factor.add`, `factor.remove` or `factor.renew-backup-codes` with the factor, in its own transaction. No entry holds a secret, a code or a public key.
+
+### The factor rule for administrators
+
+The setting `identity.requireMfaForAdmins` is true by default. Then an owner or an administrator gets a session only with a passkey or a TOTP code. The `session.create.before` hook of the library checks the rule for each new session. `checkFactor` in `engine/factors.ts` holds the rule.
+
+```mermaid
+flowchart TB
+    new["a new session of an owner or an administrator"] --> path{"path of the session"}
+    path -->|"passkey, verify-totp, verify-backup-code, /enroll"| ok["session"]
+    path -->|"/sign-in/email, account with TOTP"| ok2["second step, as before"]
+    path -->|"other: no factor"| enroll["403 enrollment_required, enrollment cookie, 10 minutes"]
+    path -->|"other: a passkey only"| refuse["403 passkey_required"]
+    enroll -->|"verify-registration?context=enroll, or /auth/enroll/totp and /verify"| ok
+```
+
+- **The enrollment cookie.** Identity issues it only to an owner or an administrator with no factor. It names a verification row that expires after 10 minutes on the Clock. Each use checks the row, the role and that the account still has no factor. Otherwise identity answers 401 `enrollment_expired`.
+- **The enrollment.** `POST /auth/enroll/totp` checks the password and starts TOTP. `POST /auth/enroll/totp/verify` checks the first code, deletes the enrollment and starts the session. A passkey uses the registration context `enroll`. Both last requests accept `oauth_query`, so an MCP sign-in continues to the consent page.
+- **An invitation.** If the new account needs a factor, the acceptance with a password answers `{ enroll: true }` with the enrollment cookie, and no session.
+- **A promotion.** The change of a system role ends the sessions of the account. The next sign-in then follows the rule.
+- **An old session.** The hook checks only a new session, so a session from before the rule stays. At step 5 of each start, `endSessionsWithoutFactor` in `engine/factors.ts` deletes each session of an owner or an administrator with no factor. One transaction also writes an `account.end-sessions` entry for each account, with the actor `MIGRATE_ACTOR`.
+- **The last factor.** An owner or an administrator cannot remove the last factor. Identity answers 409 `conflict`.
+- **The factors in the account list (#542).** `listAccounts` gives each person `factors: { passkeys, totp, required }`. `passkeys` counts the `auth_passkeys` rows, and `totp` is `two_factor_enabled`. `required` is true when the rule applies to the role of the person. One query for each table reads the factors of a whole page. The field holds only counts and flags, never an ID, a key or TOTP data. The Administrators page of the console shows it.
+- **A reset.** The acceptance of a reissued invitation deletes the sessions, the passkeys and the TOTP of the account, for a member too. The entry `invitation.accept` counts the deleted factors. `resetFactors(email)` issues such an invitation for a sole owner. The command `zelkova accounts reset-factors --email <email>` calls it, and it writes the entry `account.reset-factors`.
 
 ### The OAuth authorization server
 
@@ -285,9 +336,9 @@ sequenceDiagram
 - **A failed write.** If the transaction fails, for example for a third credential at the same moment, identity deletes the new client.
 - **A revoke.** A revoke sets the revoke time and deletes the client, so the token endpoint gives it no new token and no secret hash stays. The check of a token reads the credential, so a token that has not expired fails too.
 
-### User adapter registrations
+### Chat service adapter registrations
 
-A user adapter, such as a Slack bot, brings the messages of a chat platform to Zelkova. An administrator with `zelkova:adapters` registers each adapter in a session. The registration returns a credential once: `zka_` and 32 random bytes in base64url. Identity stores only the SHA-256 of the credential.
+A chat service adapter, such as a Slack bot, brings the messages of a chat platform to Zelkova. An administrator with `zelkova:adapters` registers each adapter in a session. The registration returns a credential once: `zka_` and 32 random bytes in base64url. Identity stores only the SHA-256 of the credential.
 
 | Method | Change |
 | --- | --- |
@@ -340,20 +391,50 @@ sequenceDiagram
     I-->>B: linked, verified via channel-code
 ```
 
+The person can also start the link in the console, with the sign-in of the chat service. The setting of the link providers lists each chat service: Slack, Discord or a generic OpenID Connect provider. The diagram shows Slack.
+
+```mermaid
+sequenceDiagram
+    participant P as Person in the browser
+    participant C as Console
+    participant I as Identity
+    participant S as Slack sign-in
+    P->>C: Connect Slack for chat
+    C->>I: start the link from the web
+    I->>I: store the hash of a new state, 10 minutes
+    I-->>C: URL of the Slack sign-in
+    C->>S: open the URL
+    S-->>C: callback page with state and code
+    C->>I: end the link with state and code
+    I->>I: delete the state of this account
+    I->>S: exchange the code with the client secret
+    S-->>I: ID token: user ID, team ID, nonce
+    I-->>C: linked, verified via oauth
+    C-->>P: My account shows the new link
+```
+
+- **The state.** The state works one time, for 10 minutes, and only for the account that started it. A wrong, used or expired state gives "not found" and makes no link.
+- **The ID token.** Identity gets the ID token straight from the token endpoint over TLS, so it does not check the signature. It checks the issuer, the audience, the expiry and the nonce. The nonce comes from the state.
+- **The chat account.** The Slack user ID is the external ID, and the team ID is the tenant. So the link matches the registration of the Slack adapter.
+- **Discord.** Discord is not an OpenID Connect provider. Identity asks for the scope `identify`, exchanges the code for an access token and reads the user from the Discord API. The Discord user ID is the external ID, and the tenant is empty, because Discord user IDs are global.
+- **A generic OpenID Connect provider.** The provider is `oidc`. The `sub` claim is the external ID, and the `iss` claim is the tenant, because `sub` is unique only inside one issuer.
+- **The client secret.** Identity reads it from the values in memory of the system store at each callback. The store refuses to delete a secret that a link provider names.
+
 - **One challenge for each platform user.** A new URL deletes the older challenge of the same platform user. So the wrong codes count against one challenge.
 - **The code.** Only a code from the same platform user matches. The fifth wrong code deletes the challenge. A code from a different platform user gives `no-match` and does not count.
 - **The page.** `challenge` and `confirmOnWeb` need a session. A challenge that a different account confirmed gives "not found". The same account can confirm again and gets a new code.
 - **By email.** If the registration has `autoLinkByEmail`, the adapter check links a platform user whose verified email matches one active person account. The link has `verified_via = 'email-policy'`. A block of the chat account stops this link.
 - **Conflict.** A platform user with a link to a different account gives "conflict". The message does not name that account, and the rollback keeps the old link.
 - **List and remove.** A person lists and removes their own links. An administrator with `zelkova:accounts` acts on the links of any account. A link of a different account gives "not found" to a remove without that permission.
-- **The block.** A removal stores a row in `link_blocks` for the chat account: the provider, the tenant and the external ID. While the row exists, the link by email does not link that chat account. A link with the code deletes the row, because the person starts it. An administrator with `zelkova:accounts` deletes the row with `unblock`, through `DELETE /v1/admin/link-blocks` or the People page of the console.
+- **The block.** A removal stores a row in `link_blocks` for the chat account: the provider, the tenant and the external ID. The row also holds the display name of the chat account and the account of the removed link. A row from before issue #510 has no name and no account. While the row exists, the link by email does not link that chat account. A link with the code or with the sign-in deletes the row, because the person starts it.
+- **The list of blocks.** An administrator with `zelkova:accounts` reads the blocks with `listBlocks`, the newest first, a page at a time. Each item names the account of the link and the account that removed it. The administrator deletes a row with `unblock`, through `DELETE /v1/admin/link-blocks` or the People page of the console.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Linked: link by email or by code
+    [*] --> Linked: link by email, by code or by sign-in
     Linked --> Blocked: remove
     Blocked --> Blocked: message with the verified email, not_linked
-    Blocked --> Linked: link by code
+    Blocked --> Linked: link by code or by sign-in
     Blocked --> Open: unblock by an administrator
     Open --> Linked: message with the verified email
 ```
@@ -364,13 +445,17 @@ Identity stores only the SHA-256 of the token and of the code. Each new link, ea
 
 If an email has 10 failed sign-ins within 15 minutes, identity refuses each sign-in for that email for 15 minutes. A refused sign-in does not check the password, so it does not count as a failure.
 
+Three paths of a signed-in person also check the password: `/two-factor/enable`, `/two-factor/disable` and `/two-factor/generate-backup-codes`. Each wrong password on them counts in the same limit, with the email of the session. While the limit holds, identity refuses them with `429 rate_limited`. `/enroll/totp` calls `/two-factor/enable`, so the rule applies to it too. So a person with a stolen session cannot guess the password without a limit.
+
+Each path reserves its password check before the check starts (#539). `SignInLimit.reserve` takes a transaction advisory lock for the email, reads the failures and inserts the reservation row. So parallel requests, also on two instances, wait for each other and read each reservation. The row counts as a failure. The after hook keeps it for a wrong password and removes it for each other result.
+
 ### The sign-in secret
 
-The library signs its cookies with a secret. On the first migrate, the upgrade hook of identity creates this secret as an internal secret in the system store. Identity reads the secret at startup.
+The library signs its cookies with a secret. On the first migrate, the upgrade hook of identity creates this secret as an internal key in the system store. Identity reads the secret at startup.
 
 ### Retention
 
-Identity gives seven retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
+Identity gives eight retention targets to the retention job of the [system store](../system-store/README.md). Each target table has a purge time, and the database computes it from the other fields of the row.
 
 | Table | Purge time | Deleted |
 | --- | --- | --- |
@@ -381,6 +466,7 @@ Identity gives seven retention targets to the retention job of the [system store
 | Service credentials | One year after the revoke, only for a revoked credential | A revoked credential, one year after the revoke |
 | Adapter registrations | One year after the revoke, only for a revoked registration | A revoked registration, one year after the revoke |
 | Link challenges | One day after the expiry | A link challenge, one day after it expires |
+| Link states | One day after the expiry | A state of a sign-in from My account, one day after it expires |
 
 ```mermaid
 flowchart LR
@@ -392,4 +478,4 @@ The library writes its own tables, so neither identity nor the library sets the 
 
 ## Conclusion
 
-Identity turns a session cookie, an access token or a user adapter credential into a caller. It keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, creates service accounts and their credentials, changes application roles and suspends accounts, with an admin entry for each change. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.
+Identity turns a session cookie, an access token or a chat service adapter credential into a caller. It keeps the accounts and their roles, and gives tokens to MCP clients. It records the permissions of each client grant, and a revoke ends the refresh tokens of the client. Its administration invites people, creates service accounts and their credentials, changes roles and suspends accounts. Each change writes an admin entry. Read [Access management](../access-management/README.md) next. It turns those roles into permissions.

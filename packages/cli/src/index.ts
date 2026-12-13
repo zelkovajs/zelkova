@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { StartupError, checkApplication, exitCodeOf, loadConfig, readApplicationModule, readRuntimeUpgrade } from '@zelkovajs/core';
+import { StartupError, ZelkovaError, checkApplication, exitCodeOf, loadConfig, readApplicationModule, readRuntimeUpgrade } from '@zelkovajs/core';
 import type { RuntimeUpgrade, ZelkovaModuleOptions } from '@zelkovajs/core';
 
 import { USAGE } from './commands.js';
@@ -13,6 +13,7 @@ import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
 import { DEV_DIR, compileProject, runDev } from './dev.js';
 import { keysCommand } from './keys.js';
+import { secretsCommand } from './secrets.js';
 import { applyMigrations, bootstrap, readMigrationStatus, withIdentity } from './store.js';
 
 export { COMMANDS, COMMAND_VARIABLES, USAGE } from './commands.js';
@@ -23,7 +24,7 @@ export { defaultContext } from './context.js';
 export type { CliContext } from './context.js';
 export { DEV_BUILD_DIR, DEV_DIR, DEV_KEY_FILE, DEV_OWNER, compileProject, devSetup, runDev } from './dev.js';
 export type { DevOptions, DevSetup } from './dev.js';
-export { KEYS_REWRAP_USAGE } from './keys.js';
+export { KEYS_RESET_USAGE, KEYS_REWRAP_USAGE } from './keys.js';
 
 /**
  * Runs one `zelkova` command. Returns the exit code: 0 for success, 1 for a failure
@@ -48,6 +49,8 @@ export async function main(argv: readonly string[], context: CliContext = defaul
         return await keysCommand(rest, context);
       case 'accounts':
         return await accounts(rest, context);
+      case 'secrets':
+        return await secretsCommand(rest, context);
       case undefined:
       case 'help':
       case '--help':
@@ -191,6 +194,7 @@ async function readUpgrade(context: CliContext, given: string | undefined): Prom
 
 async function accounts(args: readonly string[], context: CliContext): Promise<number> {
   const [sub, ...rest] = args;
+  if (sub === 'reset-factors') return resetFactors(rest, context);
   if (sub !== 'create-owner') throw usageError(`zelkova accounts does not know the command "${sub ?? ''}".`);
   const { values } = parse(rest, {
     email: { type: 'string' },
@@ -209,6 +213,33 @@ async function accounts(args: readonly string[], context: CliContext): Promise<n
   context.print(`Created the owner ${account.email ?? account.id}. The invitation URL is valid for 24 hours:`);
   context.print(inviteUrl);
   if (roles.length > 0) context.print(`The owner holds the roles: ${roles.join(', ')}.`);
+  return 0;
+}
+
+/**
+ * `zelkova accounts reset-factors`: the recovery of a person who lost each factor, also
+ * of a sole owner. It issues a new invitation for an active account and prints its URL.
+ * The acceptance deletes the passkeys and the TOTP factor of the account. The command
+ * does not read the application module.
+ * @throws {StartupError} with the exit code 2 for an unknown email or an account that is not active.
+ */
+async function resetFactors(args: readonly string[], context: CliContext): Promise<number> {
+  const { values } = parse(args, { email: { type: 'string' } });
+  if (values.email === undefined) throw usageError('zelkova accounts reset-factors needs --email.');
+  const { config, access } = await bootstrap(context);
+  const { account, inviteUrl } = await withIdentity(context, config, access, async (identity) => {
+    try {
+      return await identity.resetFactors(values.email!);
+    } catch (error) {
+      if (error instanceof ZelkovaError && error.code === 'not_found') {
+        throw new StartupError(2, [`No active account has the email ${values.email!}. The command changed nothing.`]);
+      }
+      throw error;
+    }
+  });
+  context.print(`Issued a new invitation for ${account.email ?? account.id}. The invitation URL is valid for 24 hours:`);
+  context.print(inviteUrl);
+  context.print('The acceptance deletes the passkeys and the TOTP factor of the account.');
   return 0;
 }
 

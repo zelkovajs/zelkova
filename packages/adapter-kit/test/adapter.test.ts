@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConversationalAdapter, ZelkovaCallError } from '@zelkovajs/adapter-kit';
-import type { IncomingEvent, KitOptions, OutboxItem } from '@zelkovajs/adapter-kit';
+import type { IncomingEvent, KitOptions, NoticeOutboxItem, OutgoingMessage, RunOutboxItem } from '@zelkovajs/adapter-kit';
 import { fakeZelkova } from '@zelkovajs/adapter-kit/testing';
 import type { FakeZelkova } from '@zelkovajs/adapter-kit/testing';
 
@@ -46,7 +46,7 @@ class TestAdapter extends ExampleAdapter {
   }
 }
 
-/** An adapter without sendRich. */
+/** An adapter without sendRich and without sendNotice. */
 class PlainAdapter extends ConversationalAdapter {
   sent: Array<{ thread: string; text: string }> = [];
   emit(event: IncomingEvent): void {
@@ -57,6 +57,31 @@ class PlainAdapter extends ConversationalAdapter {
     this.sent.push({ thread, text });
   }
 }
+
+/** An adapter with sendNotice. `failNotices` makes the first sends of a notice throw. */
+class NoticeAdapter extends PlainAdapter {
+  notices: Array<{ platformUser: string; message: OutgoingMessage }> = [];
+  failNotices = 0;
+  override async sendNotice(platformUser: string, message: OutgoingMessage): Promise<void> {
+    if (this.failNotices > 0) {
+      this.failNotices--;
+      throw new Error('user_not_found');
+    }
+    this.notices.push({ platformUser, message });
+  }
+  protected override delay(_ms: number, signal: AbortSignal): Promise<void> {
+    return super.delay(1, signal);
+  }
+}
+
+const notice = (id: string): NoticeOutboxItem => ({
+  id,
+  kind: 'notice',
+  account: 'acc_01',
+  platformUser: 'U7',
+  text: 'Log in to portal again.',
+  url: 'https://zelkova.test/connections/portal/login',
+});
 
 let zelkova: FakeZelkova;
 const running: Array<{ adapter: ConversationalAdapter; done: Promise<void> }> = [];
@@ -75,7 +100,7 @@ async function until(check: () => boolean): Promise<void> {
   expect(check()).toBe(true);
 }
 
-const item = (id: string, extra: Partial<OutboxItem> = {}): OutboxItem => ({
+const item = (id: string, extra: Partial<RunOutboxItem> = {}): RunOutboxItem => ({
   id,
   thread: 'C1',
   runId: 'run_01',
@@ -269,6 +294,39 @@ describe('the adapter kit', () => {
     expect(chat.posts).toHaveLength(1);
     chat.emit({ channel: 'C1', user: 'U1', text: 'late' });
     expect(zelkova.received()).toHaveLength(1);
+  });
+});
+
+describe('the notices', () => {
+  it('acceptance 44 of Browser connections: gives a notice item to sendNotice with the link, and acknowledges it', async () => {
+    const { adapter } = await setup((o) => new NoticeAdapter(o));
+    zelkova.push(notice('1'));
+    zelkova.push(item('2'));
+    await until(() => zelkova.acked().includes('2'));
+    expect(adapter.notices).toEqual([
+      { platformUser: 'U7', message: { text: 'Log in to portal again.', link: { label: 'Open the link', url: 'https://zelkova.test/connections/portal/login' } } },
+    ]);
+    // A notice goes to the person, not to a thread.
+    expect(adapter.sent).toEqual([{ thread: 'C1', text: 'Item 2' }]);
+  });
+
+  it('tries a failed notice again with the retry rule of a thread', async () => {
+    const { adapter } = await setup((o) => {
+      const made = new NoticeAdapter(o);
+      made.failNotices = 2;
+      return made;
+    });
+    zelkova.push(notice('1'));
+    await until(() => zelkova.acked().includes('1'));
+    expect(adapter.notices).toHaveLength(1);
+  });
+
+  it('an adapter without sendNotice does not ask for the notices, and gets the next item', async () => {
+    const { adapter } = await setup((o) => new PlainAdapter(o));
+    zelkova.push(notice('1'));
+    zelkova.push(item('2'));
+    await until(() => zelkova.acked().includes('2'));
+    expect(adapter.sent).toEqual([{ thread: 'C1', text: 'Item 2' }]);
   });
 });
 

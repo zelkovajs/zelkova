@@ -28,7 +28,7 @@ EOF
 
 sh .githooks/check-hooks
 
-CHECK_CMD="pnpm build && pnpm typecheck && pnpm docs:build"
+CHECK_CMD="node scripts/check-licences && pnpm build && pnpm typecheck && pnpm docs:build"
 
 if [ -z "$CHECK_CMD" ]; then
   echo "pre-push: WARNING: no check command is set in .githooks/pre-push." >&2
