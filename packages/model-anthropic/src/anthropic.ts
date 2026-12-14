@@ -33,7 +33,24 @@ export interface AnthropicConfig extends ModelConfig {
    * `open` replaces it with the value of the vendor. Default 200,000.
    */
   contextTokens?: number;
+  /**
+   * The effort of the model, sent as `output_config.effort`. If it is not set, the
+   * request has no effort, and the model uses its default effort.
+   */
+  effort?: AnthropicEffort;
+  /**
+   * The models that answer a request that the requested model refused. `'default'` lets
+   * the API choose the model from the category of the refusal. A list names the models in
+   * order. The adapter then sends the request with the beta `server-side-fallback-2026-07-01`.
+   */
+  fallbacks?: Anthropic.Beta.BetaFallbacksParam;
 }
+
+/** An effort level of the Messages API. */
+export type AnthropicEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** The beta of the server-side fallback. It accepts `'default'` and a list of models. */
+export const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 /** The context size before `open` reads the real value. It is the smallest size of a current model. */
 export const DEFAULT_CONTEXT_TOKENS = 200_000;
@@ -130,14 +147,15 @@ export class AnthropicModel implements ModelAdapter {
       throw new ZelkovaError('source_unavailable', `The Anthropic model "${this.config.model}" is not open.`);
     }
     if (ctx.signal.aborted) throw abortReason(ctx.signal);
-    const params = toParams(this.config.model, request, this.capabilities.structuredOutput);
-    let message: Anthropic.Message;
+    const { effort, fallbacks } = this.config;
+    const params = toParams(this.config.model, request, this.capabilities.structuredOutput, { effort, fallbacks });
+    const options = { signal: ctx.signal, timeout: SDK_TIMEOUT_MS, headers: { 'Idempotency-Key': ctx.idempotencyKey } };
+    let message: Anthropic.Message | Anthropic.Beta.BetaMessage;
     try {
-      message = await client.messages.create(params, {
-        signal: ctx.signal,
-        timeout: SDK_TIMEOUT_MS,
-        headers: { 'Idempotency-Key': ctx.idempotencyKey },
-      });
+      // Without `fallbacks`, the request goes to the stable endpoint and has no beta header.
+      message = fallbacks === undefined
+        ? await client.messages.create(params, options)
+        : await client.beta.messages.create({ ...(params as Anthropic.Beta.MessageCreateParamsNonStreaming), betas: [FALLBACK_BETA], fallbacks }, options);
     } catch (error) {
       throw mapError(error, ctx.signal);
     }
@@ -149,11 +167,16 @@ export class AnthropicModel implements ModelAdapter {
  * Builds the parameters of the Messages API. The SDK sends API version `2026-10-21`,
  * which refuses `temperature`, so the adapter does not send it.
  */
-export function toParams(model: string, request: ModelRequest, structuredOutput: boolean): Anthropic.MessageCreateParamsNonStreaming {
+export function toParams(
+  model: string,
+  request: ModelRequest,
+  structuredOutput: boolean,
+  options: Pick<AnthropicConfig, 'effort' | 'fallbacks'> = {},
+): Anthropic.MessageCreateParamsNonStreaming {
   const messages: Anthropic.MessageParam[] = [];
   for (const message of request.messages) {
     const role = message.role === 'assistant' ? 'assistant' : 'user';
-    const blocks = message.content.flatMap((part) => toBlocks(part, message.role));
+    const blocks = message.content.flatMap((part) => toBlocks(part, message.role, options.fallbacks !== undefined));
     const last = messages.at(-1);
     // The API alternates the roles. A tool message and a user message after it become one user message.
     if (last !== undefined && last.role === role) (last.content as Anthropic.ContentBlockParam[]).push(...blocks);
@@ -176,15 +199,17 @@ export function toParams(model: string, request: ModelRequest, structuredOutput:
   if (request.responseSchema !== undefined && structuredOutput) {
     params.output_config = { format: { type: 'json_schema', schema: stripMeta(request.responseSchema) } };
   }
+  if (options.effort !== undefined) params.output_config = { ...params.output_config, effort: options.effort };
   return params;
 }
 
 /**
  * Converts one part to the blocks of the Messages API. A `vendor` part of a different
- * vendor gives no block.
+ * vendor gives no block. A `fallback` block gives no block when the request has no
+ * `fallbacks`, because only the beta endpoint accepts it.
  * @throws {ZelkovaError} `invalid_input` if the part cannot be in a message of this role.
  */
-function toBlocks(part: ContentPart, role: Message['role']): Anthropic.ContentBlockParam[] {
+function toBlocks(part: ContentPart, role: Message['role'], beta: boolean): Anthropic.ContentBlockParam[] {
   switch (part.type) {
     case 'text':
       if (role === 'tool') break;
@@ -198,6 +223,12 @@ function toBlocks(part: ContentPart, role: Message['role']): Anthropic.ContentBl
     case 'vendor':
       if (part.vendor !== VENDOR) return [];
       if (role !== 'assistant') break;
+      if (isFallbackBlock(part.data)) {
+        if (!beta) return [];
+        const { from, to } = part.data;
+        // The API reads the place of the block in the message, so the block goes back in its place.
+        return [{ type: 'fallback', from: { model: from.model }, to: { model: to.model } } as unknown as Anthropic.ContentBlockParam];
+      }
       return [toThinkingBlock(part.data)];
   }
   throw new ZelkovaError('invalid_input', `A ${role} message cannot hold the content part "${part.type}".`);
@@ -218,6 +249,12 @@ function toThinkingBlock(data: unknown): Anthropic.ThinkingBlockParam | Anthropi
   throw new ZelkovaError('invalid_input', 'A vendor part of the vendor "anthropic" holds no thinking block.');
 }
 
+/** Tells if a `vendor` part holds a `fallback` block that `toResponse` wrote. */
+function isFallbackBlock(data: unknown): data is { type: 'fallback'; from: { model: string }; to: { model: string } } {
+  const block = data as { type?: unknown; from?: { model?: unknown }; to?: { model?: unknown } } | null;
+  return block?.type === 'fallback' && typeof block.from?.model === 'string' && typeof block.to?.model === 'string';
+}
+
 /** Removes the `$schema` key that zod writes. The API reads only the schema itself. */
 function stripMeta(schema: object): Record<string, unknown> {
   const { $schema: _omit, ...rest } = schema as Record<string, unknown>;
@@ -225,8 +262,12 @@ function stripMeta(schema: object): Record<string, unknown> {
   return rest;
 }
 
-/** Converts a reply of the Messages API to a `ModelResponse`. */
-export function toResponse(message: Anthropic.Message): ModelResponse {
+/**
+ * Converts a reply of the Messages API to a `ModelResponse`. A reply of a fallback model
+ * has a `fallback` block at each change of the model. The adapter keeps each such block
+ * as a `vendor` part in its place.
+ */
+export function toResponse(message: Anthropic.Message | Anthropic.Beta.BetaMessage): ModelResponse {
   if (message.stop_reason === 'refusal') {
     throw new ZelkovaError('non_retryable', 'The model refused the request.', {
       reason: 'model_refused',
@@ -234,7 +275,11 @@ export function toResponse(message: Anthropic.Message): ModelResponse {
     });
   }
   const content: ContentPart[] = [];
-  for (const block of message.content) {
+  // The API refuses a thinking block or a tool call of a model that refused. So the adapter
+  // drops each one before the last `fallback` block.
+  const lastFallback = message.content.findLastIndex((block) => block.type === 'fallback');
+  for (const [index, block] of message.content.entries()) {
+    if (index < lastFallback && (block.type === 'thinking' || block.type === 'redacted_thinking' || block.type === 'tool_use')) continue;
     switch (block.type) {
       case 'text':
         content.push({ type: 'text', text: block.text });
@@ -248,6 +293,9 @@ export function toResponse(message: Anthropic.Message): ModelResponse {
         break;
       case 'redacted_thinking':
         content.push({ type: 'vendor', vendor: VENDOR, data: { type: 'redacted_thinking', data: block.data } });
+        break;
+      case 'fallback':
+        content.push({ type: 'vendor', vendor: VENDOR, data: { type: 'fallback', from: { model: block.from.model }, to: { model: block.to.model } } });
         break;
       default:
         // The adapter offers no server tool, so the other blocks of the vendor do not occur.
@@ -268,7 +316,7 @@ export function toResponse(message: Anthropic.Message): ModelResponse {
   };
 }
 
-function toStopReason(reason: Anthropic.StopReason | null): ModelResponse['stopReason'] {
+function toStopReason(reason: Anthropic.StopReason | Anthropic.Beta.BetaStopReason | null): ModelResponse['stopReason'] {
   switch (reason) {
     case 'tool_use':
       return 'tool_calls';

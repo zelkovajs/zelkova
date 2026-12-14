@@ -18,6 +18,13 @@ RUN npm install --no-fund --no-audit --omit=dev playwright-core@1.65.1
 RUN mkdir -p /etc/opt/chrome_for_testing/policies/managed \
   && printf '{"WebRtcIPHandling":"disable_non_proxied_udp"}\n' > /etc/opt/chrome_for_testing/policies/managed/zelkova.json
 
+# The wrapper starts Chromium with one more `--disable-features` switch (#751).
+# chrome-wrapper.sh states why.
+COPY chrome-wrapper.sh ./
+RUN chrome="$(node -p "require('playwright-core').chromium.executablePath()")" \
+  && mv "$chrome" "$chrome.real" \
+  && install -m 0755 chrome-wrapper.sh "$chrome"
+
 COPY worker.mjs ./
 USER pwuser
 ENV NODE_ENV=production

@@ -25,6 +25,32 @@ module. The configuration has these fields:
 | `price` | Optional. The price in USD per million input, output and cached input tokens |
 | `baseUrl` | Optional. The base URL of the API, for a proxy or a test fake |
 | `contextTokens` | Optional. The context size before `open` reads it from the vendor |
+| `effort` | Optional. The effort of the model: `low`, `medium`, `high`, `xhigh` or `max`. The adapter sends it as `output_config.effort` |
+| `fallbacks` | Optional. The fallback models for a refusal: `'default'`, or a list such as `[{ model: 'claude-opus-4-8' }]` |
+
+If you do not set `effort`, the request has no effort, and the model uses its default
+effort. The default differs between models. For example, Claude Opus 5.5 uses
+`medium`.
+
+## Refusal fallback
+
+The model can refuse a request with the stop reason `refusal`. Without `fallbacks`,
+the call then fails with `non_retryable`, reason `model_refused`.
+
+With `fallbacks`, the adapter sends the request with the beta header
+`server-side-fallback-2026-07-01`. If the requested model refuses, the API sends the
+same request to a fallback model in the same call. The adapter then returns the reply
+of the fallback model. With `'default'`, the API chooses the fallback model from the
+category of the refusal. If each model refuses, the call fails with `model_refused`.
+
+The Anthropic API is the only provider of this beta. Do not set `fallbacks` for a proxy
+that does not support it.
+
+The reply of a fallback model holds a `fallback` block. The adapter keeps the block in
+a `vendor` part, in its place, and sends it back in the tool loop. The API reads the
+place of the block to check the thinking blocks of the turn. The usage of the call is
+the usage of the model that answered. The LLM provider calculates the cost with the
+`price` of the configuration, not with the price of the fallback model.
 
 ## Support
 
