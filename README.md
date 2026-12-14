@@ -93,6 +93,8 @@ All the packages share one version.
 | [`@zelkovajs/adapter-postgres`](packages/adapter-postgres) | The PostgreSQL database adapter: named, reviewed SQL statements |
 | [`@zelkovajs/adapter-http`](packages/adapter-http) | The HTTP API database adapter: named, reviewed requests to a REST API |
 | [`@zelkovajs/adapter-gdrive`](packages/adapter-gdrive) | The Google Drive storage adapter: files in a shared drive |
+| [`@zelkovajs/adapter-browser`](packages/adapter-browser) | The browser adapter: a workflow step that runs a website in the browser worker, and the image of that worker |
+| [`@zelkovajs/adapter-slack`](packages/adapter-slack) | The Slack chat service adapter: the service that connects a Slack workspace to an instance |
 | [`@zelkovajs/model-anthropic`](packages/model-anthropic) | The Anthropic model adapter |
 | [`@zelkovajs/model-openai`](packages/model-openai) | The OpenAI-compatible model adapter: OpenAI, Ollama, vLLM and other runtimes that copy the API |
 | [`@zelkovajs/key-gcp-kms`](packages/key-gcp-kms) | The Google Cloud KMS key provider: it keeps the master key in a Cloud KMS key |
