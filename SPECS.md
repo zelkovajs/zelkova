@@ -5034,6 +5034,8 @@ export const crmQueries = {
 `open` of each model adapter ends within 30 seconds. After that time, it fails with `source_unavailable` and the reason `timeout` (section LLM provider, part 4).
 A `408` reply is `source_unavailable` with `request_timeout`. The OpenAI-compatible adapter has more settings, and its part below states them. A refusal of the model is `non_retryable` with `model_refused`. A reply that a content filter stopped is `non_retryable` with `content_filtered`. A `temperature` that the model refuses is `invalid_input`. `usage.inputTokens` excludes the cached input tokens, which go in `cachedInputTokens`.
 
+The Anthropic adapter also takes `effort` and `fallbacks` (#750). It sends `effort` as `output_config.effort`. It sends `fallbacks` with the beta `server-side-fallback-2026-07-01`. Without the two fields, its request does not change. If a fallback model rescues a refusal, the call returns the reply of the fallback model. The adapter keeps each `fallback` block in a `vendor` part, in its place.
+
 **OpenAI-compatible (milestone 5).** One adapter serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. Decision record 0007 states the trial and its manual run against OpenAI, Ollama and vLLM.
 
 ```ts

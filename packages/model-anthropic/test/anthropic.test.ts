@@ -7,7 +7,8 @@ import { modelAdapterConformance } from '@zelkovajs/core/testing';
 import { APIError } from '@anthropic-ai/sdk';
 import type Anthropic from '@anthropic-ai/sdk';
 
-import { AnthropicModel, DEFAULT_CONTEXT_TOKENS, mapError, retryAfterMs, toParams, toResponse } from '../src/index.js';
+import { AnthropicModel, DEFAULT_CONTEXT_TOKENS, FALLBACK_BETA, mapError, retryAfterMs, toParams, toResponse } from '../src/index.js';
+import type { AnthropicConfig } from '../src/index.js';
 import { OPEN_TIMEOUT_MS } from '../src/anthropic.js';
 import { startFakeAnthropic } from './support/fake-anthropic.js';
 import type { FakeAnthropic } from './support/fake-anthropic.js';
@@ -270,6 +271,153 @@ describe('the Anthropic adapter', () => {
     const error = mapError(reply, undefined);
     expect(error.code).toBe('source_unavailable');
     expect(error.details?.reason).toBe('request_timeout');
+  });
+});
+
+describe('issue 750: the effort and the refusal fallback', () => {
+  const ctx = () => ({ signal: new AbortController().signal, idempotencyKey: 'k' });
+  const ask = { system: 'Be brief.', messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Hi' }] }], maxOutputTokens: 64 };
+  const opened = async (config: Partial<AnthropicConfig> = {}) => {
+    fake.reset();
+    const adapter = new AnthropicModel({ model: MODEL, baseUrl: fake.baseUrl, ...config });
+    await adapter.open(fake.credential);
+    return adapter;
+  };
+
+  it('sends the same body and headers as before when the configuration has no effort and no fallbacks', async () => {
+    const adapter = await opened();
+    fake.reply({ kind: 'text', text: 'Hi' });
+    await adapter.complete({
+      ...ask,
+      tools: [{ name: 'lookup', description: 'Looks up.', inputSchema: { type: 'object' } }],
+      responseSchema: { type: 'object', additionalProperties: false },
+    }, ctx());
+    // The body that version 0.9.0 sent for this request, byte for byte.
+    expect(fake.rawBodies()[0]).toBe(
+      '{"model":"claude-sonnet-5-5","max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]}],"system":"Be brief.",'
+      + '"tools":[{"name":"lookup","description":"Looks up.","input_schema":{"type":"object"}}],'
+      + '"output_config":{"format":{"type":"json_schema","schema":{"type":"object","additionalProperties":false}}}}',
+    );
+    const headers = fake.headers()[0]!;
+    // The header names that version 0.9.0 sent. The request has no `anthropic-beta` header.
+    expect(Object.keys(headers).sort()).toEqual([
+      'accept', 'accept-encoding', 'accept-language', 'anthropic-version', 'authorization', 'connection', 'content-length',
+      'content-type', 'host', 'idempotency-key', 'sec-fetch-mode', 'user-agent', 'x-stainless-arch', 'x-stainless-lang',
+      'x-stainless-os', 'x-stainless-package-version', 'x-stainless-retry-count', 'x-stainless-runtime',
+      'x-stainless-runtime-version', 'x-stainless-timeout',
+    ]);
+    expect(headers['anthropic-version']).toBe('2026-10-21');
+    await adapter.close();
+  });
+
+  it('sends the effort as output_config.effort, next to the format of the schema', async () => {
+    const adapter = await opened({ effort: 'high' });
+    fake.reply({ kind: 'text', text: 'Hi' });
+    fake.reply({ kind: 'text', text: '{}' });
+    await adapter.complete(ask, ctx());
+    await adapter.complete({ ...ask, responseSchema: { type: 'object' } }, ctx());
+    expect(fake.bodies()[0]?.output_config).toEqual({ effort: 'high' });
+    expect(fake.bodies()[1]?.output_config).toEqual({ format: { type: 'json_schema', schema: { type: 'object' } }, effort: 'high' });
+    expect(fake.headers()[0]?.['anthropic-beta']).toBeUndefined();
+    await adapter.close();
+  });
+
+  it('sends the fallbacks with the beta header server-side-fallback-2026-07-01', async () => {
+    for (const fallbacks of ['default', [{ model: 'claude-opus-4-8' }]] as const) {
+      const adapter = await opened({ fallbacks: fallbacks as AnthropicConfig['fallbacks'] });
+      fake.reply({ kind: 'text', text: 'Hi' });
+      await adapter.complete(ask, ctx());
+      expect(fake.headers()[0]?.['anthropic-beta']).toBe(FALLBACK_BETA);
+      expect(fake.bodies()[0]?.fallbacks).toEqual(fallbacks);
+      expect(fake.bodies()[0]).not.toHaveProperty('betas');
+      await adapter.close();
+    }
+    expect(FALLBACK_BETA).toBe('server-side-fallback-2026-07-01');
+  });
+
+  const rescued = (content: Record<string, unknown>[], stopReason = 'end_turn') => ({
+    id: 'msg_fake', type: 'message', role: 'assistant', model: 'claude-opus-4-8', content,
+    stop_reason: stopReason, stop_sequence: null, stop_details: null,
+    usage: {
+      input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+      iterations: [
+        { type: 'message', input_tokens: 12, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+        { type: 'fallback_message', model: 'claude-opus-4-8', input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      ],
+    },
+  });
+  const fallbackBlock = { type: 'fallback', from: { model: MODEL }, to: { model: 'claude-opus-4-8' }, trigger: { type: 'refusal', category: 'cyber' } };
+
+  it('returns the reply of the fallback model when the fallback rescues a refusal, and sends the fallback block back in its place', async () => {
+    const adapter = await opened({ fallbacks: 'default' });
+    fake.replyMessage(rescued([
+      fallbackBlock,
+      { type: 'thinking', thinking: '', signature: 'sig_fallback' },
+      { type: 'tool_use', id: 'toolu_1', name: 'lookup', input: {}, caller: { type: 'direct' } },
+    ], 'tool_use'));
+    const tools = [{ name: 'lookup', description: 'Looks up.', inputSchema: { type: 'object' } }];
+    const first = await adapter.complete({ ...ask, tools }, ctx());
+    expect(first).toEqual({
+      content: [
+        { type: 'vendor', vendor: 'anthropic', data: { type: 'fallback', from: { model: MODEL }, to: { model: 'claude-opus-4-8' } } },
+        { type: 'vendor', vendor: 'anthropic', data: { type: 'thinking', thinking: '', signature: 'sig_fallback' } },
+        { type: 'tool_call', id: 'toolu_1', name: 'lookup', input: {} },
+      ],
+      stopReason: 'tool_calls',
+      usage: { inputTokens: 12, outputTokens: 3, cachedInputTokens: 0 },
+    });
+
+    fake.replyMessage(rescued([{ type: 'text', text: 'Found.', citations: null }]));
+    const second = await adapter.complete({
+      ...ask,
+      tools,
+      messages: [
+        ...ask.messages,
+        { role: 'assistant', content: first.content },
+        { role: 'tool', content: [{ type: 'tool_result', callId: 'toolu_1', content: '{}', isError: false }] },
+      ],
+    }, ctx());
+    expect(second.content).toEqual([{ type: 'text', text: 'Found.' }]);
+    expect((fake.bodies()[1]?.messages as unknown[])[1]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'fallback', from: { model: MODEL }, to: { model: 'claude-opus-4-8' } },
+        { type: 'thinking', thinking: '', signature: 'sig_fallback' },
+        { type: 'tool_use', id: 'toolu_1', name: 'lookup', input: {} },
+      ],
+    });
+    await adapter.close();
+  });
+
+  it('maps a refusal of the whole fallback chain to non_retryable with model_refused', async () => {
+    const adapter = await opened({ fallbacks: 'default' });
+    fake.replyMessage({ ...rescued([fallbackBlock], 'refusal'), stop_details: { type: 'refusal', category: 'cyber', explanation: null } });
+    await expect(adapter.complete(ask, ctx())).rejects.toMatchObject({ code: 'non_retryable', details: { reason: 'model_refused', category: 'cyber' } });
+    await adapter.close();
+  });
+
+  it('drops each thinking block and tool call before the last fallback block, and keeps the text', () => {
+    const response = toResponse(rescued([
+      { type: 'text', text: 'Part ', citations: null },
+      { type: 'thinking', thinking: '', signature: 'sig_declined' },
+      { type: 'tool_use', id: 'toolu_0', name: 'lookup', input: {}, caller: { type: 'direct' } },
+      fallbackBlock,
+      { type: 'text', text: 'whole.', citations: null },
+    ]) as unknown as Anthropic.Beta.BetaMessage);
+    expect(response.content).toEqual([
+      { type: 'text', text: 'Part ' },
+      { type: 'vendor', vendor: 'anthropic', data: { type: 'fallback', from: { model: MODEL }, to: { model: 'claude-opus-4-8' } } },
+      { type: 'text', text: 'whole.' },
+    ]);
+  });
+
+  it('drops a fallback part from a request without fallbacks, because only the beta endpoint accepts it', () => {
+    const fallback = { type: 'vendor' as const, vendor: 'anthropic', data: { type: 'fallback', from: { model: MODEL }, to: { model: 'claude-opus-4-8' } } };
+    const request = { system: '', messages: [{ role: 'assistant' as const, content: [fallback, { type: 'text' as const, text: 'Hi' }] }], maxOutputTokens: 10 };
+    expect(toParams(MODEL, request, true).messages).toEqual([{ role: 'assistant', content: [{ type: 'text', text: 'Hi' }] }]);
+    expect(toParams(MODEL, request, true, { fallbacks: 'default' }).messages).toEqual([
+      { role: 'assistant', content: [{ type: 'fallback', from: { model: MODEL }, to: { model: 'claude-opus-4-8' } }, { type: 'text', text: 'Hi' }] },
+    ]);
   });
 });
 
