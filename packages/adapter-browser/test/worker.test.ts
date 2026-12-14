@@ -395,12 +395,22 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
   it('runs Chromium without its sandbox, and says so, in a container without the seccomp profile (#765)', async () => {
     const plain = `${name}-plain`;
     try {
-      await run('docker', ['run', '-d', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', image], {
+      await run('docker', ['run', '-d', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', image], {
         env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret },
       });
       expect((await waitForHealth(plain, 'healthy', 90_000)).Status).toBe('healthy');
       const { stdout } = await run('docker', ['logs', plain]);
       expect(stdout).toContain('Chromium runs without its sandbox');
+      // Chromium still starts, with `--no-sandbox`.
+      const { stdout: address } = await run('docker', ['port', plain, '3000/tcp']);
+      const browser = await connect(`ws://${address.trim().split('\n')[0]}/`, secret);
+      try {
+        const page = await browser.newPage();
+        await page.goto('chrome://version');
+        expect(await page.textContent('#command_line')).toContain('--no-sandbox');
+      } finally {
+        await browser.close();
+      }
     } finally {
       await run('docker', ['rm', '-f', plain]).catch(() => {});
     }

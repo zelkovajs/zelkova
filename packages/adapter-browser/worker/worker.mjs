@@ -34,10 +34,12 @@ const host = process.env.ZELKOVA_WORKER_HOST || '0.0.0.0';
 const port = Number(process.env.ZELKOVA_WORKER_PORT || 3000);
 const proxyPort = Number(process.env.ZELKOVA_WORKER_PROXY_PORT || 3128);
 const serverPort = Number(process.env.ZELKOVA_WORKER_SERVER_PORT || 3001);
-// The user IDs of the Dockerfile.
+// The user IDs of the Dockerfile. Only the worker of the image changes its user. A
+// local worker, also one that runs as root, keeps its user.
 const BROWSER_USER = { uid: 1001, gid: 1001, home: '/home/pwuser' };
 const GATE_USER = { uid: 1002, gid: 1002 };
-const asRoot = process.getuid?.() === 0;
+const inImage = import.meta.url === 'file:///opt/zelkova-worker/worker.mjs';
+const asRoot = inImage && process.getuid?.() === 0;
 
 // The gate sets these launch options for each browser. `channel: 'chromium'` starts the
 // full Chromium in its new headless mode. That build reads the policy file of the
@@ -258,5 +260,5 @@ await listen(proxy, proxyPort, '127.0.0.1');
 await listen(gate, port, host);
 // This line comes after the listen. A local worker that starts again can take each new
 // line as its ready line.
-if (!asRoot) log('The worker does not start as root, so Chromium runs as the user of the gate and without its sandbox.');
+if (inImage && !asRoot) log('The worker does not start as root, so Chromium runs as the user of the gate and without its sandbox.');
 log(`The browser worker is ready on ${host}:${port}.`);
