@@ -91,9 +91,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # The image supports linux/amd64 and linux/arm64. The Pack job tests it on amd64.
+  # This job builds it on an arm64 runner and runs the same image tests (#772). It packs
+  # and stages nothing.
+  worker-image-arm64:
+    name: Test the browser worker image on arm64
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Test the browser worker image
+        env:
+          ZELKOVA_TEST_DOCKER: '1'
+        run: pnpm exec vitest run packages/adapter-browser/test/worker.test.ts -t 'the worker image'
+
   stage:
     name: Stage on npm
-    needs: pack
+    needs: [pack, worker-image-arm64]
     # Each package must exist on npm, with a trusted publisher for this workflow,
     # before this job can stage it. Set the repository variable
     # NPM_TRUSTED_PUBLISHING to `true` after the first publish. Without it, the
