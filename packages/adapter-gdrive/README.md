@@ -41,7 +41,8 @@ it the JSON file of an OAuth client of the type "Desktop app":
     npx @zelkovajs/adapter-gdrive login --client client-secret.json > gdrive-secret.json
 
 The command prints a URL. Open the URL in a browser, sign in, and allow the access.
-Then store the content of `gdrive-secret.json` as the secret of the connection. On a
+Then store the content of `gdrive-secret.json` as the secret of the connection.
+Then delete `gdrive-secret.json` and `client-secret.json` from your computer. On a
 remote computer, add `--manual`.
 
 The page "File contexts" of the Zelkova documentation states the setup and the rules
