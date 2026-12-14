@@ -334,6 +334,7 @@ export const en = {
   'logs.column.details': 'Details',
   'logs.details': 'Details of {id}',
   'logs.show': 'Show',
+  'logs.servedBy': 'Answered by the fallback model {model}',
 
   'people.title': 'People',
   'people.invite': 'Invite a person',

@@ -244,6 +244,8 @@ flowchart LR
 - A call row holds the run, the sub-step path of the turn, the account, the workflow, the model, the tokens, the cost and the duration. It never holds a prompt or a reply.
 - A chat call row has the purpose "chat" and no run, step or workflow. It adds only to the account total.
 - The cost comes from the price of the model. A model without a price costs 0, and the provider still records its tokens.
+- If a fallback model of the vendor answered, the adapter reports each attempt. The provider adds the tokens of all attempts. It prices a refused attempt with the price of the model, and a fallback attempt with the fallback price of its model. If no fallback price exists, the provider uses the price of the model and marks the cost as an estimate.
+- The call row, the model call entry and the metrics then name the fallback model that answered.
 - A failed vendor call also gets a call row, with its error code. It has no tokens and no cost, so it adds nothing to the totals.
 - A replay of a saved turn calls no vendor, so it records nothing. Thus a tool loop records each turn once.
 - If the instance stops after the record and before the save, the turn runs again and records again. This is correct, because the vendor got two calls.

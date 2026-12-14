@@ -787,7 +787,9 @@ The page has these filters. Click **Apply** to use them, and **Clear** to remove
 | Before | the entries before this time |
 
 Click **Show** on an entry to see its details. The details hold `meta`, and the data of
-the entry when you may see it. The data of a run goes only to the person who started
+the entry when you may see it. If a fallback model answered a model call, the Name
+column names that model. Then `meta` holds `servedBy`, and `costEstimated: true` if
+the model had no price. The data of a run goes only to the person who started
 the run and to an administrator with `zelkova:runs-all`.
 
 The page reads `GET /v1/admin/logs`. A script with the same session can send the same

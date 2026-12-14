@@ -364,7 +364,16 @@ describe('issue 750: the effort and the refusal fallback', () => {
         { type: 'tool_call', id: 'toolu_1', name: 'lookup', input: {} },
       ],
       stopReason: 'tool_calls',
-      usage: { inputTokens: 12, outputTokens: 3, cachedInputTokens: 0 },
+      usage: {
+        inputTokens: 12,
+        outputTokens: 3,
+        cachedInputTokens: 0,
+        servedBy: 'claude-opus-4-8',
+        attempts: [
+          { fallback: false, inputTokens: 12, outputTokens: 0, cachedInputTokens: 0 },
+          { model: 'claude-opus-4-8', fallback: true, inputTokens: 12, outputTokens: 3, cachedInputTokens: 0 },
+        ],
+      },
     });
 
     fake.replyMessage(rescued([{ type: 'text', text: 'Found.', citations: null }]));
@@ -409,6 +418,63 @@ describe('issue 750: the effort and the refusal fallback', () => {
       { type: 'vendor', vendor: 'anthropic', data: { type: 'fallback', from: { model: MODEL }, to: { model: 'claude-opus-4-8' } } },
       { type: 'text', text: 'whole.' },
     ]);
+  });
+
+  it('issue 752: names the fallback model of a later turn that stays on it, and counts each attempt with its cache tokens', () => {
+    // A sticky turn: the API sends the request straight to the fallback model, so the reply has no fallback block.
+    const sticky = toResponse({
+      ...rescued([{ type: 'text', text: 'Again.', citations: null }]),
+      usage: {
+        input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 40, cache_creation_input_tokens: 7,
+        iterations: [
+          { type: 'fallback_message', model: 'claude-opus-4-8', input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 40, cache_creation_input_tokens: 7 },
+        ],
+      },
+    } as unknown as Anthropic.Beta.BetaMessage);
+    expect(sticky.usage).toEqual({
+      inputTokens: 12,
+      outputTokens: 2,
+      cachedInputTokens: 40,
+      servedBy: 'claude-opus-4-8',
+      attempts: [{ model: 'claude-opus-4-8', fallback: true, inputTokens: 12, outputTokens: 2, cachedInputTokens: 40 }],
+    });
+  });
+
+  it('issue 752: marks an attempt of a fallback model that refused as a fallback attempt', () => {
+    const chain = toResponse({
+      ...rescued([
+        { type: 'fallback', from: { model: MODEL }, to: { model: 'claude-opus-5' } },
+        { type: 'fallback', from: { model: 'claude-opus-5' }, to: { model: 'claude-opus-4-8' } },
+        { type: 'text', text: 'Done.', citations: null },
+      ]),
+      usage: {
+        input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+        iterations: [
+          { type: 'message', model: MODEL, input_tokens: 12, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          { type: 'message', model: 'claude-opus-5', input_tokens: 12, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          { type: 'fallback_message', model: 'claude-opus-4-8', input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+        ],
+      },
+    } as unknown as Anthropic.Beta.BetaMessage);
+    expect(chain.usage.attempts?.map((attempt) => [attempt.model, attempt.fallback])).toEqual([
+      [MODEL, false],
+      ['claude-opus-5', true],
+      ['claude-opus-4-8', true],
+    ]);
+  });
+
+  it('issue 752: gives no servedBy and no attempts for a reply that the requested model answered', async () => {
+    const adapter = await opened({ fallbacks: 'default' });
+    fake.replyMessage({
+      ...rescued([{ type: 'text', text: 'Hi', citations: null }]),
+      model: MODEL,
+      usage: {
+        input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+        iterations: [{ type: 'message', model: MODEL, input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }],
+      },
+    });
+    expect((await adapter.complete(ask, ctx())).usage).toEqual({ inputTokens: 12, outputTokens: 3, cachedInputTokens: 0 });
+    await adapter.close();
   });
 
   it('drops a fallback part from a request without fallbacks, because only the beta endpoint accepts it', () => {

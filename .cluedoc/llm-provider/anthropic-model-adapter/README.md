@@ -94,6 +94,14 @@ If the configuration has fallback models, the adapter sends the request to the b
 
 The reply then holds a `fallback` block at each change of the model. The adapter keeps it in a vendor part, in its place. The API reads that place to check the thinking blocks of the turn. The adapter drops each thinking block and each tool use before the last `fallback` block, because the API refuses them in the next request. A request without fallback models drops a `fallback` part, because only the beta endpoint accepts it.
 
+The API bills each attempt at the price of the model that made it. So the adapter reports the usage of a fallback reply in more detail:
+
+- The model that answered comes from the top-level model of the reply.
+- Each entry of the iterations in the usage becomes one attempt with its tokens.
+- An attempt is a fallback attempt if its entry is the fallback message, or if a `fallback` block names its model.
+
+A later turn that stays on the fallback model has a fallback message entry but no `fallback` block, so it counts too. A reply without a fallback message entry gives no model and no attempts. Thus its usage does not change.
+
 If each model of the chain refuses, the call fails as "model refused". The token counts are those of the model that answered.
 
 ### Tools and thinking blocks

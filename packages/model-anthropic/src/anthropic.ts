@@ -8,9 +8,11 @@ import type {
   ContentPart,
   Message,
   ModelAdapter,
+  ModelAttempt,
   ModelConfig,
   ModelRequest,
   ModelResponse,
+  ModelUsage,
 } from '@zelkovajs/adapter-kit/contracts';
 
 // SPECS.md, section "Shipped adapters", part "Model adapters", states the rules of this
@@ -302,18 +304,47 @@ export function toResponse(message: Anthropic.Message | Anthropic.Beta.BetaMessa
         break;
     }
   }
-  const usage = message.usage;
   return {
     content,
     stopReason: toStopReason(message.stop_reason),
-    usage: {
-      // `input_tokens` excludes the tokens that the cache wrote or read. The cache write
-      // costs about the input price, so the adapter counts it as input.
-      inputTokens: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0),
-      outputTokens: usage.output_tokens,
-      cachedInputTokens: usage.cache_read_input_tokens ?? 0,
-    },
+    usage: { ...tokensOf(message.usage), ...fallbackUsage(message) },
   };
+}
+
+/** The tokens of a usage object or of one entry of `usage.iterations`. */
+function tokensOf(usage: { input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }): ModelAttempt {
+  return {
+    // `input_tokens` excludes the tokens that the cache wrote or read. The cache write
+    // costs about the input price, so the adapter counts it as input.
+    inputTokens: usage.input_tokens + (usage.cache_creation_input_tokens ?? 0),
+    outputTokens: usage.output_tokens,
+    cachedInputTokens: usage.cache_read_input_tokens ?? 0,
+  };
+}
+
+/**
+ * `servedBy` and `attempts` of a reply that a fallback model answered (#752). A
+ * `fallback_message` entry in `usage.iterations` shows such a reply. A later turn that
+ * stays on the fallback model has the entry too, but no `fallback` block. The top-level
+ * `usage` covers only the attempt that answered, so the adapter reports each entry. A
+ * reply without the entry gives no field, so its usage does not change.
+ */
+function fallbackUsage(message: Anthropic.Message | Anthropic.Beta.BetaMessage): Pick<ModelUsage, 'servedBy' | 'attempts'> {
+  const iterations = (message.usage as Anthropic.Beta.BetaUsage).iterations ?? [];
+  if (!iterations.some((entry) => entry.type === 'fallback_message')) return {};
+  // The fallback models: each model that the API switched to, and each model of a `fallback_message` entry.
+  const fallbackModels = new Set<string>();
+  for (const block of message.content) if (block.type === 'fallback') fallbackModels.add(block.to.model);
+  for (const entry of iterations) if (entry.type === 'fallback_message') fallbackModels.add(entry.model);
+  const attempts = iterations.map((entry): ModelAttempt => {
+    const model = 'model' in entry && typeof entry.model === 'string' ? entry.model : undefined;
+    return {
+      ...(model !== undefined ? { model } : {}),
+      fallback: entry.type === 'fallback_message' || (model !== undefined && fallbackModels.has(model)),
+      ...tokensOf(entry),
+    };
+  });
+  return { servedBy: message.model, attempts };
 }
 
 function toStopReason(reason: Anthropic.StopReason | Anthropic.Beta.BetaStopReason | null): ModelResponse['stopReason'] {

@@ -327,6 +327,11 @@ The cost comes from the `price` of the model in the application module. A model
 without a price costs 0, and the instance still records its tokens. Neither table
 holds the instructions, the input or the reply of a model.
 
+If a fallback model answered a call, the `model_calls` row holds its model ID in
+`served_by`. If `fallbackPrices` has no price for that model, the cost uses `price`,
+and `cost_estimated` is `true`. [Model budgets and usage](../concepts/model-budgets.md)
+explains `fallbackPrices`.
+
 The retention job deletes a `model_calls` row 13 months after the call. It deletes a
 `model_spend` row 13 months after its last change. The budget check reads the totals,
 and the usage report reads `model_calls`. [Model budgets and usage](../concepts/model-budgets.md)

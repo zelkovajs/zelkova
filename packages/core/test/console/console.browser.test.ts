@@ -820,9 +820,15 @@ describe('console in the browser', () => {
     // The largest log IDs, so these entries come first. The other tests write more entries.
     const adminEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZB';
     const requestEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZA';
+    const modelEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZZ9';
     await instance.pg.query(
       `insert into logs (id, at, kind, account_id, outcome, meta) values ($1, now(), 'admin', $2, 'ok', $3), ($4, now(), 'request', $2, 'ok', null)`,
       [adminEntry, instance.alice.id, JSON.stringify({ action: 'keys.rewrap' }), requestEntry],
+    );
+    // A model call that a fallback model answered (#752).
+    await instance.pg.query(
+      `insert into logs (id, at, kind, account_id, name, outcome, meta) values ($1, now(), 'model.call', $2, 'default', 'ok', $3)`,
+      [modelEntry, instance.alice.id, JSON.stringify({ call: 'draft', servedBy: 'claude-opus-4-8', costEstimated: true })],
     );
 
     const { page, problems } = await signedIn(instance.alice);
@@ -834,6 +840,8 @@ describe('console in the browser', () => {
     await adminRow.waitFor();
     await adminRow.getByText('Show').click();
     expect(await adminRow.getByLabel(`Details of ${adminEntry}`).textContent()).toContain('keys.rewrap');
+    const modelRow = page.locator(`[data-log-id="${modelEntry}"]`);
+    expect(await modelRow.locator('td:nth-child(6)').textContent()).toBe('defaultAnswered by the fallback model claude-opus-4-8');
 
     await page.getByLabel('Kind', { exact: true }).selectOption('request');
     await page.getByRole('button', { name: 'Apply' }).click();
