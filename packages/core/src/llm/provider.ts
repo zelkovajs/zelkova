@@ -971,18 +971,19 @@ export interface CallCost {
  * The tokens and the cost of one adapter call (#752). If the usage has `attempts`, each
  * attempt counts. An attempt of the requested model has `price`. A fallback attempt has
  * the price of its model in `fallbackPrices`. Without that price, it has `price`, and the
- * cost is an estimate.
+ * cost is an estimate. A model without `price` costs 0, so `fallbackPrices` then has no effect.
  */
 export function callCostOf(usage: ModelResponse['usage'], config: Pick<ModelConfig, 'price' | 'fallbackPrices'>): CallCost {
   const attempts = usage.attempts !== undefined && usage.attempts.length > 0 ? usage.attempts : [usage];
   const sum: CallCost = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0, estimated: false };
   for (const attempt of attempts) {
     let price = config.price;
-    if ('fallback' in attempt && attempt.fallback === true) {
+    // A model without a price costs 0, also for its fallback attempts. So no budget limits it.
+    if (price !== undefined && 'fallback' in attempt && attempt.fallback === true) {
       const prices = config.fallbackPrices;
       const own = attempt.model !== undefined && prices !== undefined && Object.hasOwn(prices, attempt.model) ? prices[attempt.model] : undefined;
       if (own !== undefined) price = own;
-      else if (price !== undefined) sum.estimated = true;
+      else sum.estimated = true;
     }
     sum.inputTokens += attempt.inputTokens;
     sum.outputTokens += attempt.outputTokens;

@@ -1112,6 +1112,8 @@ describe('the usage of a call that a fallback model answered (#752)', () => {
     expect(callCostOf(rescued, { price })).toMatchObject({ estimated: true });
     // A model without a price costs 0, and the cost is not an estimate.
     expect(callCostOf(rescued, {})).toMatchObject({ costUsd: 0, estimated: false });
+    // A model without a price costs 0 also with fallbackPrices, because no budget limits it.
+    expect(callCostOf(rescued, { fallbackPrices: { 'claude-opus-4-8': fallbackPrice } })).toMatchObject({ costUsd: 0, estimated: false });
     // A key of the object prototype is not a price.
     expect(callCostOf({ ...rescued, attempts: [{ ...rescued.attempts[1]!, model: 'constructor' }] }, { price, fallbackPrices: {} })).toMatchObject({ estimated: true });
   });

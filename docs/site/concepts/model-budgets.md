@@ -46,7 +46,8 @@ A fallback model of the vendor can answer a call that the requested model refuse
 vendor bills each attempt at the price of its model. Give the price of each fallback
 model in `fallbackPrices`, a map from the model ID of the vendor to a price. If a
 fallback model has no price in the map, the cost uses `price`. The usage record then
-marks the cost as an estimate.
+marks the cost as an estimate. A model without `price` costs 0, also with
+`fallbackPrices`.
 
 The check reads the totals before the call, and the call adds to them after it ends.
 Model calls that run at the same time can each pass the check. So together they can go
