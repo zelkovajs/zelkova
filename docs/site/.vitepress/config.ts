@@ -98,7 +98,11 @@ export default defineConfig({
   lastUpdated: false,
   // This file is the guide for the authors of the site, not a page.
   srcExclude: ['README.md'],
+  // The brand files are in public/brand/. The console and the root README.md use them too.
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}brand/zelkova-mark-on-primary.svg` }]],
   themeConfig: {
+    logo: { light: '/brand/zelkova-lockup.svg', dark: '/brand/zelkova-lockup-dark.svg', alt: 'Zelkova' },
+    siteTitle: false,
     nav: [
       { text: 'Overview', link: '/overview/' },
       { text: 'Getting started', link: '/getting-started/' },
