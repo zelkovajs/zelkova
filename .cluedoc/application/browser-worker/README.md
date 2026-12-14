@@ -20,7 +20,7 @@ flowchart LR
         subgraph worker["Browser worker container"]
             gate["Gate on port 3000: secret check, fixed launch options"]
             server["Playwright run-server on 127.0.0.1"]
-            chromium["Chromium, channel chromium, WebRTC policy"]
+            chromium["Chromium, channel chromium, WebRTC policy, wrapper with AcceptCHFrame off"]
             proxy["Filter proxy on 127.0.0.1:3128"]
         end
         db["PostgreSQL"]
@@ -61,6 +61,8 @@ A browser adapter must not run Chromium in the process of the instance. A crash 
 | Filter proxy | `127.0.0.1:3128` | Passes on a request only to a host and a port on the list of the context. The user name is the list as base64url JSON. The password is an HMAC-SHA256 of the user name with the secret. If the browser closes its connection before the end of a reply, the proxy closes its connection to the site (#629). If the site closes its connection before the end of a reply, the proxy closes its connection to the browser (#636) |
 
 The gate sets the channel `chromium`. The full Chromium then reads the policy file of the image, which sets the WebRTC policy `disable_non_proxied_udp`. The headless shell does not read a policy file. A test showed that a page then finds no ICE candidate.
+
+The image replaces the Chromium program with `chrome-wrapper.sh`, and it moves the real program to `<path>.real` (#751). The wrapper adds a last `--disable-features` switch with `AcceptCHFrame` and each feature that playwright-core turns off. Without it, each Google page times out: Google sends an ACCEPT_CH frame in the TLS handshake, and the restarted request never passes the proxy authentication. The gate cannot set the switch, because `run-server` without `--unsafe` drops `args`. Chromium uses only the last `--disable-features` switch, so the wrapper list holds the Playwright list too. Keep the wrapper when the base image or the launch path changes.
 
 The worker removes the secret from its environment before it starts `run-server`. At SIGTERM it sends SIGINT to `run-server`, because `run-server` ignores SIGTERM after its first browser. SIGINT closes each browser and ends the server.
 
@@ -111,7 +113,8 @@ A different process can take the free port before Docker publishes it. Docker th
 - A local worker with the Chromium of `playwright-core` checks the gate, the `404` answers, the filter proxy and the output.
 - An adapter test cancels a download with no length. It checks that the site sees its connection close within 2 seconds (#629).
 - A worker test has a site that drops a reply after 100 bytes. It checks that the client sees its proxy connection close within 2 seconds (#636).
-- The image test builds the image and checks acceptance test 24 and the WebRTC policy. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`.
+- A wrapper test compares the list of `chrome-wrapper.sh` with the `--disable-features` list of playwright-core (#751).
+- The image test builds the image and checks acceptance test 24, the WebRTC policy and the `AcceptCHFrame` switch of the browser from the gate. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`.
 - A CLI test replaces `docker` with a fake command. It checks the start, the secret, the URL for the application and the stop. It also checks that a module without a browser adapter starts no worker.
 - A create-zelkova test reads `compose.yaml` with `docker compose config`.
 

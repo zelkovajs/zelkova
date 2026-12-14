@@ -3957,7 +3957,7 @@ The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` 
 **The browser worker.** The adapter package connects with `chromium.connect(browser.workerUrl, { headers: { Authorization: 'Bearer <secret>' } })`. It keeps one connection for each instance, and its adapters share it.
 
 - A gate in the worker container passes on only a WebSocket upgrade with the right secret. `run-server` listens on `127.0.0.1` of the container, without `--unsafe` and behind the gate. The worker is on a private network with the core, with no published port.
-- The gate sets the browser and the launch options of each connection itself: Chromium with the channel `chromium`. That build reads the policy file with the WebRTC policy. The headless shell does not read it (#411).
+- The gate sets the browser and the launch options of each connection itself: Chromium with the channel `chromium`. That build reads the policy file with the WebRTC policy. The headless shell does not read it (#411). The image starts Chromium through `chrome-wrapper.sh`, which adds a last `--disable-features` switch with `AcceptCHFrame` and the features that playwright-core turns off (#751).
 - `@zelkovajs/adapter-browser` pins `playwright-core` to one minor version, 1.65 in milestone 7. The tag of the worker image has the same minor version. A different minor version fails the connection with `428`.
 - At the `disconnected` event, the adapter drops its browser object and connects again at the next call. An operation in progress fails at once. A worker that is down or that ends gives `source_unavailable` with `details.reason = 'connection_failed'`, and the step retries. The instance continues.
 - No log entry, no error and no standard output line holds the worker secret.

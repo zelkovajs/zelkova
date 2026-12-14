@@ -28,6 +28,18 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+/** The features of the last `--disable-features` switch of a browser. Chromium uses only that switch. */
+async function lastDisabledFeatures(browser: Browser): Promise<string[]> {
+  const page = await browser.newPage();
+  try {
+    await page.goto('chrome://version');
+    const switches = (await page.textContent('#command_line'))!.split(' ').filter((arg) => arg.startsWith('--disable-features='));
+    return switches.at(-1)!.slice('--disable-features='.length).split(',');
+  } finally {
+    await page.close();
+  }
+}
+
 /** Connects until the worker answers, or until the time limit. */
 async function connect(url: string, secret: string | null, limitMs = 60_000): Promise<Browser> {
   const started = Date.now();
@@ -211,6 +223,23 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the gate and the filter
   });
 });
 
+// The Chromium wrapper of the image adds the last `--disable-features` switch (#751). Its
+// list must hold each feature that playwright-core turns off, and `AcceptCHFrame`.
+describe.skipIf(!existsSync(chromium.executablePath()))('the Chromium wrapper of the image', () => {
+  it('turns off AcceptCHFrame and each feature that playwright-core turns off', async () => {
+    const script = readFileSync(`${WORKER_DIR}chrome-wrapper.sh`, 'utf8');
+    const wrapperList = /^exec "\$0\.real" "\$@" --disable-features=(\S+)$/m.exec(script)![1]!.split(',');
+    const browser = await chromium.launch({ channel: 'chromium', headless: true });
+    try {
+      const playwrightList = await lastDisabledFeatures(browser);
+      expect(playwrightList.length).toBeGreaterThan(0);
+      expect(wrapperList).toEqual(expect.arrayContaining([...playwrightList, 'AcceptCHFrame']));
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
 // Acceptance test 24 of SPECS.md, section "Browser connections". The test builds the
 // image, so it needs Docker and the Playwright image of about 1 GB. Set
 // ZELKOVA_TEST_DOCKER=1 to run it.
@@ -269,5 +298,13 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     const { stdout, stderr } = await run('docker', ['logs', name]);
     expect(stdout).toContain('The browser worker is ready');
     expect(`${stdout}${stderr}`).not.toContain(secret);
+  }, 120_000);
+  it('starts Chromium through the wrapper, with AcceptCHFrame off (#751)', async () => {
+    const browser = await connect(url, secret);
+    try {
+      expect(await lastDisabledFeatures(browser)).toEqual(expect.arrayContaining(['AcceptCHFrame', 'HttpsUpgrades']));
+    } finally {
+      await browser.close();
+    }
   }, 120_000);
 });
