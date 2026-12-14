@@ -74,7 +74,7 @@ The worker gives `run-server` a pipe as its stdin, and `run-server` ends when th
 
 ### The image and the version rule
 
-The image is `mcr.microsoft.com/playwright:v1.65.1-noble`, with `playwright-core` 1.65.1 installed. A test checks that the tag and the installed version equal the `playwright-core` dependency of the package. A client of a different minor version gets `428`.
+The image starts from `node:24-trixie-slim`. It installs `playwright-core` 1.65.1. That `playwright-core` installs only the full Chromium of its version, with its system libraries and the fonts of the Playwright image (#762). The image holds no headless shell, no Firefox and no WebKit, and it is about half the size of the Playwright image. A test checks that the installed version equals the `playwright-core` dependency of the package. A client of a different minor version gets `428`.
 
 ### The settings
 

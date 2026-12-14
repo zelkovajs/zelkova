@@ -1,16 +1,25 @@
 # The browser worker of @zelkovajs/adapter-browser. worker.mjs states its parts.
 #
-# The tag of the image and the version of playwright-core have the same minor version
-# as the playwright-core dependency of the package. A different minor version fails
-# each connect with 428. A test of the package checks the three versions.
+# The version of playwright-core has the same minor version as the playwright-core
+# dependency of the package. A different minor version fails each connect with 428. A
+# test of the package checks the two versions. That playwright-core installs the
+# Chromium of the image, so the Chromium always agrees with it.
 #
 # Run the container with an init process, for example `docker run --init` or
 # `init: true` in Compose. Give it ZELKOVA_BROWSER_WORKER_SECRET. Put it on a private
 # network with the instances, and publish no port.
-FROM mcr.microsoft.com/playwright:v1.65.1-noble
+FROM node:24-trixie-slim
 
+ENV LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /opt/zelkova-worker
-RUN npm install --no-fund --no-audit --omit=dev playwright-core@1.65.1
+
+# The image holds only the full Chromium of the channel `chromium`: no headless shell,
+# no Firefox and no WebKit (#762). `--with-deps` installs the system libraries of
+# Chromium and the fonts of the Playwright image, also the CJK fonts and the emoji font.
+RUN npm install --no-fund --no-audit --omit=dev playwright-core@1.65.1 \
+  && ./node_modules/.bin/playwright-core install --with-deps --no-shell chromium \
+  && rm -rf /var/lib/apt/lists/* /root/.npm \
+  && useradd --create-home pwuser
 
 # WebRTC goes around the HTTP proxy of a context. This Chromium policy stops each UDP
 # path that does not go through the proxy. The full Chromium of the channel
