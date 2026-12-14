@@ -37,18 +37,21 @@ The operator guides show two arrangements:
 
 ## Checks with real services
 
-The automated tests use fakes in place of real services. These checks by hand used
-the real service:
+The automated tests use fakes in place of real services, such as a fake KMS and a fake
+API of each model vendor. These checks by hand used the real service:
 
-| Part | Real service of the check |
-| --- | --- |
-| The master key provider `gcp-kms` | A Google Cloud KMS key |
-| The model adapter for OpenAI-compatible APIs | OpenAI, Ollama and vLLM |
-| The 1Password secret store | A 1Password vault and a service account |
-| The browser adapter | Chromium, with a test website and a Slack workspace |
-| The Tailscale setup | A test tailnet with a stand-in office. A real NAS has no check yet |
+| Part | Real service of the check | Limits of the check |
+| --- | --- | --- |
+| The master key provider `gcp-kms` | A Google Cloud KMS key | None known |
+| The model adapter for OpenAI-compatible APIs | OpenAI, Ollama and vLLM | One tool call and one structured output to each runtime |
+| The 1Password secret store | A 1Password vault and a service account | No check used the token of a deleted service account |
+| The browser adapter | Chromium and a Slack workspace | A fake supplier portal, not a real website |
+| Two or more instances, recovery and the rolling upgrade | PostgreSQL in containers | All instances ran on one computer, with the `env` secret store |
+| The Tailscale setup | A test tailnet with a stand-in office | A real NAS and the maintenance path of arrangement B have no check |
 
-Each guide states the parts that its check did not cover.
+[The result of the check of the operation parts](https://github.com/zelkovajs/zelkova/issues/618#issuecomment-7614972490)
+lists each limit of that run. The Tailscale guide states each part that its check did
+not cover.
 
 ## Features that Zelkova does not have yet
 
