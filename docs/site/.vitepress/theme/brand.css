@@ -1,0 +1,30 @@
+/*
+ * The key color of the Zelkova brand: Canopy green (#766). The console uses the same
+ * colors in packages/core/console/src/app/styles.css.
+ */
+:root {
+  /* The text color of a link. On white: 6.4:1. */
+  --vp-c-brand-1: #1f6b4f;
+  /* The hover state. On white: 9.5:1. */
+  --vp-c-brand-2: #164f3a;
+  /* The background of a brand button. White text on it: 6.4:1. */
+  --vp-c-brand-3: #1f6b4f;
+  --vp-c-brand-soft: rgba(31, 107, 79, 0.14);
+}
+
+.dark {
+  /* On the dark background #1b1b1f: 8.2:1. */
+  --vp-c-brand-1: #6cc49b;
+  --vp-c-brand-2: #86d0ad;
+  --vp-c-brand-3: #6cc49b;
+  --vp-c-brand-soft: rgba(108, 196, 155, 0.16);
+  /* White text on the light green fails 4.5:1, so a brand button has dark text: 9.1:1. */
+  --vp-button-brand-text: #0e1012;
+  --vp-button-brand-hover-text: #0e1012;
+  --vp-button-brand-active-text: #0e1012;
+}
+
+/* The logo is the lockup: the mark and the word mark. It replaces the title text. */
+.VPNavBarTitle .logo {
+  height: 28px;
+}

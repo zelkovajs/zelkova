@@ -2823,9 +2823,9 @@ describe('console in the browser: passkeys and two-factor', () => {
     await twoFactor.getByLabel('Password').fill(PASSWORD);
     await twoFactor.getByRole('button', { name: 'Turn on' }).click();
 
-    // The QR code is an SVG element, not a data: image.
+    // The QR code is an SVG element, not a data: image. The header shows the mark as an image, so the check looks only in the section.
     await twoFactor.locator('svg[data-qr-code]').waitFor();
-    expect(await page.locator('img').count()).toBe(0);
+    expect(await twoFactor.locator('img').count()).toBe(0);
     const key = (await twoFactor.locator('[data-totp-key]').textContent()) ?? '';
     const uri = `otpauth://totp/Zelkova:tess?secret=${key}`;
     const backupCodes = await twoFactor.getByRole('list', { name: 'Backup codes' }).getByRole('listitem').allTextContents();

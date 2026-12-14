@@ -8,6 +8,8 @@ import { api, browserConnectionsQuery, meQuery } from '../client.js';
 import { APP_TITLE, t } from '../messages.js';
 import { Button } from '../ui/button.js';
 import { Dialog } from '../ui/dialog.js';
+// The docs site serves the brand files, and the console build copies this one into its assets (#766).
+import markUrl from '../../../../../../docs/site/public/brand/zelkova-mark-on-primary.svg';
 
 /** The pages of the main group of the sidebar. Each person has them. */
 const MAIN_PAGES = [
@@ -104,8 +106,10 @@ export function Layout() {
           {/* The name opens `/`: the landing page, or Home when `console.links` has no entry. */}
           {/* On a narrow screen the name gives its room first, so that the account area stays. */}
           <div className="min-w-0 flex-1">
-            <Link to="/" className="block w-fit max-w-full truncate font-semibold">
-              {APP_TITLE}
+            <Link to="/" className="flex w-fit max-w-full items-center gap-2 font-semibold">
+              {/* The name beside the mark tells the page, so the mark has no text alternative. */}
+              <img src={markUrl} alt="" className="size-6 shrink-0" />
+              <span className="truncate">{APP_TITLE}</span>
             </Link>
           </div>
           <div className="flex min-w-0 items-center gap-2 sm:gap-4">
@@ -180,7 +184,7 @@ function SidebarNav({
   const adminPages = ADMIN_PAGES.filter((page) => (page.permission === null ? administrator : permissions.includes(page.permission)));
   const item = (page: MainPage | (typeof ADMIN_PAGES)[number]) => (
     <li key={page.to}>
-      <Button asChild variant="ghost" size="sm" className="w-full justify-start data-[status=active]:bg-accent data-[status=active]:font-semibold">
+      <Button asChild variant="ghost" size="sm" className="w-full justify-start data-[status=active]:bg-accent data-[status=active]:font-semibold data-[status=active]:text-accent-foreground">
         <Link to={page.to} onClick={onNavigate}>
           {t(page.label)}
         </Link>

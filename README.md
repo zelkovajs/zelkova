@@ -1,3 +1,10 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/site/public/brand/zelkova-lockup-dark.svg">
+    <img src="docs/site/public/brand/zelkova-lockup.svg" alt="Zelkova" height="56">
+  </picture>
+</p>
+
 # Zelkova
 
 Zelkova is a framework for AI agent workflows in TypeScript. An application declares
