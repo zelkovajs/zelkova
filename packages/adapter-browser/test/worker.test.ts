@@ -264,8 +264,10 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
   beforeAll(async () => {
     await run('docker', ['build', '-q', '-t', image, WORKER_DIR], { maxBuffer: 16 * 1024 * 1024 });
     // The test publishes the port on 127.0.0.1 only, so this computer can reach it. It
-    // gives no `--init`, because the image starts its own init process (#763).
-    await run('docker', ['run', '-d', '--rm', '--name', name, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', image], {
+    // gives no `--init`, because the image starts its own init process (#763). The
+    // seccomp profile of the worker directory lets Chromium use its sandbox (#765).
+    const args = ['-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', '--security-opt', `seccomp=${WORKER_DIR}seccomp.json`];
+    await run('docker', ['run', '-d', '--rm', '--name', name, ...args, image], {
       env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret },
     });
     const { stdout } = await run('docker', ['port', name, '3000/tcp']);
@@ -342,6 +344,61 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
       expect(await lastDisabledFeatures(browser)).toEqual(expect.arrayContaining(['AcceptCHFrame', 'HttpsUpgrades']));
     } finally {
       await browser.close();
+    }
+  }, 120_000);
+
+  it('runs Chromium with its sandbox when the container has the seccomp profile (#765)', async () => {
+    const browser = await connect(url, secret);
+    try {
+      const page = await browser.newPage();
+      await page.goto('chrome://version');
+      expect(await page.textContent('#command_line')).not.toContain('--no-sandbox');
+      await page.goto('chrome://sandbox');
+      expect(await page.textContent('body')).toContain('You are adequately sandboxed.');
+      const { stdout: commands } = await run('docker', ['exec', name, 'sh', '-c', 'cat /proc/[0-9]*/cmdline | tr "\\0" " "']);
+      expect(commands).toContain('chrome.real');
+      expect(commands).not.toContain('--no-sandbox');
+    } finally {
+      await browser.close();
+    }
+    const { stdout } = await run('docker', ['logs', name]);
+    expect(stdout).toContain('Chromium runs with its sandbox.');
+  }, 120_000);
+
+  it('runs Chromium as pwuser and the gate as a different user, and pwuser cannot read the secret (#765)', async () => {
+    const browser = await connect(url, secret);
+    try {
+      await browser.newPage();
+      // Each line is `<user ID> <name>` of one process.
+      const { stdout: owners } = await run('docker', ['exec', name, 'sh', '-c', 'for p in /proc/[0-9]*; do echo "$(stat -c %u $p) $(cat $p/comm)"; done']);
+      const users = (comm: string): Set<string> => new Set(owners.split('\n').filter((line) => line.endsWith(` ${comm}`)).map((line) => line.split(' ')[0]!));
+      const pwuser = (await run('docker', ['exec', name, 'id', '-u', 'pwuser'])).stdout.trim();
+      expect(users('chrome.real')).toEqual(new Set([pwuser]));
+      expect([...users('node')]).not.toContain(pwuser);
+      // The shell runs as pwuser, without the variable that docker exec gives it. It
+      // reads the environment and the command line of each process that it can read.
+      const script = 'for p in /proc/[0-9]*; do cat $p/environ $p/cmdline 2>/dev/null; done | tr "\\0" "\\n"';
+      const { stdout: seen } = await run('docker', ['exec', '-u', 'pwuser', name, 'env', '-u', 'ZELKOVA_BROWSER_WORKER_SECRET', 'sh', '-c', script], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      expect(seen).toContain('PLAYWRIGHT_BROWSERS_PATH');
+      expect(seen).not.toContain(secret);
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
+
+  it('runs Chromium without its sandbox, and says so, in a container without the seccomp profile (#765)', async () => {
+    const plain = `${name}-plain`;
+    try {
+      await run('docker', ['run', '-d', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', image], {
+        env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret },
+      });
+      expect((await waitForHealth(plain, 'healthy', 90_000)).Status).toBe('healthy');
+      const { stdout } = await run('docker', ['logs', plain]);
+      expect(stdout).toContain('Chromium runs without its sandbox');
+    } finally {
+      await run('docker', ['rm', '-f', plain]).catch(() => {});
     }
   }, 120_000);
 

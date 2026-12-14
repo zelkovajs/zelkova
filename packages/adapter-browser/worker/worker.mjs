@@ -13,7 +13,12 @@
 //
 // The Dockerfile beside this file runs it. A local run needs `playwright-core` and its
 // Chromium. No output line holds the secret.
-import { spawn } from 'node:child_process';
+//
+// In the image, the worker starts as root (#765). It starts run-server, and so each
+// Chromium, as the browser user. Then it becomes the gate user. The browser user
+// cannot read the memory or the environment of a process of the gate user or of root.
+// So a browser process cannot read the worker secret.
+import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import { createRequire } from 'node:module';
@@ -29,6 +34,10 @@ const host = process.env.ZELKOVA_WORKER_HOST || '0.0.0.0';
 const port = Number(process.env.ZELKOVA_WORKER_PORT || 3000);
 const proxyPort = Number(process.env.ZELKOVA_WORKER_PROXY_PORT || 3128);
 const serverPort = Number(process.env.ZELKOVA_WORKER_SERVER_PORT || 3001);
+// The user IDs of the Dockerfile.
+const BROWSER_USER = { uid: 1001, gid: 1001, home: '/home/pwuser' };
+const GATE_USER = { uid: 1002, gid: 1002 };
+const asRoot = process.getuid?.() === 0;
 
 // The gate sets these launch options for each browser. `channel: 'chromium'` starts the
 // full Chromium in its new headless mode. That build reads the policy file of the
@@ -184,11 +193,31 @@ const cli = join(dirname(createRequire(import.meta.url).resolve('playwright-core
 // no browser runs, so the preload ends run-server itself.
 const STDIN_PRELOAD = `process.stdin.resume();
 process.stdin.once('close', () => { if (process.stdin.listenerCount('close') === 0) process.exit(0); });`;
+// The Chromium sandbox needs a user namespace. The default seccomp profile of Docker
+// refuses one. The wrapper of the image starts Chromium with its sandbox only if
+// ZELKOVA_CHROMIUM_SANDBOX is 1. The deploy guide states the profile that allows it.
+let serverOptions = {};
+if (asRoot) {
+  const sandbox = spawnSync('unshare', ['--user', 'true'], { uid: BROWSER_USER.uid, gid: BROWSER_USER.gid, stdio: 'ignore' }).status === 0;
+  log(
+    sandbox
+      ? 'Chromium runs with its sandbox.'
+      : 'Chromium runs without its sandbox, because the container refuses a user namespace. Give the container the seccomp profile seccomp.json of the worker directory.',
+  );
+  const env = { ...process.env, HOME: BROWSER_USER.home, ZELKOVA_CHROMIUM_SANDBOX: sandbox ? '1' : '0' };
+  serverOptions = { uid: BROWSER_USER.uid, gid: BROWSER_USER.gid, env };
+}
 const runServer = spawn(
   process.execPath,
   ['--import', `data:text/javascript,${encodeURIComponent(STDIN_PRELOAD)}`, cli, 'run-server', '--host', '127.0.0.1', '--port', String(serverPort)],
-  { stdio: ['pipe', 'pipe', 'inherit'] },
+  { stdio: ['pipe', 'pipe', 'inherit'], ...serverOptions },
 );
+if (asRoot) {
+  // The gate user is not the browser user, and it has no root rights.
+  process.setgroups([]);
+  process.setgid(GATE_USER.gid);
+  process.setuid(GATE_USER.uid);
+}
 let stopping = false;
 runServer.on('exit', (code, signal) => {
   if (!stopping) process.stderr.write(`Playwright run-server ended with ${signal ?? `the code ${code}`}.\n`);
@@ -199,9 +228,9 @@ const stop = () => {
   stopping = true;
   gate.close();
   proxy.close();
-  // run-server ignores SIGTERM after its first browser. At SIGINT, it closes each
-  // browser and then exits.
-  runServer.kill('SIGINT');
+  // run-server ignores SIGTERM after its first browser. When its stdin closes, it closes
+  // each browser and then exits. The gate user cannot send a signal to the browser user.
+  runServer.stdin.end();
 };
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);

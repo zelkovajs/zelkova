@@ -236,7 +236,16 @@ export default mergeConfig(config, {
         JSON.parse(result.stdout) as {
           services: Record<
             string,
-            { ports?: unknown[]; networks: object; build?: { context: string }; image?: string; environment?: Record<string, string>; stop_grace_period?: string; depends_on?: Record<string, object> }
+            {
+              ports?: unknown[];
+              networks: object;
+              build?: { context: string };
+              image?: string;
+              environment?: Record<string, string>;
+              stop_grace_period?: string;
+              depends_on?: Record<string, object>;
+              security_opt?: string[];
+            }
           >;
         }
       ).services;
@@ -245,6 +254,8 @@ export default mergeConfig(config, {
       for (const name of ['db', 'browser-worker']) expect(services[name]!.ports).toBeUndefined();
       for (const service of Object.values(services)) expect(Object.keys(service.networks)).toEqual(['private']);
       expect(services['browser-worker']!.build!.context).toMatch(/node_modules\/@zelkovajs\/adapter-browser\/worker$/);
+      // The seccomp profile of the package lets Chromium use its sandbox (#765).
+      expect(services['browser-worker']!.security_opt).toEqual(['seccomp=./node_modules/@zelkovajs/adapter-browser/worker/seccomp.json']);
       // The instance runs the image of the Dockerfile, with a fixed instance ID.
       expect(services['app']!.build!.context).toBe(TEMPLATE_DIR.replace(/\/$/, ''));
       expect(services['app']!.image).toBe('zelkova-app');

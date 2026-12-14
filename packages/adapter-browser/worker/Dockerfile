@@ -8,6 +8,10 @@
 # The image starts its own init process, so `docker run --init` is not necessary (#763).
 # Give the container ZELKOVA_BROWSER_WORKER_SECRET. Put it on a private network with the
 # instances, and publish no port.
+#
+# The Chromium sandbox needs a user namespace, and the default seccomp profile of Docker
+# refuses one. Give the container `--security-opt seccomp=seccomp.json`, with the file
+# beside this Dockerfile. Without it, Chromium runs without its sandbox (#765).
 FROM node:24-trixie-slim
 
 ENV LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -20,7 +24,8 @@ RUN npm install --no-fund --no-audit --omit=dev playwright-core@1.65.1 \
   && ./node_modules/.bin/playwright-core install --with-deps --no-shell chromium \
   && apt-get install -y --no-install-recommends tini \
   && rm -rf /var/lib/apt/lists/* /root/.npm \
-  && useradd --create-home pwuser
+  && useradd --uid 1001 --create-home pwuser \
+  && useradd --uid 1002 --no-create-home --shell /usr/sbin/nologin gate
 
 # WebRTC goes around the HTTP proxy of a context. This Chromium policy stops each UDP
 # path that does not go through the proxy. The full Chromium of the channel
@@ -36,7 +41,8 @@ RUN chrome="$(node -p "require('playwright-core').chromium.executablePath()")" \
   && install -m 0755 chrome-wrapper.sh "$chrome"
 
 COPY worker.mjs ./
-USER pwuser
+# The image has no USER. The worker starts as root, and then it runs Chromium as
+# `pwuser` and the gate as `gate` (#765). worker.mjs states why.
 ENV NODE_ENV=production
 EXPOSE 3000
 # The health check sends a plain GET to the gate, and expects 404 (#764). The gate
