@@ -25,6 +25,7 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } fr
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from '../ui/native-select.js';
+import { RowActions } from '../ui/row-actions.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 import { Textarea } from '../ui/textarea.js';
 import { formValidator } from '../validator.js';
@@ -622,56 +623,40 @@ export function SchedulesPage() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <div className="flex flex-wrap gap-2">
-                      {schedule.managedBy === null && (
-                        <>
-                          <Button type="button" size="sm" variant="outline" aria-label={t('schedules.editLabel', { name: schedule.name })} onClick={() => setEditing(schedule)}>
-                            {t('schedules.edit')}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            aria-label={t(schedule.enabled ? 'schedules.pauseLabel' : 'schedules.resumeLabel', { name: schedule.name })}
-                            onClick={() => toggle.mutate({ schedule, enabled: !schedule.enabled })}
-                          >
-                            {schedule.enabled ? t('schedules.pause') : t('schedules.resume')}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={busy}
-                            aria-label={t('schedules.fireLabel', { name: schedule.name })}
-                            onClick={() => fire.mutate(schedule)}
-                          >
-                            {t('schedules.fire')}
-                          </Button>
-                        </>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        aria-label={t('schedules.firingsLabel', { name: schedule.name })}
-                        onClick={() => setShown(schedule.id)}
-                      >
-                        {t('schedules.firings')}
-                      </Button>
-                      {schedule.managedBy === null && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          disabled={busy}
-                          aria-label={t('schedules.deleteLabel', { name: schedule.name })}
-                          onClick={() => setDeleting(schedule)}
-                        >
-                          {t('schedules.delete')}
-                        </Button>
-                      )}
-                    </div>
+                    <RowActions
+                      label={t('table.rowActions', { name: schedule.name })}
+                      actions={[
+                        schedule.managedBy === null && {
+                          label: t('schedules.edit'),
+                          ariaLabel: t('schedules.editLabel', { name: schedule.name }),
+                          onSelect: () => setEditing(schedule),
+                        },
+                        schedule.managedBy === null && {
+                          label: schedule.enabled ? t('schedules.pause') : t('schedules.resume'),
+                          ariaLabel: t(schedule.enabled ? 'schedules.pauseLabel' : 'schedules.resumeLabel', { name: schedule.name }),
+                          disabled: busy,
+                          onSelect: () => toggle.mutate({ schedule, enabled: !schedule.enabled }),
+                        },
+                        schedule.managedBy === null && {
+                          label: t('schedules.fire'),
+                          ariaLabel: t('schedules.fireLabel', { name: schedule.name }),
+                          disabled: busy,
+                          onSelect: () => fire.mutate(schedule),
+                        },
+                        {
+                          label: t('schedules.firings'),
+                          ariaLabel: t('schedules.firingsLabel', { name: schedule.name }),
+                          onSelect: () => setShown(schedule.id),
+                        },
+                        schedule.managedBy === null && {
+                          label: t('schedules.delete'),
+                          ariaLabel: t('schedules.deleteLabel', { name: schedule.name }),
+                          disabled: busy,
+                          destructive: true,
+                          onSelect: () => setDeleting(schedule),
+                        },
+                      ]}
+                    />
                   </TableCell>
                 </TableRow>
               ))}

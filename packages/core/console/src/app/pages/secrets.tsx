@@ -17,6 +17,7 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } fr
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
+import { RowActions } from '../ui/row-actions.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 import { Textarea } from '../ui/textarea.js';
 
@@ -377,28 +378,24 @@ export function SecretsPage() {
                   </TableCell>
                   <LastReadCell secret={secret} />
                   <TableCell>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        aria-label={t(valueMode ? 'secrets.changeValueLabel' : 'secrets.changeLabel', { name: secret.name })}
-                        onClick={() => edit(secret)}
-                      >
-                        {t('secrets.change')}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        disabled={busy}
-                        aria-label={t('secrets.deleteLabel', { name: secret.name })}
-                        onClick={() => setDeleting(secret)}
-                      >
-                        {t('secrets.delete')}
-                      </Button>
-                    </div>
+                    <RowActions
+                      label={t('table.rowActions', { name: secret.name })}
+                      actions={[
+                        {
+                          label: t('secrets.change'),
+                          ariaLabel: t(valueMode ? 'secrets.changeValueLabel' : 'secrets.changeLabel', { name: secret.name }),
+                          disabled: busy,
+                          onSelect: () => edit(secret),
+                        },
+                        {
+                          label: t('secrets.delete'),
+                          ariaLabel: t('secrets.deleteLabel', { name: secret.name }),
+                          disabled: busy,
+                          destructive: true,
+                          onSelect: () => setDeleting(secret),
+                        },
+                      ]}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
