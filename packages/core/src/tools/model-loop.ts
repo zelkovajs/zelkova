@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { ZelkovaError } from '../contracts/index.js';
 import type { AccountId, Caller } from '../contracts/index.js';
-import { LlmClient, costOf } from '../llm/index.js';
+import { LlmClient, callCostOf } from '../llm/index.js';
 import type {
   ChatClient,
   ChatRequest,
@@ -176,7 +176,7 @@ async function generate(
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
     };
     const response = await runTurn({ model: modelName, call: name, step, request: modelRequest });
-    addUsage(usage, response.usage, model.price);
+    addUsage(usage, response.usage, model);
     messages.push({ role: 'assistant', content: response.content });
 
     const toolCalls = response.content.filter((part) => part.type === 'tool_call');
@@ -263,11 +263,12 @@ function textOf(content: readonly ContentPart[]): string {
   return content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('');
 }
 
-function addUsage(sum: Usage, usage: ModelResponse['usage'], price: ModelConfig['price']): void {
-  sum.inputTokens += usage.inputTokens;
-  sum.outputTokens += usage.outputTokens;
-  sum.cachedInputTokens += usage.cachedInputTokens ?? 0;
-  sum.costUsd += costOf(usage, price);
+function addUsage(sum: Usage, usage: ModelResponse['usage'], prices: Pick<ModelConfig, 'price' | 'fallbackPrices'>): void {
+  const cost = callCostOf(usage, prices);
+  sum.inputTokens += cost.inputTokens;
+  sum.outputTokens += cost.outputTokens;
+  sum.cachedInputTokens += cost.cachedInputTokens;
+  sum.costUsd += cost.costUsd;
 }
 
 /** Parses the final text as JSON and validates it with the schema. A code fence around the JSON is allowed. */

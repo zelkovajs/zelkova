@@ -23,6 +23,7 @@ import type { Harness, HarnessOptions } from '../runtime/support/harness.js';
 import {
   LlmClient,
   RETRY_AFTER_MAX_MS,
+  callCostOf,
   checkModels,
   costOf,
   createLlm,
@@ -43,7 +44,7 @@ import type {
 } from '@zelkovajs/adapter-kit/contracts';
 
 /** One scripted reply: a response, an error, or a call that never ends. */
-type ScriptedReply = { text: string; after?: Promise<void> } | { toolCall: string; vendor?: unknown } | { error: ZelkovaError } | 'hang';
+type ScriptedReply = { text: string; after?: Promise<void>; usage?: ModelResponse['usage'] } | { toolCall: string; vendor?: unknown } | { error: ZelkovaError } | 'hang';
 
 interface ScriptedConfig extends ModelConfig {
   replies: ScriptedReply[];
@@ -95,7 +96,7 @@ class ScriptedModel {
     if (reply === 'hang') return new Promise(() => {});
     if ('error' in reply) throw reply.error;
     if ('after' in reply) await reply.after;
-    const usage = { inputTokens: 1_000, outputTokens: 500, cachedInputTokens: 100 };
+    const usage = ('usage' in reply ? reply.usage : undefined) ?? { inputTokens: 1_000, outputTokens: 500, cachedInputTokens: 100 };
     if ('toolCall' in reply) {
       const call = { type: 'tool_call' as const, id: 'call-1', name: reply.toolCall, input: {} };
       if (reply.vendor === undefined) return { content: [call], stopReason: 'tool_calls', usage };
@@ -279,6 +280,8 @@ interface UsageRow {
   cost_usd: string;
   duration_ms: number;
   error_code: string | null;
+  served_by: string | null;
+  cost_estimated: boolean;
   created_at: Date;
   purge_after: Date;
 }
@@ -1073,6 +1076,88 @@ describe('retries and cost', () => {
   it('costs 0 for a model without a price', () => {
     expect(costOf({ inputTokens: 10, outputTokens: 10 }, undefined)).toBe(0);
     expect(costOf({ inputTokens: 1_000_000, outputTokens: 0 }, { inputPerMTok: 3, outputPerMTok: 15 })).toBe(3);
+  });
+});
+
+describe('the usage of a call that a fallback model answered (#752)', () => {
+  const price = { inputPerMTok: 4, outputPerMTok: 20 };
+  const fallbackPrice = { inputPerMTok: 5, outputPerMTok: 25 };
+  // The requested model refused after 100 input tokens. The fallback model answered.
+  const rescued = {
+    inputTokens: 100,
+    outputTokens: 10,
+    cachedInputTokens: 0,
+    servedBy: 'claude-opus-4-8',
+    attempts: [
+      { inputTokens: 100, outputTokens: 0, cachedInputTokens: 0, fallback: false },
+      { model: 'claude-opus-4-8', fallback: true, inputTokens: 100, outputTokens: 10, cachedInputTokens: 0 },
+    ],
+  };
+
+  it('prices each attempt with the price of its model, and the refused attempt with the price of the requested model', () => {
+    expect(callCostOf(rescued, { price, fallbackPrices: { 'claude-opus-4-8': fallbackPrice } })).toEqual({
+      inputTokens: 200,
+      outputTokens: 10,
+      cachedInputTokens: 0,
+      costUsd: (100 * 4 + 100 * 5 + 10 * 25) / 1_000_000,
+      estimated: false,
+    });
+  });
+
+  it('uses the price of the requested model for a fallback model without a price, and marks the cost as an estimate', () => {
+    expect(callCostOf(rescued, { price, fallbackPrices: { 'claude-opus-5': fallbackPrice } })).toMatchObject({
+      costUsd: (200 * 4 + 10 * 20) / 1_000_000,
+      estimated: true,
+    });
+    expect(callCostOf(rescued, { price })).toMatchObject({ estimated: true });
+    // A model without a price costs 0, and the cost is not an estimate.
+    expect(callCostOf(rescued, {})).toMatchObject({ costUsd: 0, estimated: false });
+    // A model without a price costs 0 also with fallbackPrices, because no budget limits it.
+    expect(callCostOf(rescued, { fallbackPrices: { 'claude-opus-4-8': fallbackPrice } })).toMatchObject({ costUsd: 0, estimated: false });
+    // A key of the object prototype is not a price.
+    expect(callCostOf({ ...rescued, attempts: [{ ...rescued.attempts[1]!, model: 'constructor' }] }, { price, fallbackPrices: {} })).toMatchObject({ estimated: true });
+  });
+
+  it('prices a usage without attempts as before', () => {
+    const usage = { inputTokens: 1_000, outputTokens: 500, cachedInputTokens: 100 };
+    expect(callCostOf(usage, { price, fallbackPrices: { 'claude-opus-4-8': fallbackPrice } })).toEqual({
+      ...usage,
+      costUsd: costOf(usage, price),
+      estimated: false,
+    });
+  });
+
+  it('records servedBy and the estimate in model_calls, the log entry and the metrics, and counts each attempt', async () => {
+    const config = scripted([{ text: 'Rescued.', usage: rescued }, { text: 'Plain.' }], { price });
+    const calls: Array<[string, ModelCallUsage]> = [];
+    const metrics = { modelCalled: (model: string, usage: ModelCallUsage) => calls.push([model, usage]) };
+    const { h } = await start({ models: { default: ScriptedModel.configure(config) }, metrics });
+    script = async (_input, _ctx, client) => {
+      const first = await client.generate('first', { instructions: 'Answer.', input: 'x' });
+      await client.generate('second', { instructions: 'Answer.', input: 'y' });
+      return first.usage;
+    };
+
+    const id = await submit(h);
+    await finished(h, id);
+
+    const cost = (200 * 4 + 10 * 20) / 1_000_000;
+    expect((await view(h, id)).result).toEqual({ inputTokens: 200, outputTokens: 10, cachedInputTokens: 0, costUsd: cost });
+    const rows = await usageRows(h, id);
+    expect(rows.map((row) => [row.step, row.input_tokens, row.output_tokens, row.served_by, row.cost_estimated])).toEqual([
+      ['first/turn-1', 200, 10, 'claude-opus-4-8', true],
+      ['second/turn-1', 1_000, 500, null, false],
+    ]);
+    expect(Number(rows[0]!.cost_usd)).toBeCloseTo(cost, 6);
+    expect(calls[0]).toEqual(['default', { inputTokens: 200, outputTokens: 10, costUsd: cost, servedBy: 'claude-opus-4-8' }]);
+    expect(calls[1]![1]).not.toHaveProperty('servedBy');
+    const [rescuedEntry, plainEntry] = await logRows(h, id, 'model.call');
+    expect(rescuedEntry).toMatchObject({
+      meta: { call: 'first', servedBy: 'claude-opus-4-8', costEstimated: true },
+      usage: { inputTokens: 200, outputTokens: 10, costUsd: cost },
+    });
+    expect(plainEntry!.meta).not.toHaveProperty('servedBy');
+    expect(plainEntry!.meta).not.toHaveProperty('costEstimated');
   });
 });
 

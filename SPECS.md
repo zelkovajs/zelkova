@@ -2748,8 +2748,26 @@ export interface ModelRequest {
 export interface ModelResponse {
   content: ContentPart[];             // text, tool_call and vendor parts
   stopReason: 'end' | 'tool_calls' | 'max_tokens';
-  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number }; // inputTokens excludes cachedInputTokens: the provider prices each one at its own price
+  usage: ModelUsage;
 }
+
+export interface ModelUsage {
+  inputTokens: number;                // excludes cachedInputTokens: the provider prices each one at its own price
+  outputTokens: number;
+  cachedInputTokens?: number;
+  servedBy?: string;                  // #752: the vendor's model ID of the fallback model that answered
+  attempts?: ModelAttempt[];          // #752: each attempt of the call, the refused attempts too
+}
+
+export interface ModelAttempt {
+  model?: string;                     // the vendor's model ID, if the vendor states it
+  fallback?: boolean;                 // true for an attempt of a fallback model
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+}
+
+export interface ModelPrice { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number } // USD
 
 export interface ModelAdapter extends AdapterLifecycle {
   readonly capabilities: { tools: boolean; structuredOutput: boolean; contextTokens: number };
@@ -2760,7 +2778,8 @@ export function ModelAdapterKind(options: { kind: string }): ClassDecorator;
 /** Each adapter's configure() accepts at least these. */
 export interface ModelConfig {
   credentials?: string;               // stored secret model.<credentials>
-  price?: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number }; // USD
+  price?: ModelPrice;
+  fallbackPrices?: Record<string, ModelPrice>; // #752: the price of each fallback model, by the vendor's model ID
 }
 ```
 
@@ -2770,7 +2789,7 @@ export interface LlmProvider {
   /** The llm settings that the tool loop reads. */
   readonly defaults: { model: string; maxTurns: number; maxOutputTokens: number };
   /** For the tool loop: undefined for a name that is not registered. structuredOutput comes from the current adapter. */
-  modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price'] } | undefined;
+  modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price']; fallbackPrices: ModelConfig['fallbackPrices'] } | undefined;
   /** Checks 2 to 7, then one adapter call with the timeout, the retries and the usage records. */
   turn(input: TurnInput): Promise<ModelResponse>;
   /** Names and settings, for /v1/admin/models and the console. `capabilities` is null for a model whose adapter did not open. */
@@ -2860,6 +2879,8 @@ create table model_calls (
   cost_usd             numeric(14,6) not null,
   duration_ms          integer not null,
   error_code           text,                     -- set for a failed adapter call, which has no tokens and no cost
+  served_by            text,                     -- #752: the vendor's model ID of the fallback model that answered
+  cost_estimated       boolean not null default false, -- #752: a fallback model had no price
   created_at           timestamptz not null default now(),
   purge_after          timestamptz not null      -- created_at + 13 months
 );
@@ -2918,6 +2939,8 @@ Because every turn and tool call is saved as a step of its own, a model call tha
 **Retries and timeouts.** Each adapter call has a timeout of `llm.callTimeout`. The provider retries a `rate_limited`, `source_unavailable`, or `timeout` error in place, up to `llm.retry.attempts` times. It waits `details.retryAfter` when given (at most 60 seconds), and otherwise backs off from 1 second. Errors that remain go to the step, which retries by the runtime's rules and replays the saved turns. So the step retries a remaining `rate_limited` or `source_unavailable`, and it does not retry a remaining `timeout`. A context-length error from the adapter is `invalid_input` with `details.reason = 'context_too_long'`, and nothing retries it.
 
 **Recording usage.** After each adapter response, and before the turn's sub-step is saved, one transaction inserts a `model_calls` row and adds the cost to the three `model_spend` rows: the run, the workflow for this month, and the account for this month. Cost is the price per million tokens from the model's config times its tokens; a model without a price costs 0 and is not limited by budgets, though its tokens are counted. A failed adapter call also inserts a `model_calls` row, with its `error_code`, no tokens and no cost. This applies also to each attempt that the provider retries in place. The row adds nothing to `model_spend`. A replayed turn runs no adapter call, so it records nothing. If the instance stops between recording and saving, the turn runs again and is recorded again, which is correct: the provider was called twice. Each turn also writes a `model.call` log entry with the model, tokens, cost, duration, and stop reason, never the prompt or the response.
+
+**A call that a fallback model answered (#752).** An adapter can set `usage.servedBy` and `usage.attempts`. Then the tokens of the call are the sum of the attempts. The provider prices each attempt with the price of its model. An attempt of the requested model, a refused attempt too, has `price`. An attempt with `fallback: true` has the price of its `model` in `fallbackPrices`. If the map has no price for that model, the attempt has `price`, and the cost is an estimate. A model without `price` costs 0, also with `fallbackPrices`, so no budget limits it. The `model_calls` row then has `cost_estimated = true`. The row holds `servedBy` in `served_by`. The `model.call` entry holds `servedBy` and `costEstimated: true` in `meta`. The metrics get the attribute `served_by`. A usage without `attempts` costs as before, and its row, entry and metrics do not change.
 
 **Chat.** `chatClient` runs the same loop without tools. The provider runs the same checks, except the checks about runs: no step, no restricted models, and only the account budget. A chat call offers no tools, saves no turns, and records usage with `purpose: 'chat'` and no run. If a chat call stops before its end, the provider keeps nothing, and the chat session manager asks again.
 
@@ -4531,7 +4554,7 @@ The exporter reads the two variables once, at startup. `zelkova config` prints `
 | `zelkova.runs.finished` by outcome | Counts of finished runs |
 | `zelkova.queue.oldest_seconds` | Age of the oldest queued run |
 | `zelkova.steps.retries` by workflow | Step retries |
-| `zelkova.model.cost_usd` and `zelkova.model.tokens` by model | Model spend and tokens |
+| `zelkova.model.cost_usd` and `zelkova.model.tokens` by model | Model spend and tokens. A call that a fallback model answered also has `served_by` (#752) |
 | `zelkova.adapters.available` by adapter | 1 or 0 for each data, storage, and model adapter |
 | `zelkova.logs.dropped` | Log entries dropped from a full buffer |
 | `zelkova.http.requests` by method, route pattern and status | Request counts and durations |
@@ -5035,6 +5058,8 @@ export const crmQueries = {
 A `408` reply is `source_unavailable` with `request_timeout`. The OpenAI-compatible adapter has more settings, and its part below states them. A refusal of the model is `non_retryable` with `model_refused`. A reply that a content filter stopped is `non_retryable` with `content_filtered`. A `temperature` that the model refuses is `invalid_input`. `usage.inputTokens` excludes the cached input tokens, which go in `cachedInputTokens`.
 
 The Anthropic adapter also takes `effort` and `fallbacks` (#750). It sends `effort` as `output_config.effort`. It sends `fallbacks` with the beta `server-side-fallback-2026-07-01`. Without the two fields, its request does not change. If a fallback model rescues a refusal, the call returns the reply of the fallback model. The adapter keeps each `fallback` block in a `vendor` part, in its place.
+
+If `usage.iterations` of the reply has a `fallback_message` entry, a fallback model answered (#752). A later turn that stays on the fallback model has that entry, but no `fallback` block. The adapter then sets `usage.servedBy` to the top-level `model` of the reply. It sets `usage.attempts` to one attempt for each entry of `usage.iterations`. An attempt is a fallback attempt if its entry is `fallback_message`, or if a `fallback` block or a `fallback_message` entry names its model. A reply without a `fallback_message` entry gives neither field.
 
 **OpenAI-compatible (milestone 5).** One adapter serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. Decision record 0007 states the trial and its manual run against OpenAI, Ollama and vLLM.
 

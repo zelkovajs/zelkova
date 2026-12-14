@@ -53,6 +53,10 @@ export interface ModelCallsTable {
   cost_usd: ColumnType<string, number | string, number | string>;
   duration_ms: number;
   error_code: string | null;
+  /** The vendor's model ID of the fallback model that answered, or null (#752). */
+  served_by: ColumnType<string | null, string | null | undefined, string | null>;
+  /** True if a fallback model had no price, so the cost used the price of the requested model (#752). */
+  cost_estimated: ColumnType<boolean, boolean | undefined, boolean>;
   created_at: ColumnType<Date, Date | undefined, Date>;
   /** `created_at` plus 13 months. */
   purge_after: ColumnType<Date, Date, Date>;
@@ -140,6 +144,15 @@ export const llmMigrations: Migration[] = [
         updated_at  timestamptz not null default now(),
         primary key (scope, target)
       )`,
+    ],
+  },
+  {
+    // The fallback model of issue #752. The migration only adds columns with a default, so
+    // an older instance runs on the new schema during a rolling restart.
+    id: '202612140500_llm_model-calls-served-by',
+    sql: [
+      `alter table model_calls add column served_by text`,
+      `alter table model_calls add column cost_estimated boolean not null default false`,
     ],
   },
 ];

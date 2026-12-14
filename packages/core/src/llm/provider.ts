@@ -152,7 +152,7 @@ export interface LlmProvider {
    * The facts of a registered model that the tool loop needs, or `undefined` for a name
    * that is not registered. `structuredOutput` comes from the current adapter.
    */
-  modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price'] } | undefined;
+  modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price']; fallbackPrices: ModelConfig['fallbackPrices'] } | undefined;
   /**
    * Sends one model turn. It runs checks 3, 4 and 7 before each turn, also before a saved
    * turn. It runs checks 5 and 6 only before an adapter call, not before a saved turn.
@@ -656,15 +656,15 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
    */
   async function turn(model: ModelState, call: string, step: string, request: ModelRequest, scope: TurnScope): Promise<ModelResponse> {
     const { signal, idempotencyKey } = scope;
-    const record = (usage: ModelResponse['usage'], costUsd: number, durationMs: number, errorCode: ErrorCode | null): Promise<void> =>
+    const record = (cost: CallCost, servedBy: string | null, durationMs: number, errorCode: ErrorCode | null): Promise<void> =>
       recordUsage({
         runId: scope.runId,
         step: scope.step,
         accountId: scope.accountId,
         workflow: scope.workflow,
         model: model.name,
-        usage,
-        costUsd,
+        cost,
+        servedBy,
         durationMs,
         errorCode,
       });
@@ -685,7 +685,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         const durationMs = clock.now().getTime() - startedAt;
         const retry = RETRY_IN_PLACE.includes(error.code) && attempt < settings.retry.attempts;
         // A failed call gets a row too, with its error code. It has no tokens and no cost.
-        await record({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 }, 0, durationMs, error.code);
+        await record({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0, estimated: false }, null, durationMs, error.code);
         logger.write({
           kind: 'model.call',
           name: model.name,
@@ -700,24 +700,33 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         continue;
       }
       const durationMs = clock.now().getTime() - startedAt;
-      const cost = costOf(response.usage, model.config.price);
+      const cost = callCostOf(response.usage, model.config);
+      const servedBy = response.usage.servedBy ?? null;
       // If the instance stops after this commit and before the sub-step saves the
       // response, the turn runs again and records again. The vendor got two calls.
-      await record(response.usage, cost, durationMs, null);
-      metrics.modelCalled(model.name, { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost });
+      await record(cost, servedBy, durationMs, null);
+      metrics.modelCalled(model.name, {
+        inputTokens: cost.inputTokens,
+        outputTokens: cost.outputTokens,
+        costUsd: cost.costUsd,
+        ...(servedBy !== null ? { servedBy } : {}),
+      });
       logger.write({
         kind: 'model.call',
         name: model.name,
         accountId: scope.accountId as AccountId,
         outcome: 'ok',
         durationMs,
-        usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: cost },
+        usage: { inputTokens: cost.inputTokens, outputTokens: cost.outputTokens, costUsd: cost.costUsd },
         meta: {
           call,
           step,
           attempt,
           stopReason: response.stopReason,
-          cachedInputTokens: response.usage.cachedInputTokens ?? 0,
+          cachedInputTokens: cost.cachedInputTokens,
+          // Only a call that a fallback model answered has these keys (#752).
+          ...(servedBy !== null ? { servedBy } : {}),
+          ...(cost.estimated ? { costEstimated: true } : {}),
         },
       });
       return response;
@@ -736,8 +745,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     accountId: string;
     workflow: string | null;
     model: string;
-    usage: ModelResponse['usage'];
-    costUsd: number;
+    cost: CallCost;
+    servedBy: string | null;
     durationMs: number;
     errorCode: ErrorCode | null;
   }): Promise<void> {
@@ -755,10 +764,12 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
           workflow: entry.workflow,
           purpose: entry.runId === null ? 'chat' : 'workflow',
           model: entry.model,
-          input_tokens: entry.usage.inputTokens,
-          output_tokens: entry.usage.outputTokens,
-          cached_input_tokens: entry.usage.cachedInputTokens ?? 0,
-          cost_usd: entry.costUsd,
+          input_tokens: entry.cost.inputTokens,
+          output_tokens: entry.cost.outputTokens,
+          cached_input_tokens: entry.cost.cachedInputTokens,
+          cost_usd: entry.cost.costUsd,
+          served_by: entry.servedBy,
+          cost_estimated: entry.cost.estimated,
           duration_ms: Math.max(0, Math.round(entry.durationMs)),
           error_code: entry.errorCode,
           created_at: now,
@@ -766,7 +777,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         })
         .execute();
       if (entry.errorCode !== null) return;
-      const totals = { cost_usd: entry.costUsd, input_tokens: entry.usage.inputTokens, output_tokens: entry.usage.outputTokens, updated_at: now, purge_after: purgeAfter };
+      const totals = { cost_usd: entry.cost.costUsd, input_tokens: entry.cost.inputTokens, output_tokens: entry.cost.outputTokens, updated_at: now, purge_after: purgeAfter };
       await tx
         .insertInto('model_spend')
         .values([
@@ -831,7 +842,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     modelOf: (name) => {
       const model = models.get(name);
       if (model === undefined) return undefined;
-      return { structuredOutput: model.swap.current()?.capabilities.structuredOutput === true, price: model.config.price };
+      return { structuredOutput: model.swap.current()?.capabilities.structuredOutput === true, price: model.config.price, fallbackPrices: model.config.fallbackPrices };
     },
     turn: sendTurn,
     models: listModels,
@@ -868,7 +879,19 @@ const tokens = z.number().int().nonnegative();
 const modelResponse = z.object({
   content: z.array(contentPart),
   stopReason: z.enum(['end', 'tool_calls', 'max_tokens']),
-  usage: z.object({ inputTokens: tokens, outputTokens: tokens, cachedInputTokens: tokens.optional() }),
+  usage: z.object({
+    inputTokens: tokens,
+    outputTokens: tokens,
+    cachedInputTokens: tokens.optional(),
+    servedBy: z.string().min(1).optional(),
+    attempts: z.array(z.object({
+      model: z.string().optional(),
+      fallback: z.boolean().optional(),
+      inputTokens: tokens,
+      outputTokens: tokens,
+      cachedInputTokens: tokens.optional(),
+    })).optional(),
+  }),
 });
 
 /**
@@ -926,13 +949,48 @@ function validLimit(value: unknown): value is number {
 }
 
 /** The cost in USD of the tokens. A model without a price costs 0. */
-export function costOf(usage: ModelResponse['usage'], price: ModelConfig['price']): number {
+export function costOf(usage: Pick<ModelResponse['usage'], 'inputTokens' | 'outputTokens' | 'cachedInputTokens'>, price: ModelConfig['price']): number {
   if (price === undefined) return 0;
   const cached = usage.cachedInputTokens ?? 0;
   const cost = usage.inputTokens * price.inputPerMTok
     + cached * (price.cachedInputPerMTok ?? price.inputPerMTok)
     + usage.outputTokens * price.outputPerMTok;
   return cost / 1_000_000;
+}
+
+/** The tokens and the cost of one adapter call. `estimated` is true if a price was missing for a fallback model. */
+export interface CallCost {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  costUsd: number;
+  estimated: boolean;
+}
+
+/**
+ * The tokens and the cost of one adapter call (#752). If the usage has `attempts`, each
+ * attempt counts. An attempt of the requested model has `price`. A fallback attempt has
+ * the price of its model in `fallbackPrices`. Without that price, it has `price`, and the
+ * cost is an estimate. A model without `price` costs 0, so `fallbackPrices` then has no effect.
+ */
+export function callCostOf(usage: ModelResponse['usage'], config: Pick<ModelConfig, 'price' | 'fallbackPrices'>): CallCost {
+  const attempts = usage.attempts !== undefined && usage.attempts.length > 0 ? usage.attempts : [usage];
+  const sum: CallCost = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0, estimated: false };
+  for (const attempt of attempts) {
+    let price = config.price;
+    // A model without a price costs 0, also for its fallback attempts. So no budget limits it.
+    if (price !== undefined && 'fallback' in attempt && attempt.fallback === true) {
+      const prices = config.fallbackPrices;
+      const own = attempt.model !== undefined && prices !== undefined && Object.hasOwn(prices, attempt.model) ? prices[attempt.model] : undefined;
+      if (own !== undefined) price = own;
+      else sum.estimated = true;
+    }
+    sum.inputTokens += attempt.inputTokens;
+    sum.outputTokens += attempt.outputTokens;
+    sum.cachedInputTokens += attempt.cachedInputTokens ?? 0;
+    sum.costUsd += costOf(attempt, price);
+  }
+  return sum;
 }
 
 /** The wait before in-place retry `attempt + 1`: `details.retryAfter`, at most 60 seconds, or a backoff from 1 second. */

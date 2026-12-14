@@ -58,7 +58,12 @@ export function LogTable({ entries, showRun = true }: { entries: readonly LogVie
                   )}
                 </TableCell>
               )}
-              <TableCell>{entry.name ?? ''}</TableCell>
+              <TableCell>
+                {entry.name ?? ''}
+                {typeof entry.meta?.['servedBy'] === 'string' && (
+                  <span className="block text-xs text-muted-foreground">{t('logs.servedBy', { model: entry.meta['servedBy'] })}</span>
+                )}
+              </TableCell>
               <TableCell className="max-w-md">
                 {details !== undefined && (
                   <details>

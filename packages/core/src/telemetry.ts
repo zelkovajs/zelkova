@@ -179,9 +179,11 @@ export function startTelemetry(options: TelemetryOptions): Telemetry {
     runFinished: (outcome) => runsFinished.add(1, { outcome }),
     stepRetried: (workflow) => stepRetries.add(1, { workflow }),
     modelCalled(model, usage) {
-      modelCost.add(usage.costUsd, { model });
-      modelTokens.add(usage.inputTokens, { model, type: 'input' });
-      modelTokens.add(usage.outputTokens, { model, type: 'output' });
+      // A call that a fallback model answered also has the attribute `served_by` (#752).
+      const labels: Attributes = usage.servedBy !== undefined ? { model, served_by: usage.servedBy } : { model };
+      modelCost.add(usage.costUsd, labels);
+      modelTokens.add(usage.inputTokens, { ...labels, type: 'input' });
+      modelTokens.add(usage.outputTokens, { ...labels, type: 'output' });
     },
     logsDropped: (count) => logsDropped.add(count),
     httpRequest: ({ method, route, status, durationMs }) => httpRequests.record(durationMs / 1_000, { method, route, status }),

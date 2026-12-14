@@ -26,8 +26,39 @@ export interface ModelRequest {
 export interface ModelResponse {
   content: ContentPart[];             // text, tool_call and vendor parts
   stopReason: 'end' | 'tool_calls' | 'max_tokens';
-  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
+  usage: ModelUsage;
 }
+
+/**
+ * The tokens of one call. An adapter sets `servedBy` and `attempts` only for a call that a
+ * fallback model of the vendor answered (#752). An adapter without them works as before.
+ */
+export interface ModelUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+  /** The vendor's model ID of the model that answered. */
+  servedBy?: string;
+  /**
+   * The tokens of each attempt of the call, the refused attempts too. If the list is set,
+   * the provider calculates the tokens and the cost of the call from it.
+   */
+  attempts?: ModelAttempt[];
+}
+
+/** The tokens of one attempt of a call. */
+export interface ModelAttempt {
+  /** The vendor's model ID of the model that made the attempt, if the vendor states it. */
+  model?: string;
+  /** True for an attempt of a fallback model. Such an attempt has the price of its model in `fallbackPrices`. */
+  fallback?: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+}
+
+/** The price of a model in USD per million tokens. */
+export interface ModelPrice { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number }
 
 export interface ModelAdapter extends AdapterLifecycle {
   readonly capabilities: { tools: boolean; structuredOutput: boolean; contextTokens: number };
@@ -37,7 +68,12 @@ export interface ModelAdapter extends AdapterLifecycle {
 /** Each adapter's configure() accepts at least these. */
 export interface ModelConfig {
   credentials?: string;               // stored secret model.<credentials>
-  price?: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number }; // USD
+  price?: ModelPrice;
+  /**
+   * The price of each fallback model, by the vendor's model ID. A fallback attempt of a
+   * model that is not in the map has `price`, and the cost of the call is an estimate.
+   */
+  fallbackPrices?: Record<string, ModelPrice>;
 }
 
 /** A model adapter class. Its constructor receives the configuration of `configure`. */
