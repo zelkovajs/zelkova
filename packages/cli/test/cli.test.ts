@@ -213,6 +213,8 @@ if (process.env.ZELKOVA_DEV === '1') {
     const published = run.args[run.args.indexOf('-p') + 1]!;
     expect(published).toMatch(/^127\.0\.0\.1:\d+:3000$/);
     expect(got.url).toBe(`ws://127.0.0.1:${published.split(':')[1]}/`);
+    // The seccomp profile of the package lets Chromium use its sandbox (#765).
+    expect(run.args[run.args.indexOf('--security-opt') + 1]).toMatch(/^seccomp=.*node_modules\/@zelkovajs\/adapter-browser\/worker\/seccomp\.json$/);
     expect((await calls()).at(-1)).toBe('stopped');
     expect(printed.join('\n')).toContain(`Started a local browser worker at ${got.url}.`);
   }, 60_000);

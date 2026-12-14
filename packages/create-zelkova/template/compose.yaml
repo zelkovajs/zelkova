@@ -75,6 +75,9 @@ services:
     build: ./node_modules/@zelkovajs/adapter-browser/worker
     shm_size: 1gb
     mem_limit: 2g
+    # The seccomp profile lets Chromium use its sandbox. The deploy guide states why.
+    security_opt:
+      - seccomp=./node_modules/@zelkovajs/adapter-browser/worker/seccomp.json
     environment:
       ZELKOVA_BROWSER_WORKER_SECRET: ${ZELKOVA_BROWSER_WORKER_SECRET:-}
     networks: [private]

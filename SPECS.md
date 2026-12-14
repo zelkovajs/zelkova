@@ -3986,6 +3986,8 @@ The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` 
 - At the `disconnected` event, the adapter drops its browser object and connects again at the next call. An operation in progress fails at once. A worker that is down or that ends gives `source_unavailable` with `details.reason = 'connection_failed'`, and the step retries. The instance continues.
 - No log entry, no error and no standard output line holds the worker secret.
 - The image has a `HEALTHCHECK`. It sends a plain GET to the gate, and expects `404`. The check holds no secret, and it starts no browser (#764).
+- The container starts as root. The worker starts `run-server`, and so each Chromium, as `pwuser`. Then the gate becomes the user `gate`. So a Chromium process cannot read the worker secret (#765).
+- Chromium runs with its sandbox when the container allows a user namespace. The seccomp profile `seccomp.json` of the worker directory allows it: it is the default profile of Docker with one more rule for `clone` and `unshare`. `run-server` drops `chromiumSandbox`, so the wrapper removes `--no-sandbox`. Without the profile, Chromium runs without its sandbox, and the worker writes a line about it at its start (#765).
 
 **The re-login wait.** When an attempt of a step fails with `source_unavailable`, `credential_rejected` and the `details.connection` of a browser connection, the runtime opens a re-login wait. Section Router and runs, "Re-login waits", states the steps in the runtime. The browser module gives the runtime the answer rule:
 

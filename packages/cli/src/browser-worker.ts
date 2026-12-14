@@ -76,7 +76,7 @@ export async function startDevWorker(
 
   // One name for each project, so a container that an earlier run left goes away first.
   const name = `zelkova-dev-worker-${createHash('sha256').update(resolve(context.cwd)).digest('hex').slice(0, 8)}`;
-  const { port, child } = await runWorker(name, env);
+  const { port, child } = await runWorker(name, workerDir, env);
   let stopping = false;
   child.once('exit', () => {
     if (!stopping) context.printError('The local browser worker ended. Restart zelkova dev to start it again.');
@@ -108,14 +108,16 @@ const PORT_ATTEMPTS = 3;
  * A different process can take the free port before Docker publishes it. Then the
  * function runs the container again on a new free port.
  */
-async function runWorker(name: string, env: CliContext['env']): Promise<{ port: number; child: ChildProcess }> {
+async function runWorker(name: string, workerDir: string, env: CliContext['env']): Promise<{ port: number; child: ChildProcess }> {
   for (let attempt = 1; ; attempt++) {
     await docker(['rm', '-f', name], env);
     const port = await freePort();
-    // The secret goes to Docker in the environment, not in the arguments.
+    // The secret goes to Docker in the environment, not in the arguments. The seccomp
+    // profile of the package lets Chromium use its sandbox (#765).
+    const seccomp = `seccomp=${join(workerDir, 'seccomp.json')}`;
     const child = spawn(
       'docker',
-      ['run', '--rm', '--name', name, '--shm-size', '1g', '-e', WORKER_SECRET_VARIABLE, '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
+      ['run', '--rm', '--name', name, '--shm-size', '1g', '--security-opt', seccomp, '-e', WORKER_SECRET_VARIABLE, '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
       // Its own process group, as the application has: a Ctrl-C at the terminal reaches
       // only zelkova dev, and stop() then ends the worker.
       { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true },

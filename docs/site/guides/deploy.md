@@ -464,6 +464,8 @@ Put the worker on a private network with the instances. Publish no port of the w
 - A filter proxy in the container passes on only the requests to the allowed origins
   of a browser connection.
 - Chromium in the worker sends no WebRTC traffic past that proxy.
+- The gate and Chromium run as two different users. A Chromium process cannot read
+  the worker secret.
 
 A process on the Docker host can reach a container on a private network. So keep the
 secret also on a single host.
@@ -472,6 +474,30 @@ secret also on a single host.
 private network. Only the instance publishes a port, on `127.0.0.1`:
 
 <<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
+
+### The Chromium sandbox and the users of the container
+
+Chromium in the worker runs with its sandbox only if the container allows a user
+namespace. The default seccomp profile of Docker refuses a user namespace. So give
+the container the seccomp profile `seccomp.json` of the worker directory:
+
+```sh
+docker run --security-opt seccomp=node_modules/@zelkovajs/adapter-browser/worker/seccomp.json ...
+```
+
+The profile is the default profile of Docker with one more rule. The rule lets a
+process make a user namespace. Without the profile, Chromium runs without its
+sandbox. The worker then writes a line about it at its start.
+
+- On a platform without a custom seccomp profile, the worker runs without the
+  sandbox. The two users below are then the second layer of defense.
+- The container must start as root, the default user of the image. Do not set a
+  different user, for example with `docker run --user`.
+- The worker starts Chromium as the user `pwuser`. Then the worker becomes the user
+  `gate`. So a Chromium process cannot read the worker secret.
+- The container needs the capabilities `SETUID` and `SETGID`, and the sandbox needs
+  `SYS_CHROOT`. Docker gives them by default. If you remove all capabilities, add
+  these three again.
 
 ### Memory and the init process
 
@@ -516,6 +542,8 @@ without a browser adapter, the command needs no Docker. The command reads the mo
 at its start. So restart it after you add a browser adapter.
 The command builds the image, and it writes a new secret to
 `.zelkova/browser-worker.secret`. It publishes the worker port on `127.0.0.1` only.
+It gives the container the seccomp profile of the package, so Chromium runs with its
+sandbox.
 At its end, it stops the worker. Without Docker, the command stops and tells you to
 install Docker.
 
