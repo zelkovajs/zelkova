@@ -34,7 +34,7 @@ The Anthropic model adapter connects the LLM provider to the Anthropic Messages 
 
 The LLM provider does not know the format of a vendor. It sends one model request for each turn, and it expects one model response or one Zelkova error. Each vendor needs an adapter for this change. This adapter is for Anthropic. The adapter uses the official vendor SDK, so it does not build HTTP requests itself.
 
-The configuration has the model ID of the vendor, the name of the stored key, and the price per million tokens. A test or a proxy can also set the base URL of the API.
+The configuration has the model ID of the vendor, the name of the stored key, and the price per million tokens. A test or a proxy can also set the base URL of the API. Two optional fields change the request: the effort of the model and the fallback models for a refusal. Without them, the request does not change.
 
 ## Related Work
 
@@ -84,7 +84,17 @@ The token counts follow these rules:
 - The cached input tokens are the tokens that the cache read.
 - The output tokens are the output tokens of the vendor.
 
+If the configuration has an effort, the adapter sends it as `output_config.effort`, next to the schema.
+
 If the model refuses the request, the call fails as "non retryable" with the reason "model refused".
+
+### Refusal fallback
+
+If the configuration has fallback models, the adapter sends the request to the beta endpoint with the beta `server-side-fallback-2026-07-01`. The value is `'default'` or a list of models. With `'default'`, the API chooses the fallback model from the category of the refusal. When the requested model refuses, the API sends the same request to a fallback model in the same call. The adapter returns the reply of that model.
+
+The reply then holds a `fallback` block at each change of the model. The adapter keeps it in a vendor part, in its place. The API reads that place to check the thinking blocks of the turn. The adapter drops each thinking block and each tool use before the last `fallback` block, because the API refuses them in the next request. A request without fallback models drops a `fallback` part, because only the beta endpoint accepts it.
+
+If each model of the chain refuses, the call fails as "model refused". The token counts are those of the model that answered.
 
 ### Tools and thinking blocks
 
@@ -94,6 +104,7 @@ If the model refuses the request, the call fails as "non retryable" with the rea
 | tool call | tool use, in an assistant message | both |
 | tool result, in a tool message | tool result, in a user message | to the vendor |
 | vendor part with the vendor "anthropic" | thinking or redacted thinking, with its signature | both |
+| vendor part with the vendor "anthropic" | fallback, with the two model IDs | both, only with fallback models |
 
 A model with extended thinking thinks before it calls a tool. The API needs those thinking blocks again in the next request, unchanged and in their place. So the adapter puts each thinking block into a vendor part. The LLM provider saves the part with the turn and sends it back, but does not read it. The adapter does not turn off extended thinking for a call with tools.
 

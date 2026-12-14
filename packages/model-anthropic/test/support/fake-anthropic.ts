@@ -22,11 +22,16 @@ export interface FakeAnthropic extends ModelAdapterFake {
   bodies(): readonly Record<string, unknown>[];
   /** The headers of each `POST /v1/messages`, in order. */
   headers(): readonly IncomingMessage['headers'][];
+  /** The raw text of each body of `POST /v1/messages`, in order. */
+  rawBodies(): readonly string[];
+  /** Queues a reply that the fake sends as it is, with the status 200. */
+  replyMessage(message: Record<string, unknown>): void;
   close(): Promise<void>;
 }
 
 export async function startFakeAnthropic(models: readonly FakeModelInfo[], credential = 'sk-ant-test-key'): Promise<FakeAnthropic> {
-  let queue: FakeModelReply[] = [];
+  let queue: Array<FakeModelReply | { kind: 'message'; message: Record<string, unknown> }> = [];
+  let rawBodies: string[] = [];
   let received: FakeReceivedRequest[] = [];
   let bodies: Record<string, unknown>[] = [];
   let headers: IncomingMessage['headers'][] = [];
@@ -71,7 +76,9 @@ export async function startFakeAnthropic(models: readonly FakeModelInfo[], crede
       return;
     }
 
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+    const raw = Buffer.concat(chunks).toString('utf8');
+    rawBodies.push(raw);
+    const body = JSON.parse(raw) as Record<string, unknown>;
     bodies.push(body);
     headers.push(req.headers);
     received.push(toReceived(body));
@@ -82,6 +89,9 @@ export async function startFakeAnthropic(models: readonly FakeModelInfo[], crede
       return;
     }
     switch (reply.kind) {
+      case 'message':
+        json(res, 200, reply.message);
+        return;
       case 'text':
       case 'max_tokens': {
         const usage = reply.kind === 'text' ? reply.usage : undefined;
@@ -135,8 +145,13 @@ export async function startFakeAnthropic(models: readonly FakeModelInfo[], crede
     closedByClient: () => closed,
     bodies: () => bodies,
     headers: () => headers,
+    rawBodies: () => rawBodies,
+    replyMessage: (message) => {
+      queue.push({ kind: 'message', message });
+    },
     reset: () => {
       queue = [];
+      rawBodies = [];
       received = [];
       bodies = [];
       headers = [];
