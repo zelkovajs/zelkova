@@ -30,7 +30,7 @@ optional field that the next table names:
 
 The adapter sends `effort` as `output_config.effort` in each request. Without `effort`,
 the request has no effort, and the model uses its default effort. The default differs
-between models. For example, Claude Opus 5.5 uses `medium`.
+between models.
 
 The adapter does not send `temperature`. The SDK sends the API version `2026-10-21`,
 and that version refuses `temperature`.
