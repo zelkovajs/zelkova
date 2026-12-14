@@ -11,12 +11,10 @@ does not know which database, file system or model is on the other side.
 
 ![The core, with an adapter layer to each outside entity](./overview.svg)
 
-In the diagram, a dashed box or arrow is a planned part. It is not in this version.
-
 | Entity | What it is | How the core reaches it in this version |
 | --- | --- | --- |
-| Users | The console, web apps, programs and MCP clients | The web server and the MCP server |
-| Data sources | Databases and HTTP APIs of the organization | Data adapters, such as `PostgresAdapter` and `HttpApiAdapter` |
+| Users | The console, web apps, programs, MCP clients and chat apps such as Slack | The web server and the MCP server. A chat app reaches the web server through a chat service adapter, such as the Slack adapter |
+| Data sources | Databases, HTTP APIs and websites of the organization | Data adapters, such as `PostgresAdapter` and `HttpApiAdapter`. A browser adapter reaches a website that has no API |
 | Storage | File systems and cloud drives | Storage adapters, such as `FileSystemAdapter` and `GoogleDriveAdapter` |
 | Model providers | The vendors of AI models | Model adapters, such as `AnthropicModel` |
 | Key store | The place that holds the master key | The master key provider: `env`, or `gcp-kms` for Google Cloud KMS |
@@ -42,15 +40,14 @@ core, and the outbound group reaches the systems outside.
 
 ![The core in four groups: intake, runtime, governance and outbound](./core.svg)
 
-In the diagram, a dotted box or arrow is a planned part. It is not in this version.
 The diagram draws only the paths that the order of the groups does not show.
 
 | Group | Modules in this version | What the group does |
 | --- | --- | --- |
-| Intake | The web server and the MCP server | Turns each call into one internal request for the router |
+| Intake | The web server, the MCP server, the chat session manager, the scheduler and the login view | Turns each call into one internal request for the router |
 | Runtime | The router, the workflows and the tools | Decides what to do. It holds no credential |
 | Governance | Identity, access management, the logger and the system store | Knows the caller, checks each call out of the core, records what happens, and keeps the state and the secrets |
-| Outbound | The data contexts, the data and storage adapters, and the LLM provider | Reaches the data of the organization and the model providers, each with its credential |
+| Outbound | The data contexts, the data and storage adapters, the LLM provider and the browser module | Reaches the data of the organization and the model providers, each with its credential |
 
 The router checks who may start each workflow. After that, each call out of the core
 goes through access management. A data context asks access management before each
