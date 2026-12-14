@@ -106,6 +106,12 @@ class MoreAdapter {
   }
 
   @BrowserOperation({ input: z.object({}), effect: 'read' })
+  async agent(page: Page) {
+    const response = await page.goto(`${portal}/account`);
+    return { script: await page.evaluate('navigator.userAgent'), header: (await response!.request().allHeaders())['user-agent'] };
+  }
+
+  @BrowserOperation({ input: z.object({}), effect: 'read' })
   async mixed(page: Page) {
     await page.goto(`${portal}/mixed`);
     await page.waitForTimeout(500);
@@ -228,6 +234,13 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
       },
       call: ['wait', { ms: 0 }],
     },
+  });
+
+  it('sends the user agent of a normal Chrome, with no Headless, in the page and in the request (#758)', async () => {
+    const made = await adapter(memoryPort(site.login()), {}, More);
+    const { script, header } = (await call(made, 'agent', {})) as { script: string; header: string };
+    expect(script).toMatch(/^Mozilla\/5\.0 \(X11; Linux x86_64\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/);
+    expect(header).toBe(script);
   });
 
   it('acceptance 15: an origin that is not on the list gets no request from a redirect, an image or a WebSocket', async () => {

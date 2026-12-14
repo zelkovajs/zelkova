@@ -64,6 +64,8 @@ The gate sets the channel `chromium`. The full Chromium then reads the policy fi
 
 The image replaces the Chromium program with `chrome-wrapper.sh`, and it moves the real program to `<path>.real` (#751). The wrapper adds a last `--disable-features` switch with `AcceptCHFrame` and each feature that playwright-core turns off. Without it, each Google page times out: Google sends an ACCEPT_CH frame in the TLS handshake, and the restarted request never passes the proxy authentication. The gate cannot set the switch, because `run-server` without `--unsafe` drops `args`. Chromium uses only the last `--disable-features` switch, so the wrapper list holds the Playwright list too. Keep the wrapper when the base image or the launch path changes.
 
+The adapter sets the user agent of each context to the text of a normal Chrome, with the major version from `browser.version()` (#758). Headless Chromium sends `HeadlessChrome`, and YouTube Studio refuses it with an "unsupported browser" page.
+
 The worker removes the secret from its environment before it starts `run-server`. At SIGTERM it sends SIGINT to `run-server`, because `run-server` ignores SIGTERM after its first browser. SIGINT closes each browser and ends the server.
 
 The worker gives `run-server` a pipe as its stdin, and `run-server` ends when that pipe closes. So if a signal ends the worker, `run-server` ends too. Before `run-server` listens, a preload of the worker ends it at that close (#626). A parent with an IPC channel, such as the test worker, can end without a signal to the worker. The channel then disconnects, and the worker stops as at SIGTERM. A container has no IPC channel (#621).

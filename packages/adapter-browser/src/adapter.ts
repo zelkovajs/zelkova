@@ -270,6 +270,16 @@ async function withContext<T>(
   }
 }
 
+/**
+ * The user agent of a normal Chrome with the major version of the worker browser. In
+ * headless mode, Chromium sends `HeadlessChrome`, and some sites refuse it, for
+ * example YouTube Studio (#758). Chrome sends this platform text on each Linux computer.
+ */
+function chromeUserAgent(browserVersion: string): string {
+  const major = browserVersion.split('.')[0];
+  return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
+
 /** A new browser context with the state and the filter proxy of the allowed origins. */
 function newContext(
   browser: Browser,
@@ -280,6 +290,7 @@ function newContext(
 ): Promise<BrowserContext> {
   return browser.newContext({
     proxy: workerProxy(view.origins, bound.secret, bound.proxy),
+    userAgent: chromeUserAgent(browser.version()),
     acceptDownloads: true,
     ...(state !== null ? { storageState: state as unknown as BrowserContextOptions['storageState'] } : {}),
     ...(viewport !== null ? { viewport } : {}),
