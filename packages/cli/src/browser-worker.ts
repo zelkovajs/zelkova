@@ -115,7 +115,7 @@ async function runWorker(name: string, env: CliContext['env']): Promise<{ port: 
     // The secret goes to Docker in the environment, not in the arguments.
     const child = spawn(
       'docker',
-      ['run', '--rm', '--init', '--name', name, '--shm-size', '1g', '-e', WORKER_SECRET_VARIABLE, '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
+      ['run', '--rm', '--name', name, '--shm-size', '1g', '-e', WORKER_SECRET_VARIABLE, '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
       // Its own process group, as the application has: a Ctrl-C at the terminal reaches
       // only zelkova dev, and stop() then ends the worker.
       { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true },

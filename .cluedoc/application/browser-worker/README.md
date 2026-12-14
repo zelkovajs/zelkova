@@ -76,6 +76,8 @@ The worker gives `run-server` a pipe as its stdin, and `run-server` ends when th
 
 The image starts from `node:24-trixie-slim`. It installs `playwright-core` 1.65.1. That `playwright-core` installs only the full Chromium of its version, with its system libraries and the fonts of the Playwright image (#762). The image holds no headless shell, no Firefox and no WebKit, and it is about half the size of the Playwright image. A test checks that the installed version equals the `playwright-core` dependency of the package. A client of a different minor version gets `428`.
 
+The image starts `tini -s` as its entrypoint, so `tini` is PID 1 (#763). It collects each ended Chromium process and sends each signal to the worker. So a container needs no `docker run --init`. At SIGTERM, the worker sends SIGINT to `run-server`, and `run-server` closes each browser.
+
 ### The settings
 
 | Setting | Step | Rule |
@@ -96,7 +98,7 @@ The step 2 check reads the mark of `markBrowserAdapter` on the adapter class. `@
                        and the module of the entry has a browser adapter
  3. secret             a new one in .zelkova/browser-worker.secret, mode 0600
  4. docker build       the worker/ directory of the installed package
- 5. docker run         --init, port 127.0.0.1:<free port>:3000, the secret in the environment
+ 5. docker run         port 127.0.0.1:<free port>:3000, the secret in the environment
  6. wait               for the ready line of the worker
  7. application        ZELKOVA__BROWSER__WORKER_URL and the secret in its environment
  8. end                SIGTERM to docker run, so the container stops and goes away
@@ -116,7 +118,7 @@ A different process can take the free port before Docker publishes it. Docker th
 - An adapter test cancels a download with no length. It checks that the site sees its connection close within 2 seconds (#629).
 - A worker test has a site that drops a reply after 100 bytes. It checks that the client sees its proxy connection close within 2 seconds (#636).
 - A wrapper test compares the list of `chrome-wrapper.sh` with the `--disable-features` list of playwright-core (#751).
-- The image test builds the image and checks acceptance test 24, the WebRTC policy and the `AcceptCHFrame` switch of the browser from the gate. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`. The `Pack` job of `.github/workflows/release.yml` sets that variable and runs the image test before the pack (#761).
+- The image test builds the image and checks acceptance test 24, the WebRTC policy and the `AcceptCHFrame` switch of the browser from the gate. It also checks that `tini` collects an ended orphan process, and that `docker stop` ends the worker with an open browser before SIGKILL. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`. The `Pack` job of `.github/workflows/release.yml` sets that variable and runs the image test before the pack (#761).
 - A CLI test replaces `docker` with a fake command. It checks the start, the secret, the URL for the application and the stop. It also checks that a module without a browser adapter starts no worker.
 - A create-zelkova test reads `compose.yaml` with `docker compose config`.
 

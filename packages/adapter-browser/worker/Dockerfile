@@ -5,9 +5,9 @@
 # test of the package checks the two versions. That playwright-core installs the
 # Chromium of the image, so the Chromium always agrees with it.
 #
-# Run the container with an init process, for example `docker run --init` or
-# `init: true` in Compose. Give it ZELKOVA_BROWSER_WORKER_SECRET. Put it on a private
-# network with the instances, and publish no port.
+# The image starts its own init process, so `docker run --init` is not necessary (#763).
+# Give the container ZELKOVA_BROWSER_WORKER_SECRET. Put it on a private network with the
+# instances, and publish no port.
 FROM node:24-trixie-slim
 
 ENV LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -18,6 +18,7 @@ WORKDIR /opt/zelkova-worker
 # Chromium and the fonts of the Playwright image, also the CJK fonts and the emoji font.
 RUN npm install --no-fund --no-audit --omit=dev playwright-core@1.65.1 \
   && ./node_modules/.bin/playwright-core install --with-deps --no-shell chromium \
+  && apt-get install -y --no-install-recommends tini \
   && rm -rf /var/lib/apt/lists/* /root/.npm \
   && useradd --create-home pwuser
 
@@ -38,4 +39,7 @@ COPY worker.mjs ./
 USER pwuser
 ENV NODE_ENV=production
 EXPOSE 3000
+# tini is PID 1. It collects each ended Chromium process and sends each signal to the
+# worker. `-s` lets it collect them also under `docker run --init` (#763).
+ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
 CMD ["node", "/opt/zelkova-worker/worker.mjs"]
