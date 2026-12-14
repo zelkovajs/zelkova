@@ -58,6 +58,9 @@ On a narrow screen, the sidebar hides, and the email hides. Click the menu butto
 the left of the header to open the sidebar. A click on a link, the close button or the
 Escape key closes it.
 
+The Workflows page shows only the workflows that the person may start. The console
+cannot change the roles file. The application code holds it.
+
 ### The row menu
 
 A table row with two or more actions shows one menu button, the row menu. Its name
@@ -66,9 +69,6 @@ then select the action. The Enter key or the Space key also opens the menu. The 
 keys move between the actions, and the Escape key closes the menu. A dangerous action,
 such as **Delete**, is the last item. A row with one action shows that action as a
 button.
-
-The Workflows page shows only the workflows that the person may start. The console
-cannot change the roles file. The application code holds it.
 
 ## Sign in
 

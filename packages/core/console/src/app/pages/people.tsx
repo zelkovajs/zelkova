@@ -23,6 +23,7 @@ import { SYSTEM_ROLES } from '../api.js';
 import {
   LIST_PAGE_SIZE,
   LIST_REFRESH_MS,
+  accountLabel,
   accountPath,
   accountRolePath,
   accountsPath,
@@ -981,7 +982,7 @@ export function PeoplePage() {
                   </TableCell>
                   <TableCell>
                     <RowActions
-                      label={t('table.rowActions', { name: account.displayName })}
+                      label={t('table.rowActions', { name: accountLabel(account) })}
                       actions={[
                         !service && account.status !== 'suspended' && {
                           label: t('people.reinvite'),

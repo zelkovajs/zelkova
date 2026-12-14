@@ -1154,7 +1154,7 @@ describe('console in the browser', () => {
     expect(await row.locator('[data-role="payroll"]').count()).toBe(1);
 
     // A new invitation ends the old one and shows the new URL once.
-    await rowAction(page, 'Carol', 'New invitation');
+    await rowAction(page, 'Carol (carol@example.com)', 'New invitation');
     const again = page.getByRole('dialog', { name: 'The invitation URL of Carol' });
     await again.waitFor();
     const second = await again.getByLabel('Invitation URL').inputValue();
@@ -1178,7 +1178,7 @@ describe('console in the browser', () => {
     await row.locator('[data-account-status="invited"]').waitFor();
 
     // Cancel changes nothing.
-    await rowAction(page, 'Dave', 'Suspend');
+    await rowAction(page, 'Dave (dave@example.com)', 'Suspend');
     const confirm = page.getByRole('dialog', { name: 'Suspend Dave?' });
     await confirm.waitFor();
     expect(await confirm.getByText('dave@example.com').count()).toBe(1);
@@ -1188,7 +1188,7 @@ describe('console in the browser', () => {
     await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
     expect(await row.locator('[data-account-status="invited"]').count()).toBe(1);
 
-    await rowAction(page, 'Dave', 'Suspend');
+    await rowAction(page, 'Dave (dave@example.com)', 'Suspend');
     await confirm.getByLabel('Reason').fill('Left the company');
     await button.click();
     await row.locator('[data-account-status="suspended"]').waitFor();
