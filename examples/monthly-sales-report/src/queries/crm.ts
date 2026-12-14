@@ -54,6 +54,7 @@ export interface InvoiceReminder {
   createdAt: string;
 }
 
+// #region queries
 /**
  * The named, reviewed SQL statements of the `crm-db` adapter. The adapter runs only
  * these statements, so a workflow or a model cannot send SQL of its own.
@@ -87,3 +88,4 @@ export const crmQueries = {
     effect: 'write',
   },
 } satisfies PostgresOperations;
+// #endregion queries
