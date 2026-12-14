@@ -318,7 +318,7 @@ the automation. Zelkova has:
 Read the terms of service of the website before you automate it. If the site does not
 allow automated access, do not use a browser adapter.
 
-Milestone 7 also has these limits:
+The browser adapter also has these limits:
 
 - Each connection has one shared session. A session for each person is not
   available.

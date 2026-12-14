@@ -146,14 +146,14 @@ each rule of an answer.
 Each `/v1` request needs a credential. This version accepts an OAuth access token
 for the resource `<publicUrl>/v1`, and the session cookie of a person.
 
-| Caller | How it authenticates | Available |
-| --- | --- | --- |
-| A person in a browser or a console | The session cookie from `POST /auth/sign-in/email` | Now |
-| A program with an OAuth grant | `Authorization: Bearer <token>`, with a token for `<publicUrl>/v1` | Now |
-| A program that acts for a person | The session cookie of that person | Now |
-| An MCP client, such as an AI assistant | An OAuth token for the resource `mcp` | Milestone 3 |
-| A chat service adapter, such as a Slack bot | `Authorization: Bearer zka_...` and the `Zelkova-Platform-User` header | Now |
-| A service account | `Authorization: Bearer <credential>` | Milestone 4 |
+| Caller | How it authenticates |
+| --- | --- |
+| A person in a browser or a console | The session cookie from `POST /auth/sign-in/email` |
+| A program with an OAuth grant | `Authorization: Bearer <token>`, with a token for `<publicUrl>/v1` |
+| A program that acts for a person | The session cookie of that person |
+| An MCP client, such as an AI assistant | An OAuth token for the resource `mcp` |
+| A chat service adapter, such as a Slack bot | `Authorization: Bearer zka_...` and the `Zelkova-Platform-User` header |
+| A service account | `Authorization: Bearer <credential>` |
 
 The server tries the `Authorization` header first. If the request has the header, the
 server does not read the cookie. A header that is not a bearer token gets `401` with
@@ -203,7 +203,8 @@ keeps the last cookie. After a `401`, the program must sign in again.
 ::: warning
 The program acts as the person, with each permission of that person. Give the program
 its own account with only the roles that it needs. Keep the password in a secret
-store, not in the code. Service accounts in milestone 4 replace this method.
+store, not in the code. For a program, a
+[service account](../guides/service-accounts.md) is a better method.
 :::
 
 ## The same workflow, many entry points
@@ -212,12 +213,12 @@ Each entry point starts a workflow through the same router. The router checks th
 permissions and the input, and it writes the run. So a workflow has the same rules
 for each caller. The field `trigger` of a run names the entry point.
 
-| Entry point | `trigger` | Available |
-| --- | --- | --- |
-| The HTTP API, also from the console | `api` | Now |
-| MCP, at `POST /mcp` | `mcp` | Milestone 3 |
-| [Scheduled runs](../guides/schedules.md) | `schedule` | Now |
-| Chat channels, such as Slack | `chat` | Milestone 4 |
+| Entry point | `trigger` |
+| --- | --- |
+| The HTTP API, also from the console | `api` |
+| MCP, at `POST /mcp` | `mcp` |
+| [Scheduled runs](../guides/schedules.md) | `schedule` |
+| Chat channels, such as Slack | `chat` |
 
 The built-in console is also a client of the HTTP API. It can do nothing that a
 program with the same session cannot do. [The console](./console.md#the-console-and-the-api)

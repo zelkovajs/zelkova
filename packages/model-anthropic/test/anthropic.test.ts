@@ -64,6 +64,23 @@ describe('the Anthropic adapter', () => {
     expect(configured.config.model).toBe(MODEL);
   });
 
+  it('takes the effort, the fallbacks and the fallback prices in configure', () => {
+    // #region anthropic-models
+    const models = {
+      default: AnthropicModel.configure({
+        model: 'claude-sonnet-5-5',
+        credentials: 'anthropic',
+        price: { inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: 0.3 },
+        effort: 'high',
+        fallbacks: [{ model: 'claude-opus-4-8' }],
+        fallbackPrices: { 'claude-opus-4-8': { inputPerMTok: 5, outputPerMTok: 25 } },
+      }),
+    };
+    // #endregion anthropic-models
+    expect(models.default.target).toBe(AnthropicModel);
+    expect(models.default.config).toMatchObject({ effort: 'high', fallbacks: [{ model: 'claude-opus-4-8' }] });
+  });
+
   it('refuses a configuration without a model ID', () => {
     expect(() => new AnthropicModel({ model: '' })).toThrow(ZelkovaError);
   });

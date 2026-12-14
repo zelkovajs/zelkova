@@ -67,6 +67,14 @@ jobs:
 
       - run: pnpm test
 
+      # `pnpm test` skips the image tests, because they need Docker. The runner has
+      # Docker, so this step builds the browser worker image and runs them. A failure
+      # stops the release before the pack.
+      - name: Test the browser worker image
+        env:
+          ZELKOVA_TEST_DOCKER: '1'
+        run: pnpm exec vitest run packages/adapter-browser/test/worker.test.ts -t 'the worker image'
+
       # pnpm pack replaces each `workspace:*` dependency with the real version.
       - name: Pack the packages
         run: pnpm -r --filter './packages/*' exec pnpm pack --pack-destination "$RUNNER_TEMP/tarballs"

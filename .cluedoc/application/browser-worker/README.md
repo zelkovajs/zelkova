@@ -118,7 +118,7 @@ A different process can take the free port before Docker publishes it. Docker th
 - An adapter test cancels a download with no length. It checks that the site sees its connection close within 2 seconds (#629).
 - A worker test has a site that drops a reply after 100 bytes. It checks that the client sees its proxy connection close within 2 seconds (#636).
 - A wrapper test compares the list of `chrome-wrapper.sh` with the `--disable-features` list of playwright-core (#751).
-- The image test builds the image and checks acceptance test 24, the WebRTC policy and the `AcceptCHFrame` switch of the browser from the gate. It also checks that `tini` collects an ended orphan process, and that `docker stop` ends the worker with an open browser before SIGKILL. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`.
+- The image test builds the image and checks acceptance test 24, the WebRTC policy and the `AcceptCHFrame` switch of the browser from the gate. It also checks that `tini` collects an ended orphan process, and that `docker stop` ends the worker with an open browser before SIGKILL. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`. The `Pack` job of `.github/workflows/release.yml` sets that variable and runs the image test before the pack (#761).
 - A CLI test replaces `docker` with a fake command. It checks the start, the secret, the URL for the application and the stop. It also checks that a module without a browser adapter starts no worker.
 - A create-zelkova test reads `compose.yaml` with `docker compose config`.
 

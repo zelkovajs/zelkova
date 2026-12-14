@@ -64,7 +64,9 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Write an action tool', link: '/guides/action-tools' },
       { text: 'Offer tools to a model', link: '/guides/model-tools' },
       { text: 'Read an HTTP API', link: '/guides/http-api' },
+      { text: 'Read a PostgreSQL database', link: '/guides/postgres' },
       { text: 'Automate a website', link: '/guides/browser-adapter' },
+      { text: 'Use an Anthropic model', link: '/guides/anthropic' },
       { text: 'Use an OpenAI-compatible model', link: '/guides/openai-compatible' },
       { text: 'Write an adapter', link: '/guides/write-an-adapter' },
       { text: 'Write a chat service adapter', link: '/guides/chat-service-adapter' },
@@ -98,7 +100,11 @@ export default defineConfig({
   lastUpdated: false,
   // This file is the guide for the authors of the site, not a page.
   srcExclude: ['README.md'],
+  // The brand files are in public/brand/. The console and the root README.md use them too.
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}brand/zelkova-mark-on-primary.svg` }]],
   themeConfig: {
+    logo: { light: '/brand/zelkova-lockup.svg', dark: '/brand/zelkova-lockup-dark.svg', alt: 'Zelkova' },
+    siteTitle: false,
     nav: [
       { text: 'Overview', link: '/overview/' },
       { text: 'Getting started', link: '/getting-started/' },

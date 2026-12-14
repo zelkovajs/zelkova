@@ -96,7 +96,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 
 ### The header and the sidebar
 
-`pages/layout.tsx` is the frame of each page after sign-in. The header starts with the name of the console, which links to `/`. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. The sidebar holds the navigation in two groups.
+`pages/layout.tsx` is the frame of each page after sign-in. The header starts with the zelkova leaf mark and the name of the console. Both link to `/`. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. The sidebar holds the navigation in two groups.
 
 ```
  [=] Zelkova                         Alice  My account  [Sign out]
@@ -751,6 +751,18 @@ The form of a workflow uses a theme of react-jsonschema-form. The theme renders 
 A list field is a fieldset with its title as the legend. Each item is a row with its field and its buttons: move up, move down and remove. An add button follows the last row. A list of `enum` values with `uniqueItems` is a multi-select. It shows a group of shadcn/ui checkboxes, and the label of the field names the group. Each checkbox has its own label, and the space key toggles it.
 
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
+
+The console uses the key color of the Zelkova brand, Canopy green. `styles.css` holds the tokens:
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `--primary` | `#1F6B4F` | `#6CC49B` | Main buttons, checked checkboxes, text selection |
+| `--primary-foreground` | `#FFFFFF` (6.4:1) | `#0E1012` (9.1:1) | Text on the primary |
+| `--primary-strong` | `#164F3A` | `#86D0AD` | Hover and pressed state of a main button |
+| `--accent` | `#E7F2EC` | `#1C3A2E` | Selected sidebar item, hover of a quiet button |
+| `--accent-foreground` | `#164F3A` (8.3:1) | `#E7F2EC` (10.8:1) | Text on the accent |
+
+A status color does not use the key color. So the default badge variant uses the neutral foreground color. The brand files are in `docs/site/public/brand/`. The console build copies the mark on the primary into its assets. The header and the favicon use it.
 
 The dialog uses the native `<dialog>` element in the style of shadcn/ui, not the Radix dialog. The Radix dialog adds a `<style>` element to stop the page scroll, and the content security policy refuses it. The browser keeps the focus in a modal `<dialog>`, and Escape closes it. React removes the `<dialog>` before the cleanup of its effect, so `close()` does not give the focus back. So the cleanup gives the focus back to the element that opened the dialog.
 

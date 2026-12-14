@@ -1,5 +1,7 @@
 /*
- * The theme of shadcn/ui (style "new-york", base color "neutral") for Tailwind CSS 4.
+ * The theme of shadcn/ui (style "new-york", base color "neutral") for Tailwind CSS 4,
+ * with the key color of the Zelkova brand: Canopy green (#766). The primary, its strong
+ * state and the selection tint use the key color. The status colors do not use it.
  * Vite writes this file into the bundle as one stylesheet. The policy
  * `default-src 'self'` permits that file, and the console loads no font or style
  * from a different origin.
@@ -18,14 +20,18 @@
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
+  /* Canopy green. White text on it: 6.4:1. */
+  --primary: #1f6b4f;
+  --primary-foreground: #ffffff;
+  /* The hover state and the pressed state of the primary. White text on it: 9.5:1. */
+  --primary-strong: #164f3a;
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
   --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  /* The selection tint: a selected item and the hover state of a quiet button. Its text: 8.3:1. */
+  --accent: #e7f2ec;
+  --accent-foreground: #164f3a;
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
@@ -40,14 +46,18 @@
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
+    /* Canopy green for dark mode. Dark text on it: 9.1:1. */
+    --primary: #6cc49b;
+    --primary-foreground: #0e1012;
+    /* Dark text on it: 10.6:1. */
+    --primary-strong: #86d0ad;
     --secondary: oklch(0.269 0 0);
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
     --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
+    /* Its text: 10.8:1. */
+    --accent: #1c3a2e;
+    --accent-foreground: #e7f2ec;
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
@@ -68,6 +78,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-strong: var(--primary-strong);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);

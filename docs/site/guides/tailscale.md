@@ -102,7 +102,7 @@ run Tailscale SSH.
    approve it by hand. Open the menu of the device, and select **Edit route settings**.
 
 ::: warning `autoApprovers` did not approve the route
-The manual run of milestone 6 on 2026-12-11 had an `autoApprovers` entry for the
+A check by hand on 2026-12-11 had an `autoApprovers` entry for the
 route. The entry named the router tag. The router joined with an auth key that had the
 tag, and it advertised the route. The route stayed unapproved, and an administrator
 approved it by hand. No run found the cause.
