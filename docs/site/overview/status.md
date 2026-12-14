@@ -17,9 +17,9 @@ main limits of this version. It also states the reason for each limit.
   [Restricted contexts](../concepts/restricted-contexts.md) and
   [Model budgets](../concepts/model-budgets.md) state the rules.
 - **People and secrets.** Roles control each action. Owners and administrators use a
-  passkey or a second factor. The secrets stay encrypted in the database, or in
-  1Password. [Identity and roles](../concepts/identity-and-roles.md) and
-  [Secrets and connections](../concepts/secrets-and-connections.md) state the rules.
+  passkey or a second factor. A secret store keeps the secrets: the encrypted
+  database store, 1Password, or `env` for development.
+  [Identity and roles](../concepts/identity-and-roles.md) and [Secrets and connections](../concepts/secrets-and-connections.md) state the rules.
 - **Websites without an API.** The browser adapter automates a website in a real
   browser, with a login session that a person renews.
   [Automate a website](../guides/browser-adapter.md) states the adapter.
@@ -42,8 +42,8 @@ API of each model vendor. These checks by hand used the real service:
 
 | Part | Real service of the check | Limits of the check |
 | --- | --- | --- |
-| The master key provider `gcp-kms` | A Google Cloud KMS key | None known |
-| The model adapter for OpenAI-compatible APIs | OpenAI, Ollama and vLLM | One tool call and one structured output to each runtime |
+| The master key provider `gcp-kms` | A Google Cloud KMS key | Only a key file gave the credentials. The metadata server of Google Cloud had no check |
+| The model adapter for OpenAI-compatible APIs | OpenAI, Ollama and vLLM | Ollama ran the full report workflow. OpenAI and vLLM got only one tool call and one structured output |
 | The 1Password secret store | A 1Password vault and a service account | No check used the token of a deleted service account |
 | The browser adapter | Chromium and a Slack workspace | A fake supplier portal, not a real website |
 | Two or more instances, recovery and the rolling upgrade | PostgreSQL in containers | All instances ran on one computer, with the `env` secret store |
