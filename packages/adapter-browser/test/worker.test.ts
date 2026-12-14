@@ -54,11 +54,12 @@ async function connect(url: string, secret: string | null, limitMs = 60_000): Pr
 }
 
 describe('the version of the worker image', () => {
-  it('uses the minor version of the playwright-core dependency for the image tag and the server', () => {
+  it('installs the playwright-core version of the package, and only the full Chromium of that version', () => {
     const version = pkg.dependencies['playwright-core'];
     const dockerfile = readFileSync(`${WORKER_DIR}Dockerfile`, 'utf8');
-    expect(dockerfile).toContain(`FROM mcr.microsoft.com/playwright:v${version}-noble`);
-    expect(dockerfile).toContain(`playwright-core@${version}`);
+    expect(dockerfile.match(/playwright-core@\S+/g)).toEqual([`playwright-core@${version}`]);
+    // The installed playwright-core installs the Chromium, so the two versions agree (#762).
+    expect(dockerfile).toContain('./node_modules/.bin/playwright-core install --with-deps --no-shell chromium');
   });
 });
 
@@ -241,7 +242,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the Chromium wrapper of
 });
 
 // Acceptance test 24 of SPECS.md, section "Browser connections". The test builds the
-// image, so it needs Docker and the Playwright image of about 1 GB. Set
+// image, so it needs Docker and a download of about 600 MB. Set
 // ZELKOVA_TEST_DOCKER=1 to run it.
 describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', () => {
   const secret = randomBytes(32).toString('hex');

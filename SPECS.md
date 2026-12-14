@@ -3691,7 +3691,7 @@ The browser module reaches websites that have no API. It is a module of its own 
 These names have the sense of WHITEPAPER.md, section "Browser module":
 
 - **Browser adapter**: the data adapter for one website, in `@zelkovajs/adapter-browser`. It declares a session check and its operations as Playwright scripts.
-- **Browser worker**: the container with Playwright `run-server` on the official Playwright image. The core connects to it over WebSocket.
+- **Browser worker**: the container with Playwright `run-server` and only the full Chromium of Playwright. The core connects to it over WebSocket.
 - **Browser connection**: the record of one website login. The code declares its name, its browser adapter and its allowed origins. The record holds the owner, the status, the last check time, the check setting and the session.
 - **Session**: the Playwright `storageState` of the connection, after the filter of the allowed origins.
 - **Session check**: the `isLoggedIn(page)` function of the browser adapter.
@@ -5190,7 +5190,7 @@ The tests of the package use a fake SDK client, which the package takes as an op
 
 **Browser (milestone 7).** The package `@zelkovajs/adapter-browser` gives `@BrowserAdapter`, `@BrowserOperation`, the command `zelkova-browser` and the test helpers of `@zelkovajs/adapter-browser/testing`. Section Browser connections states its contracts and its behavior. Decision record 0008 states the trial.
 
-- *The dependency.* It depends on `playwright-core`, pinned to one minor version, 1.65 in milestone 7. The core has no Playwright dependency. The worker image `mcr.microsoft.com/playwright:v1.65.1-noble` has the same minor version, with `playwright-core` 1.65.1 installed.
+- *The dependency.* It depends on `playwright-core`, pinned to one minor version, 1.65 in milestone 7. The core has no Playwright dependency. The worker image starts from `node:24-trixie-slim` and installs `playwright-core` 1.65.1, the same minor version. That `playwright-core` installs the full Chromium of its version, with no headless shell, no Firefox and no WebKit (#762).
 - *The credential.* The credential is the session of the browser connection. Only the browser module writes it, through the CLI login, the login view and the write-back of a run. The application module names the connection, not a secret: `configure({ connection, origins, loginUrl })`.
 - *The worker.* The adapter connects to the browser worker with `chromium.connect`, and opens one browser context for each operation. The worker is plain `run-server`, not Steel Browser.
 - *Errors.* A failed session check is `source_unavailable` with `credential_rejected` and `details.connection`. A worker that is down is `source_unavailable` with `connection_failed`. A context limit that stays full is `source_unavailable` with `context_limit`. No error holds a cookie, a storage value or the content of a page.

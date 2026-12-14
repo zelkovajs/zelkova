@@ -429,8 +429,8 @@ The exporter reads the two variables once, at startup. `zelkova config` prints
 ## 8. Run a browser worker
 
 An application with a browser adapter of `@zelkovajs/adapter-browser` needs a browser
-worker. The worker is a separate container with Chromium on the official Playwright
-image. The instances connect to it over WebSocket. Without `browser.workerUrl`, an
+worker. The worker is a separate container with Node.js and the Chromium of Playwright.
+The instances connect to it over WebSocket. Without `browser.workerUrl`, an
 instance with a browser adapter stops at startup with the exit code 2.
 
 Build the image from the installed package:
