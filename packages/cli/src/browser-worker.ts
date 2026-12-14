@@ -68,7 +68,7 @@ export async function startDevWorker(
   await chmod(secretFile, 0o600);
   const env = { ...context.env, [WORKER_SECRET_VARIABLE]: secret };
 
-  context.print('Building the image of the browser worker. The first build downloads the Playwright image, about 1 GB.');
+  context.print('Building the image of the browser worker. The first build downloads Node.js and Chromium, about 600 MB.');
   const build = await docker(['build', '-q', '-t', DEV_WORKER_IMAGE, workerDir], env);
   if (build.code !== 0) {
     throw new StartupError(1, [`The build of the browser worker image failed. Check that Docker runs.\n${build.stderr.trim()}`]);

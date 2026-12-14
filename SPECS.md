@@ -3691,7 +3691,7 @@ The browser module reaches websites that have no API. It is a module of its own 
 These names have the sense of WHITEPAPER.md, section "Browser module":
 
 - **Browser adapter**: the data adapter for one website, in `@zelkovajs/adapter-browser`. It declares a session check and its operations as Playwright scripts.
-- **Browser worker**: the container with Playwright `run-server` on the official Playwright image. The core connects to it over WebSocket.
+- **Browser worker**: the container with Playwright `run-server` and only the full Chromium of Playwright. The core connects to it over WebSocket.
 - **Browser connection**: the record of one website login. The code declares its name, its browser adapter and its allowed origins. The record holds the owner, the status, the last check time, the check setting and the session.
 - **Session**: the Playwright `storageState` of the connection, after the filter of the allowed origins.
 - **Session check**: the `isLoggedIn(page)` function of the browser adapter.

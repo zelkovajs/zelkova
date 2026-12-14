@@ -335,7 +335,7 @@ Some services have no API, such as a supplier portal or an old internal web app.
 The browser module is a module of its own in the outbound group, beside the database module and the storage module. Like the database module, it is a registry of named adapters, and data contexts call its adapters by name.
 
 - **Browser adapter.** A browser adapter is the data adapter for one website, in the package `@zelkovajs/adapter-browser`. It declares each operation as a deterministic Playwright script. No model drives the browser.
-- **Browser worker.** The browsers run in a browser worker: a separate, long-lived container on the official Playwright image, with Playwright `run-server`. The core connects to it over WebSocket with `chromium.connect`. The core image stays small, and a browser crash does not stop the instance.
+- **Browser worker.** The browsers run in a browser worker: a separate, long-lived container with the Chromium of Playwright and Playwright `run-server`. The core connects to it over WebSocket with `chromium.connect`. The core image stays small, and a browser crash does not stop the instance.
 - **Browser connection.** A browser connection is the record of one website login. The code declares its name, its adapter and its allowed origins. The record holds the owner account, the status, the last check time, the check setting and the session. The status is `needs-login`, `active` or `expired`.
 - **Session.** The session is the Playwright `storageState` of the connection: its cookies, its localStorage and, as an option, its IndexedDB. Zelkova writes each new session itself, so the read-only secret store cannot hold it. Zelkova keeps it in its own database, encrypted with a data key under the master key.
 - **Session check.** Each browser adapter declares an `isLoggedIn(page)` function. The function is cheap and opens one page.
@@ -447,7 +447,7 @@ A Zelkova application is one container image with one process type, deployed on 
 
 - **Packaging.** The developer's TypeScript project — workflows, tools, contexts, roles, and the application module — builds into one image. Every instance serves requests and runs workflows. To scale, run more identical instances behind a load balancer. The scheduler runs on every instance; each firing's idempotency key stops two instances from starting the same scheduled run.
 - **System store.** PostgreSQL is required in v0. The run engine keeps its queue and saved steps there, notifications and advisory locks coordinate instances, and stored results rely on its encryption and retention jobs. A managed PostgreSQL service must be reached through a direct connection, not a transaction-mode pooler, which drops notifications and session advisory locks.
-- **Browser worker.** From milestone 7, an application with a browser adapter also runs a browser worker: a separate container on the official Playwright image. Browser module describes it.
+- **Browser worker.** From milestone 7, an application with a browser adapter also runs a browser worker: a separate container with the Chromium of Playwright. Browser module describes it.
 - **Configuration.** The application module is identical in every environment. Values that differ, such as hostnames, ports, and model endpoints, come from environment variables or a per-environment config file. Neither ever holds a secret; configuration only names secrets, as in `credentials: 'crm-db'`.
 
 ### Secrets
@@ -1254,7 +1254,7 @@ Milestone 7 comes after v0. It needs the scheduler and the chat outbox of milest
 **Builds.**
 
 - Outbound: the browser module, a module of its own beside the database module and the storage module; the browser adapter in `@zelkovajs/adapter-browser`; browser connections with their status and owner, sessions saved with a version check, the session check, allowed origins, and the limit of live browser contexts.
-- Deployment: the browser worker on the official Playwright image, reached over WebSocket.
+- Deployment: the browser worker with the Chromium of Playwright, reached over WebSocket.
 - Runtime: the re-login wait, and the session check that the check setting of a connection starts through the scheduler.
 - Users: the CLI login `zelkova-browser login`, then the login view; the re-login notice in the Inbox, and through the outbox as a direct message to the linked Slack account of the owner, outside a run thread.
 - Console: the login view.
