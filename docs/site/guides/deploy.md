@@ -481,6 +481,18 @@ private network. Only the instance publishes a port, on `127.0.0.1`:
   processes. So `docker run --init` and `init: true` in Compose are not necessary.
 - `maxContexts` of each browser connection limits the live contexts on the worker.
 
+### The health check
+
+The image has a `HEALTHCHECK`. Every 5 seconds, it sends a plain GET to the gate
+and expects `404`. The check holds no secret, and it starts no browser.
+
+- `docker inspect` shows `healthy` when the worker accepts connections.
+- A worker whose gate does not answer becomes `unhealthy` after three failed checks.
+- In `compose.yaml`, the instance starts after the worker is healthy. It uses
+  `depends_on` with `condition: service_healthy`.
+
+Docker restarts no unhealthy container itself. Let your platform replace it.
+
 ### The version rule
 
 The worker and `@zelkovajs/adapter-browser` must use the same minor version of

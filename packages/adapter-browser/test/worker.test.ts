@@ -20,6 +20,17 @@ const WORKER_DIR = fileURLToPath(new URL('../worker/', import.meta.url));
 const WORKER = `${WORKER_DIR}worker.mjs`;
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> };
 
+/** Waits until the health of a container is `status`, or until the time limit. Returns the last health. */
+async function waitForHealth(container: string, status: string, limitMs: number): Promise<{ Status: string; Log: { ExitCode: number; Output: string }[] }> {
+  const started = Date.now();
+  for (;;) {
+    const { stdout } = await run('docker', ['inspect', '-f', '{{json .State.Health}}', container]);
+    const health = JSON.parse(stdout) as { Status: string; Log: { ExitCode: number; Output: string }[] };
+    if (health.Status === status || Date.now() - started > limitMs) return health;
+    await new Promise((done) => setTimeout(done, 500));
+  }
+}
+
 async function freePort(): Promise<number> {
   const server = createNetServer();
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -265,6 +276,30 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     await run('docker', ['rm', '-f', name]).catch(() => {});
     await run('docker', ['image', 'rm', image]).catch(() => {});
   }, 60_000);
+
+  // This test runs before each test that opens a browser.
+  it('becomes healthy with a check that holds no secret and starts no browser (#764)', async () => {
+    const health = await waitForHealth(name, 'healthy', 90_000);
+    expect(health.Status).toBe('healthy');
+    const { stdout: check } = await run('docker', ['inspect', '-f', '{{json .Config.Healthcheck.Test}}', image]);
+    expect(check).not.toMatch(/SECRET|Authorization|Bearer/);
+    const { stdout: processes } = await run('docker', ['exec', name, 'sh', '-c', 'cat /proc/[0-9]*/comm']);
+    expect(processes).not.toMatch(/chrom/i);
+  }, 120_000);
+
+  it('becomes unhealthy when the gate does not answer (#764)', async () => {
+    // The container runs `sleep` in place of the worker, so no gate listens. The short
+    // times of the check only make the test fast. The check itself comes from the image.
+    const stuck = `${name}-stuck`;
+    try {
+      await run('docker', ['run', '-d', '--rm', '--name', stuck, '--health-interval', '1s', '--health-start-period', '1ms', '--health-retries', '2', image, 'sleep', '120']);
+      const health = await waitForHealth(stuck, 'unhealthy', 60_000);
+      expect(health.Status).toBe('unhealthy');
+      expect(health.Log.at(-1)!.ExitCode).toBe(1);
+    } finally {
+      await run('docker', ['rm', '-f', stuck]).catch(() => {});
+    }
+  }, 120_000);
 
   it('acceptance 24: a connect without the secret fails with 401, and a connect with it gets a browser', async () => {
     const browser = await connect(url, secret);

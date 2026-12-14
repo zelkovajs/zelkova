@@ -78,6 +78,8 @@ The image starts from `node:24-trixie-slim`. It installs `playwright-core` 1.65.
 
 The image starts `tini -s` as its entrypoint, so `tini` is PID 1 (#763). It collects each ended Chromium process and sends each signal to the worker. So a container needs no `docker run --init`. At SIGTERM, the worker sends SIGINT to `run-server`, and `run-server` closes each browser.
 
+The image has a `HEALTHCHECK` (#764). Every 5 seconds, `node -e` sends a plain GET to the gate and expects `404`. The gate listens only after `run-server` listens, so `healthy` means that the worker accepts connections. The check holds no secret, and the gate opens no browser for a plain request. A wildcard `ZELKOVA_WORKER_HOST` becomes `127.0.0.1` for the check.
+
 ### The settings
 
 | Setting | Step | Rule |
@@ -110,7 +112,7 @@ A different process can take the free port before Docker publishes it. Docker th
 
 ### A deployment
 
-`compose.yaml` of a new project puts the instance, PostgreSQL and the worker on one network. Only the instance publishes a port, on `127.0.0.1`. The worker service starts only with the profile `browser`, because the template has no browser adapter.
+`compose.yaml` of a new project puts the instance, PostgreSQL and the worker on one network. Only the instance publishes a port, on `127.0.0.1`. The worker service starts only with the profile `browser`, because the template has no browser adapter. The instance waits until the worker is healthy. That dependency has `required: false`, so Compose skips it without the profile (#764).
 
 ### Tests
 
@@ -118,7 +120,7 @@ A different process can take the free port before Docker publishes it. Docker th
 - An adapter test cancels a download with no length. It checks that the site sees its connection close within 2 seconds (#629).
 - A worker test has a site that drops a reply after 100 bytes. It checks that the client sees its proxy connection close within 2 seconds (#636).
 - A wrapper test compares the list of `chrome-wrapper.sh` with the `--disable-features` list of playwright-core (#751).
-- The image test builds the image and checks acceptance test 24, the WebRTC policy and the `AcceptCHFrame` switch of the browser from the gate. It also checks that `tini` collects an ended orphan process, and that `docker stop` ends the worker with an open browser before SIGKILL. It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`. The `Pack` job of `.github/workflows/release.yml` sets that variable and runs the image test before the pack (#761).
+- The image test builds the image and checks acceptance test 24, the WebRTC policy and the `AcceptCHFrame` switch of the browser from the gate. It also checks that `tini` collects an ended orphan process, and that `docker stop` ends the worker with an open browser before SIGKILL. It checks that the container becomes `healthy` with no browser process, and that a container without the gate becomes `unhealthy` (#764). It needs Docker, so it runs only with `ZELKOVA_TEST_DOCKER=1`. The `Pack` job of `.github/workflows/release.yml` sets that variable and runs the image test before the pack (#761).
 - A CLI test replaces `docker` with a fake command. It checks the start, the secret, the URL for the application and the stop. It also checks that a module without a browser adapter starts no worker.
 - A create-zelkova test reads `compose.yaml` with `docker compose config`.
 

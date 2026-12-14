@@ -236,7 +236,7 @@ export default mergeConfig(config, {
         JSON.parse(result.stdout) as {
           services: Record<
             string,
-            { ports?: unknown[]; networks: object; build?: { context: string }; image?: string; environment?: Record<string, string>; stop_grace_period?: string }
+            { ports?: unknown[]; networks: object; build?: { context: string }; image?: string; environment?: Record<string, string>; stop_grace_period?: string; depends_on?: Record<string, object> }
           >;
         }
       ).services;
@@ -252,6 +252,8 @@ export default mergeConfig(config, {
       expect(services['app']!.environment!['ZELKOVA_MASTER_KEY']).toBe('');
       // More than the default app.shutdownTimeout of 45s, so that Docker does not kill the instance during its shutdown.
       expect(services['app']!.stop_grace_period).toBe('1m0s');
+      // The instance starts after the worker is healthy. Without the profile `browser`, Compose skips the worker (#764).
+      expect(services['app']!.depends_on!['browser-worker']).toEqual({ condition: 'service_healthy', required: false });
     },
   );
 
