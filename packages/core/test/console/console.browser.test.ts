@@ -99,6 +99,12 @@ async function signedIn(person: Person): Promise<Tab> {
   return tab;
 }
 
+/** Opens the row menu "Actions for <name>" and selects the item with the visible text `item`. */
+async function rowAction(page: Page, name: string, item: string): Promise<void> {
+  await page.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
+
 /** Starts a run from the form of `monthly-sales-report`, and returns the run ID from the page URL. */
 async function startFromForm(page: Page): Promise<string> {
   await page.goto('/workflows/monthly-sales-report');
@@ -1148,7 +1154,7 @@ describe('console in the browser', () => {
     expect(await row.locator('[data-role="payroll"]').count()).toBe(1);
 
     // A new invitation ends the old one and shows the new URL once.
-    await row.getByRole('button', { name: 'New invitation' }).click();
+    await rowAction(page, 'Carol (carol@example.com)', 'New invitation');
     const again = page.getByRole('dialog', { name: 'The invitation URL of Carol' });
     await again.waitFor();
     const second = await again.getByLabel('Invitation URL').inputValue();
@@ -1172,7 +1178,7 @@ describe('console in the browser', () => {
     await row.locator('[data-account-status="invited"]').waitFor();
 
     // Cancel changes nothing.
-    await row.getByRole('button', { name: 'Suspend' }).click();
+    await rowAction(page, 'Dave (dave@example.com)', 'Suspend');
     const confirm = page.getByRole('dialog', { name: 'Suspend Dave?' });
     await confirm.waitFor();
     expect(await confirm.getByText('dave@example.com').count()).toBe(1);
@@ -1182,7 +1188,7 @@ describe('console in the browser', () => {
     await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
     expect(await row.locator('[data-account-status="invited"]').count()).toBe(1);
 
-    await row.getByRole('button', { name: 'Suspend' }).click();
+    await rowAction(page, 'Dave (dave@example.com)', 'Suspend');
     await confirm.getByLabel('Reason').fill('Left the company');
     await button.click();
     await row.locator('[data-account-status="suspended"]').waitFor();
@@ -1505,8 +1511,7 @@ describe('console in the browser', () => {
     await linkBob('slack-rotate', 'U-rotate');
     expect((await adapterMe(credential, 'U-rotate')).status).toBe(200);
 
-    const row = page.locator('tr', { hasText: 'slack-rotate' });
-    await row.getByRole('button', { name: 'Rotate the credential of slack-rotate' }).click();
+    await rowAction(page, 'slack-rotate', 'Rotate');
     const dialog = page.getByRole('dialog', { name: 'The credential of slack-rotate' });
     await dialog.waitFor();
     const next = await dialog.getByLabel('Credential').inputValue();
@@ -1528,7 +1533,7 @@ describe('console in the browser', () => {
     const row = page.locator('tr', { hasText: 'slack-revoke' });
 
     // Cancel changes nothing.
-    await row.getByRole('button', { name: 'Revoke slack-revoke' }).click();
+    await rowAction(page, 'slack-revoke', 'Revoke');
     const confirm = page.getByRole('dialog', { name: 'Revoke slack-revoke?' });
     await confirm.waitFor();
     expect(await confirm.textContent()).toContain('slack-revoke (slack)');
@@ -1536,7 +1541,7 @@ describe('console in the browser', () => {
     await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
     expect((await adapterMe(credential, 'U-revoke')).status).toBe(200);
 
-    await row.getByRole('button', { name: 'Revoke slack-revoke' }).click();
+    await rowAction(page, 'slack-revoke', 'Revoke');
     await confirm.getByRole('button', { name: 'Revoke slack-revoke' }).click();
     await row.locator('[data-adapter-status="revoked"]').waitFor();
     expect(await row.getByRole('button').count()).toBe(0);
@@ -1619,7 +1624,10 @@ describe('console in the browser', () => {
     const row = page.locator('[data-secret="connection.crm-db"]');
     await row.getByText('Connection', { exact: true }).waitFor();
     expect(await row.locator('[data-secret-users]').textContent()).toBe('adapter:crm-db');
-    await row.getByRole('button', { name: 'Change the reference of connection.crm-db' }).click();
+    await rowAction(page, 'connection.crm-db', 'Change');
+    // The action moves the focus to the reference, and the closed menu keeps that focus.
+    const reference = page.getByLabel('Reference', { exact: true });
+    await expect.poll(() => page.evaluate('document.activeElement?.id')).toBe(await reference.getAttribute('id'));
     expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
     expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
     await page.getByLabel('Reference', { exact: true }).fill('vault/crm-db-rotated');
@@ -1679,19 +1687,19 @@ describe('console in the browser', () => {
     expect(await extra.locator('[data-last-read="failed"]').textContent()).toContain('not_found');
 
     // The store refuses to delete a secret in use, and the page names its users.
-    await page.getByRole('button', { name: 'Delete connection.crm-db', exact: true }).click();
+    await rowAction(page, 'connection.crm-db', 'Delete');
     const inUse = page.getByRole('dialog', { name: 'Delete connection.crm-db?' });
     await inUse.getByRole('button', { name: 'Delete connection.crm-db', exact: true }).click();
     await page.getByText('Zelkova cannot delete connection.crm-db, because these modules use it: adapter:crm-db.').waitFor();
     expect(await page.locator('[data-secret="connection.crm-db"]').count()).toBe(1);
 
     // A delete needs the confirmation that names the secret. Cancel deletes nothing.
-    await page.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
+    await rowAction(page, 'model.extra', 'Delete');
     const confirm = page.getByRole('dialog', { name: 'Delete model.extra?' });
     await confirm.getByRole('button', { name: 'Cancel' }).click();
     await expect.poll(() => confirm.count()).toBe(0);
     expect(await extra.count()).toBe(1);
-    await page.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
+    await rowAction(page, 'model.extra', 'Delete');
     await confirm.getByRole('button', { name: 'Delete model.extra', exact: true }).click();
     await page.getByText('Zelkova deleted the secret model.extra.').waitFor();
     await expect.poll(() => extra.count()).toBe(0);
@@ -2425,7 +2433,7 @@ describe('console in the browser', () => {
     await scheduleId('fire-now-report', await serviceAccount('fire-job', 'Fire job', ['reporter']));
     const { page, problems } = await signedIn(instance.alice);
     await page.goto('/admin/schedules');
-    await page.getByRole('button', { name: 'Fire fire-now-report now' }).click();
+    await rowAction(page, 'fire-now-report', 'Fire now');
     const status = page.locator('[data-fire-outcome="started"]');
     await status.waitFor();
     const runId = (await status.getByRole('link').textContent()) ?? '';
@@ -2540,14 +2548,14 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.alice);
     await page.goto('/admin/schedules');
     const row = page.locator('tr', { hasText: 'pause-report' });
-    await row.getByRole('button', { name: 'Pause pause-report' }).click();
+    await rowAction(page, 'pause-report', 'Pause');
     await row.locator('[data-schedule-status="paused"]').waitFor();
     expect(await row.locator('[data-next-due]').getAttribute('data-next-due')).toBe('');
-    await row.getByRole('button', { name: 'Resume pause-report' }).click();
+    await rowAction(page, 'pause-report', 'Resume');
     await row.locator('[data-schedule-status="enabled"]').waitFor();
 
     // Cancel changes nothing.
-    await row.getByRole('button', { name: 'Delete pause-report' }).click();
+    await rowAction(page, 'pause-report', 'Delete');
     const confirm = page.getByRole('dialog', { name: 'Delete pause-report?' });
     await confirm.waitFor();
     expect(await confirm.textContent()).toContain('This deletes the schedule pause-report and its firings.');
@@ -2555,7 +2563,7 @@ describe('console in the browser', () => {
     await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
     expect(await row.count()).toBe(1);
 
-    await row.getByRole('button', { name: 'Delete pause-report' }).click();
+    await rowAction(page, 'pause-report', 'Delete');
     await confirm.getByRole('button', { name: 'Delete pause-report' }).click();
     await expect.poll(() => row.count(), PAGE_WAIT).toBe(0);
     const { rows } = await instance.pg.query('select id from schedules where name = $1', ['pause-report']);
@@ -2563,12 +2571,61 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('schedules: the row menu works with the keyboard, puts Delete last, and Escape gives the focus back to the menu button', async () => {
+    await scheduleId('keys-report', await serviceAccount('keys-job', 'Keys job', ['reporter']));
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    const row = page.locator('tr', { hasText: 'keys-report' });
+    const button = row.getByRole('button', { name: 'Actions for keys-report', exact: true });
+    const menu = page.getByRole('menu');
+    const focused = () => page.evaluate("document.activeElement?.textContent ?? ''");
+    const onButton = async () => (await page.evaluate("document.activeElement?.getAttribute('aria-label')")) === 'Actions for keys-report';
+
+    // Enter opens the menu on its first item, and the arrow keys move between the items.
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await menu.waitFor();
+    expect(await menu.getByRole('menuitem').allTextContents()).toEqual(['Edit', 'Pause', 'Fire now', 'Firings', 'Delete']);
+    expect(await menu.getByRole('separator').count()).toBe(1);
+    await expect.poll(focused).toBe('Edit');
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(focused).toBe('Pause');
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(focused).toBe('Edit');
+
+    // Escape closes the menu and gives the focus back to the menu button.
+    await page.keyboard.press('Escape');
+    await expect.poll(() => menu.count()).toBe(0);
+    await expect.poll(onButton).toBe(true);
+
+    // Space opens the menu too, and Enter selects an item.
+    await page.keyboard.press(' ');
+    await menu.waitFor();
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(focused).toBe('Pause');
+    await page.keyboard.press('Enter');
+    await row.locator('[data-schedule-status="paused"]').waitFor();
+    await expect.poll(onButton).toBe(true);
+
+    // The dialog of an item gives the focus back to the menu button when it closes.
+    await page.keyboard.press('Enter');
+    await menu.waitFor();
+    await page.keyboard.press('End');
+    await expect.poll(focused).toBe('Delete');
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: 'Delete keys-report?' }).waitFor();
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
+    await expect.poll(onButton).toBe(true);
+    expect(await row.count()).toBe(1);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('schedules: a 409 of a change shows the message, and the reload reads the schedule again', async () => {
     const id = await scheduleId('conflict-report', await serviceAccount('conflict-job', 'Conflict job', ['reporter']));
     const { page, problems } = await signedIn(instance.alice);
     await page.goto('/admin/schedules');
-    const row = page.locator('tr', { hasText: 'conflict-report' });
-    await row.getByRole('button', { name: 'Edit conflict-report' }).click();
+    await rowAction(page, 'conflict-report', 'Edit');
     await page.getByRole('heading', { name: 'Change conflict-report' }).waitFor();
     expect(await page.getByLabel(/^month/).inputValue()).toBe('2026-10');
 
@@ -3386,8 +3443,8 @@ describe('console in the browser: the database secret store', () => {
 
     // A new value for the CRM password. The next CRM operation uses it, with no restart.
     const crm = page.locator('[data-secret="connection.crm-db"]');
-    await crm.getByRole('button', { name: 'Change the value of connection.crm-db' }).click();
-    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
+    await rowAction(page, 'connection.crm-db', 'Change');
+    await expect.poll(() => page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
     expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
     expect(await value.inputValue()).toBe('');
     await value.fill(NEW_PASSWORD);

@@ -12,6 +12,7 @@ export const APP_TITLE: string = (globalThis as { document?: { title: string } }
  */
 export const en = {
   'app.loading': 'Loading…',
+  'table.rowActions': 'Actions for {name}',
   'factors.column': 'Second factor',
   'factors.passkeys': 'Passkey ({count})',
   'factors.totp': 'Authenticator app',

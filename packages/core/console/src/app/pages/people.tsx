@@ -23,6 +23,7 @@ import { SYSTEM_ROLES } from '../api.js';
 import {
   LIST_PAGE_SIZE,
   LIST_REFRESH_MS,
+  accountLabel,
   accountPath,
   accountRolePath,
   accountsPath,
@@ -45,6 +46,7 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } fr
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
+import { RowActions } from '../ui/row-actions.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 
 const ACCOUNTS_KEY = ['admin-accounts'] as const;
@@ -979,22 +981,19 @@ export function PeoplePage() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <div className="flex flex-wrap gap-2">
-                      {!service && account.status !== 'suspended' && (
-                        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => reinvite.mutate(account)}>
-                          {t('people.reinvite')}
-                        </Button>
-                      )}
-                      {account.status === 'suspended' ? (
-                        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => reactivate.mutate(account)}>
-                          {t('people.reactivate')}
-                        </Button>
-                      ) : (
-                        <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => setSuspending(account)}>
-                          {t('people.suspend')}
-                        </Button>
-                      )}
-                    </div>
+                    <RowActions
+                      label={t('table.rowActions', { name: accountLabel(account) })}
+                      actions={[
+                        !service && account.status !== 'suspended' && {
+                          label: t('people.reinvite'),
+                          disabled: busy,
+                          onSelect: () => reinvite.mutate(account),
+                        },
+                        account.status === 'suspended'
+                          ? { label: t('people.reactivate'), disabled: busy, onSelect: () => reactivate.mutate(account) }
+                          : { label: t('people.suspend'), disabled: busy, destructive: true, onSelect: () => setSuspending(account) },
+                      ]}
+                    />
                   </TableCell>
                 </TableRow>
               ))}

@@ -57,7 +57,7 @@ an account that has one.
 ### Recover a lost factor
 
 A person who lost each passkey and the authenticator app gets a new invitation. An
-owner clicks **New invitation** on the People page. The acceptance of the invitation
+owner selects **New invitation** in the row menu of the person on the People page. The acceptance of the invitation
 deletes each passkey and the TOTP of the account. The person then chooses a password,
 and an owner or an administrator adds a factor at `/enroll`. Until the acceptance, the
 old factors stay in force. The `invitation.accept` entry of the admin log records the
@@ -222,8 +222,8 @@ To invite a person, do these steps:
 The dialog shows the invitation URL only once. After you close the dialog, you cannot
 see the URL again. The person opens the URL, chooses a password and signs in.
 
-If the URL is lost, click **New invitation** in the row of the person. The old URL then
-stops. A person who forgets the password gets a new invitation in the same way. The
+If the person loses the URL, open the row menu of the person. Then select **New invitation**.
+The old URL then stops. A person who forgets the password gets a new invitation in the same way. The
 acceptance of the new invitation also deletes the passkeys and the TOTP of the person.
 [Recover a lost factor](#recover-a-lost-factor) states the rule.
 
@@ -237,7 +237,7 @@ The role applies from the next request of the person. To remove a role, click **
 next to its name. A role that the roles file no longer defines shows as `unknown`.
 Access management ignores such a role. Remove it with **×**.
 
-To suspend an account, click **Suspend** in its row. The console asks you to confirm,
+To suspend an account, open its row menu. Then select **Suspend**. The console asks you to confirm,
 and it names the account. Type the reason, and click the button that names the person.
 The person cannot sign in, and Zelkova cancels the unfinished runs of the person. To undo the
 suspension, click **Reactivate**.

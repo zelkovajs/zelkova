@@ -62,7 +62,7 @@ Do these steps in the console as an administrator:
 4. Type `kr` in the input `region`. Clear the ticked box `sendReminders`, and leave `month`
    empty.
 
-To see a run at once, click **Fire now** in the row of the schedule. The run acts as
+To see a run at once, open the row menu of the schedule. Then select **Fire now**. The run acts as
 `nightly-reports`, and it waits for the report approver.
 [Run a workflow on a schedule](../guides/schedules.md) states each rule of a schedule.
 
