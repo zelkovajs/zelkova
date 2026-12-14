@@ -15,7 +15,7 @@ a scheduler and a model layer that you can change.
 | --- | --- | --- | --- |
 | Built for | The automated workflows of an organization | The assistant of one person | The assistant of one person, which learns over time |
 | Unit of work | A named workflow with an input schema | A turn of a conversation in a session | A turn of a conversation in a session |
-| User side | The console, the HTTP API and the MCP server | One gateway for all channels, such as WhatsApp, Telegram, Slack and Discord | One gateway with 28 platform adapters. It can also run as an MCP server |
+| User side | The console, the HTTP API, the MCP server, and chat apps such as Slack through a chat service adapter | One gateway for all channels, such as WhatsApp, Telegram, Slack and Discord | One gateway with 28 platform adapters. It can also run as an MCP server |
 | Trust model | Many people of one organization in each deployment. One account for each person, and a check on each operation | One trusted operator for each gateway. A separate gateway for each tenant | No documented model for many users |
 | Data access | Data contexts over data and storage adapters, behind access management | Tools on the host: shell, files, browser and plugins | Tools on the host, and MCP servers |
 | Memory and skills | None. The workflows and the data hold the knowledge of the organization | Memory files and skills | Memory files and skills |
@@ -26,8 +26,10 @@ sessions, memory and an open-ended agent loop. Zelkova runs the workflows of an
 organization against the data of that organization. So it puts its effort into the
 router, identity and the checks on data.
 
-This version of Zelkova has a scheduler, but no chat channel.
-[Status and limits](./status.md) lists the planned features.
+Zelkova also has a scheduler and chat channels, such as Slack. A schedule starts a
+workflow at set times. [Run a workflow on a schedule](../guides/schedules.md) states
+how. In a chat, the chat session manager proposes a workflow, and the person confirms
+it. [Chat](../concepts/chat.md) and [Connect Slack](../guides/slack.md) state how.
 
 ## Other groups of tools
 
