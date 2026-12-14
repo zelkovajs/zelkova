@@ -44,6 +44,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # The image of the browser worker has a health check. Without the profile `browser`,
+      # Compose skips this entry, because it is not required.
+      browser-worker:
+        condition: service_healthy
+        required: false
     restart: unless-stopped
     # More than app.shutdownTimeout (default 45s). Docker sends SIGKILL after this time.
     stop_grace_period: 60s

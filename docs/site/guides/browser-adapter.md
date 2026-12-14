@@ -199,7 +199,7 @@ the message of an `internal` error names only the kind of the error.
 
 The browser worker runs Chromium for each instance. The instances connect to it over
 WebSocket with the worker secret. [Run a browser worker](./deploy.md#_8-run-a-browser-worker)
-states the image, the secret and the private network.
+states the image, the secret, the private network and the health check of the image.
 
 `zelkova dev` starts a local worker in Docker. The worker must reach each allowed
 origin. In a container, `127.0.0.1` is the container itself. So a site on

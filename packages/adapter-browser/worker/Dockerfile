@@ -39,6 +39,11 @@ COPY worker.mjs ./
 USER pwuser
 ENV NODE_ENV=production
 EXPOSE 3000
+# The health check sends a plain GET to the gate, and expects 404 (#764). The gate
+# listens only after run-server listens. The check holds no secret, and the gate opens
+# no browser for a plain request. A wildcard ZELKOVA_WORKER_HOST becomes 127.0.0.1.
+HEALTHCHECK --interval=5s --timeout=3s --start-period=30s --retries=3 \
+  CMD ["node", "-e", "const h = process.env.ZELKOVA_WORKER_HOST; const host = !h || h === '0.0.0.0' || h === '::' ? '127.0.0.1' : h; require('node:http').get({ host, port: process.env.ZELKOVA_WORKER_PORT || 3000, timeout: 2000 }, (r) => process.exit(r.statusCode === 404 ? 0 : 1)).on('timeout', () => process.exit(1)).on('error', () => process.exit(1));"]
 # tini is PID 1. It collects each ended Chromium process and sends each signal to the
 # worker. `-s` lets it collect them also under `docker run --init` (#763).
 ENTRYPOINT ["/usr/bin/tini", "-s", "--"]

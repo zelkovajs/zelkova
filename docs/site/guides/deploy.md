@@ -479,6 +479,18 @@ private network. Only the instance publishes a port, on `127.0.0.1`:
   shared memory. One browser context with one page took about 25 MiB in a test.
 - The image starts its own init process, `tini`. It collects the ended Chromium
   processes. So `docker run --init` and `init: true` in Compose are not necessary.
+
+### The health check
+
+The image has a `HEALTHCHECK`. Every 5 seconds, it sends a plain GET to the gate
+and expects `404`. The check holds no secret, and it starts no browser.
+
+- `docker inspect` shows `healthy` when the worker accepts connections.
+- A worker whose gate does not answer becomes `unhealthy` after three failed checks.
+- In `compose.yaml`, the instance starts after the worker is healthy. It uses
+  `depends_on` with `condition: service_healthy`.
+
+Docker restarts no unhealthy container itself. Let your platform replace it.
 - `maxContexts` of each browser connection limits the live contexts on the worker.
 
 ### The version rule
