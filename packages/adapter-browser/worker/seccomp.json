@@ -1253,7 +1253,7 @@
 				"unshare"
 			],
 			"action": "SCMP_ACT_ALLOW",
-			"comment": "Zelkova: the Chromium sandbox makes a user namespace. The kernel still refuses each other new namespace to a process without CAP_SYS_ADMIN."
+			"comment": "Zelkova: the Chromium sandbox makes a user namespace. Each process in the container can then make a user namespace, and the other namespaces that it owns."
 		}
 	]
 }

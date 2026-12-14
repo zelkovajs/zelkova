@@ -369,12 +369,16 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     const browser = await connect(url, secret);
     try {
       await browser.newPage();
-      // Each line is `<user ID> <name>` of one process.
-      const { stdout: owners } = await run('docker', ['exec', name, 'sh', '-c', 'for p in /proc/[0-9]*; do echo "$(stat -c %u $p) $(cat $p/comm)"; done']);
-      const users = (comm: string): Set<string> => new Set(owners.split('\n').filter((line) => line.endsWith(` ${comm}`)).map((line) => line.split(' ')[0]!));
-      const pwuser = (await run('docker', ['exec', name, 'id', '-u', 'pwuser'])).stdout.trim();
-      expect(users('chrome.real')).toEqual(new Set([pwuser]));
-      expect([...users('node')]).not.toContain(pwuser);
+      // Each line is `<real user ID> <command line>` of one process.
+      const owners = 'for p in /proc/[0-9]*; do echo "$(awk \'/^Uid:/ { print $2 }\' $p/status) $(tr "\\0" " " < $p/cmdline)"; done';
+      const { stdout: lines } = await run('docker', ['exec', name, 'sh', '-c', owners]);
+      const users = (command: RegExp): Set<string> => {
+        const found = lines.split('\n').map((line) => /^(\d+) (.*)$/.exec(line)).filter((match) => match !== null && command.test(match[2]!));
+        return new Set(found.map((match) => match![1]!));
+      };
+      expect(users(/^\S*chrome\.real /)).toEqual(new Set(['1001']));
+      expect(users(/^\S*node .* run-server /)).toEqual(new Set(['1001']));
+      expect(users(/^node \/opt\/zelkova-worker\/worker\.mjs /)).toEqual(new Set(['1002']));
       // The shell runs as pwuser, without the variable that docker exec gives it. It
       // reads the environment and the command line of each process that it can read.
       const script = 'for p in /proc/[0-9]*; do cat $p/environ $p/cmdline 2>/dev/null; done | tr "\\0" "\\n"';

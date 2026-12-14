@@ -495,8 +495,9 @@ sandbox. The worker then writes a line about it at its start.
   different user, for example with `docker run --user`.
 - The worker starts Chromium as the user `pwuser`. Then the worker becomes the user
   `gate`. So a Chromium process cannot read the worker secret.
-- The container needs the capabilities `SETUID` and `SETGID`. Docker gives them by
-  default. If you remove all capabilities, add these two again.
+- The container needs the capabilities `SETUID` and `SETGID`, and the sandbox needs
+  `SYS_CHROOT`. Docker gives them by default. If you remove all capabilities, add
+  these three again.
 
 ### Memory and the init process
 

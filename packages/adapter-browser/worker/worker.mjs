@@ -196,9 +196,11 @@ process.stdin.once('close', () => { if (process.stdin.listenerCount('close') ===
 // The Chromium sandbox needs a user namespace. The default seccomp profile of Docker
 // refuses one. The wrapper of the image starts Chromium with its sandbox only if
 // ZELKOVA_CHROMIUM_SANDBOX is 1. The deploy guide states the profile that allows it.
+// The sandbox also calls chroot in the namespace, so the check does that too.
 let serverOptions = {};
 if (asRoot) {
-  const sandbox = spawnSync('unshare', ['--user', 'true'], { uid: BROWSER_USER.uid, gid: BROWSER_USER.gid, stdio: 'ignore' }).status === 0;
+  const check = ['--user', '--map-root-user', 'chroot', '/', 'true'];
+  const sandbox = spawnSync('unshare', check, { uid: BROWSER_USER.uid, gid: BROWSER_USER.gid, stdio: 'ignore' }).status === 0;
   log(
     sandbox
       ? 'Chromium runs with its sandbox.'
@@ -254,4 +256,7 @@ await new Promise((resolve) => {
 });
 await listen(proxy, proxyPort, '127.0.0.1');
 await listen(gate, port, host);
+// This line comes after the listen. A local worker that starts again can take each new
+// line as its ready line.
+if (!asRoot) log('The worker does not start as root, so Chromium runs as the user of the gate and without its sandbox.');
 log(`The browser worker is ready on ${host}:${port}.`);
