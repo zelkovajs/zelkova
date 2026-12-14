@@ -439,6 +439,10 @@ Build the image from the installed package:
 docker build -t zelkova-browser-worker node_modules/@zelkovajs/adapter-browser/worker
 ```
 
+The image supports `linux/amd64` and `linux/arm64`. The release workflow tests it on
+both platforms. Build it on a computer of the target platform, or use
+`docker buildx build --platform`.
+
 Make a worker secret of 32 random bytes as hex:
 
 ```sh
