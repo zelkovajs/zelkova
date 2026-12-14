@@ -379,8 +379,7 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
       expect(users(/^\S*chrome\.real /)).toEqual(new Set(['1001']));
       expect(users(/^\S*node .* run-server /)).toEqual(new Set(['1001']));
       expect(users(/^node \/opt\/zelkova-worker\/worker\.mjs /)).toEqual(new Set(['1002']));
-      // The shell runs as pwuser, without the variable that docker exec gives it. It
-      // reads the environment and the command line of each process that it can read.
+      // The shell runs as pwuser, without the variable that docker exec gives it.
       const script = 'for p in /proc/[0-9]*; do cat $p/environ $p/cmdline 2>/dev/null; done | tr "\\0" "\\n"';
       const { stdout: seen } = await run('docker', ['exec', '-u', 'pwuser', name, 'env', '-u', 'ZELKOVA_BROWSER_WORKER_SECRET', 'sh', '-c', script], {
         maxBuffer: 16 * 1024 * 1024,

@@ -15,9 +15,8 @@
 // Chromium. No output line holds the secret.
 //
 // In the image, the worker starts as root (#765). It starts run-server, and so each
-// Chromium, as the browser user. Then it becomes the gate user. The browser user
-// cannot read the memory or the environment of a process of the gate user or of root.
-// So a browser process cannot read the worker secret.
+// Chromium, as the browser user. Then it becomes the gate user. So a browser process
+// cannot read the worker secret.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer, request } from 'node:http';
