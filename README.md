@@ -17,10 +17,25 @@ database or a model vendor, connects through an adapter.
 
 ## Status
 
-Zelkova is before version 1.0. Version 0.1.0 completed milestone 1, "First run". The
-API can change in each minor version until 1.0.
+Zelkova is in the 0.x version line, before version 1.0. The API can change in each
+minor version until 1.0.
 
-`WHITEPAPER.md`, section Milestones, states the plan for the next milestones.
+Zelkova does these things now:
+
+- It runs workflows in TypeScript. A run saves each step, so it continues after a
+  crash or a restart. A person can approve a step before the run continues.
+- A run starts from the console, the HTTP API or a schedule. An AI assistant can start
+  it through MCP, and a person can start it from Slack.
+- Adapters connect a workflow to databases, HTTP APIs, file storage and AI models. The
+  browser adapter automates a website that has no API.
+- Roles control each action. Restricted data goes only to an approved model, and model
+  budgets limit the cost.
+- Two or more instances share one database. An instance recovers the runs of a lost
+  instance.
+
+The [status page](https://zelkovajs.com/overview/status) of the documentation website
+states the features that Zelkova does not have yet. It also states the limits of this
+version.
 
 ## Quick start
 
@@ -101,31 +116,43 @@ application module.
 
 ## Examples
 
-`examples/monthly-sales-report` is the example project of milestones 1 to 5. Its
-`monthly-sales-report` workflow reads a PostgreSQL table of sales, and a model writes
-the report. The model can look up a customer and ask for an invoice reminder, which the
-starter approves. A report approver approves the report, and then the run saves it as
-a file. An administrator can schedule the report every night, and a person can ask for
-it in Slack. The CRM data goes only to a self-hosted model. An administrator can set a
-model budget for each person.
+`examples/monthly-sales-report` is a full example project. Its `monthly-sales-report`
+workflow reads a PostgreSQL table of sales, and a model writes the report. The model
+can look up a customer and ask for an invoice reminder, which the starter approves. A
+report approver approves the report, and then the run saves it as a file.
 
-These checklists state how to run the example by hand, against a real instance and a
-real model:
+The example also shows these parts:
+
+- An AI assistant can start the report through MCP.
+- An administrator can schedule the report every night, and a person can ask for it in
+  Slack.
+- The CRM data goes only to a self-hosted model. An administrator can set a model
+  budget for each person.
+- The master key stays in a key service. A run continues after the loss of its instance.
+- The browser adapter downloads a file from a supplier portal that has no API. A person
+  renews the login session of the portal.
+
+These tests in `examples/monthly-sales-report/test/` run the scenarios:
+
+| Test | Scenario | Uses in place of a real service |
+| --- | --- | --- |
+| `scenario.test.ts` | The report, the approvals and the start from an AI assistant | a model script and PGlite |
+| `mcp-scenario.test.ts` | The start from an AI assistant, over MCP | a model script and PGlite |
+| `chat-scenario.test.ts` | The schedule and the start from Slack | a chat platform in memory, a model script and PGlite |
+| `safe-scenario.test.ts` | The restricted data and the model budgets | a fake KMS, a fake model runtime, a model script, a software passkey and PGlite |
+| `customer-scenario.test.ts` | The key service and the recovery after the loss of an instance | a fake KMS, a model script, a directory and PGlite |
+| `browser-scenario.test.ts` | The supplier portal and its login session | a fake supplier portal, a chat platform in memory, a model script and PGlite |
+
+For the contributors, these checklists state how to run the example by hand, against a
+real instance and a real model:
 
 - `docs/milestones/1-first-run.md`
 - `docs/milestones/2-approval.md`
 - `docs/milestones/3-from-an-ai-assistant.md`
 - `docs/milestones/4-every-night-and-from-slack.md`
 - `docs/milestones/5-safe-with-real-data.md`
-
-These tests in `examples/monthly-sales-report/test/` run the same scenarios:
-
-| Test | Milestones | Uses in place of a real service |
-| --- | --- | --- |
-| `scenario.test.ts` | 1, 2 and 3 | a model script and PGlite |
-| `mcp-scenario.test.ts` | 3, over MCP | a model script and PGlite |
-| `chat-scenario.test.ts` | 4 | a chat platform in memory, a model script and PGlite |
-| `safe-scenario.test.ts` | 5 | a fake KMS, a fake model runtime, a model script, a software passkey and PGlite |
+- `docs/milestones/6-running-for-a-customer.md`
+- `docs/milestones/7-websites-without-an-api.md`
 
 `examples/custom-console` is a console that the application builds itself. The setting
 `console.root` tells the web server to serve it in place of the built-in console. The
@@ -159,8 +186,9 @@ This repository uses pnpm 11. Run these commands at the root:
     pnpm build
     pnpm test
 
-`AGENTS.md` states the workflow of issues, branches, worktrees and pull requests. It
-also states the writing style of the documentation. Read it before you start a change.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) is the short guide for a contributor. Read it
+before you start a change. `AGENTS.md` holds the full rules: the workflow of issues,
+branches, worktrees and pull requests, and the writing style of the documentation.
 
 ## Licence
 
