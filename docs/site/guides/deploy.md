@@ -477,8 +477,8 @@ private network. Only the instance publishes a port, on `127.0.0.1`:
 
 - Give the worker 2 GiB of memory and a shared memory of 1 GiB. Chromium needs the
   shared memory. One browser context with one page took about 25 MiB in a test.
-- Start the worker with an init process: `docker run --init`, or `init: true` in
-  Compose. The init process collects the ended Chromium processes.
+- The image starts its own init process, `tini`. It collects the ended Chromium
+  processes. So `docker run --init` and `init: true` in Compose are not necessary.
 - `maxContexts` of each browser connection limits the live contexts on the worker.
 
 ### The version rule

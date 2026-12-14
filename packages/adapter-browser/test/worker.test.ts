@@ -252,8 +252,9 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
 
   beforeAll(async () => {
     await run('docker', ['build', '-q', '-t', image, WORKER_DIR], { maxBuffer: 16 * 1024 * 1024 });
-    // The test publishes the port on 127.0.0.1 only, so this computer can reach it.
-    await run('docker', ['run', '-d', '--rm', '--init', '--name', name, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', image], {
+    // The test publishes the port on 127.0.0.1 only, so this computer can reach it. It
+    // gives no `--init`, because the image starts its own init process (#763).
+    await run('docker', ['run', '-d', '--rm', '--name', name, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', image], {
       env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret },
     });
     const { stdout } = await run('docker', ['port', name, '3000/tcp']);
@@ -307,5 +308,27 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     } finally {
       await browser.close();
     }
+  }, 120_000);
+
+  it('starts tini as PID 1, and tini collects an ended orphan process (#763)', async () => {
+    const { stdout: init } = await run('docker', ['exec', name, 'cat', '/proc/1/comm']);
+    expect(init.trim()).toBe('tini');
+    // The inner shell ends at once. Its `sleep` then has no parent, and goes to PID 1.
+    // Without an init process, it stays as a zombie after it ends.
+    await run('docker', ['exec', name, 'sh', '-c', 'sh -c "sleep 1 &"']);
+    await new Promise((done) => setTimeout(done, 3000));
+    const { stdout: zombies } = await run('docker', ['exec', name, 'sh', '-c', 'grep -l "^State:.*Z" /proc/[0-9]*/status || true']);
+    expect(zombies.trim()).toBe('');
+  }, 60_000);
+
+  // This test stops the container, so it is the last test of the image.
+  it('stops at SIGTERM with an open browser, before docker stop sends SIGKILL (#763)', async () => {
+    const browser = await connect(url, secret);
+    await browser.newPage();
+    const disconnected = new Promise((done) => browser.once('disconnected', done));
+    const started = Date.now();
+    await run('docker', ['stop', '-t', '30', name]);
+    expect(Date.now() - started).toBeLessThan(20_000);
+    await disconnected;
   }, 120_000);
 });

@@ -207,7 +207,7 @@ origin. In a container, `127.0.0.1` is the container itself. So a site on
 that section states. Then start the worker on Linux:
 
 ```sh
-docker run --rm --init --network host --shm-size 1g \
+docker run --rm --network host --shm-size 1g \
   -e ZELKOVA_BROWSER_WORKER_SECRET -e ZELKOVA_WORKER_HOST=127.0.0.1 zelkova-browser-worker
 ```
 
