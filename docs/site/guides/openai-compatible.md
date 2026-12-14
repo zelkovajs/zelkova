@@ -131,6 +131,5 @@ Completions.
 
 ## Status
 
-The automated tests use a fake of the API. The milestone 5 check by hand uses Ollama. A
-check by hand on 2026-12-08 sent one tool call and one structured output to OpenAI,
+The automated tests use a fake of the API. A check by hand on 2026-12-08 sent one tool call and one structured output to OpenAI,
 Ollama 0.40.21 and vLLM 0.35.0. Each runtime passed.

@@ -1,68 +1,62 @@
 # Status and limits
 
-Zelkova grows in milestones. Each milestone is a scenario that a person can run from
-start to end. This page states which milestones are complete and what comes next. It
-also states the main limits of this version, and the reason for each limit.
+This page states what Zelkova does now, the features that it does not have yet, and the
+main limits of this version. It also states the reason for each limit.
 
-## The milestones
+## What Zelkova does now
 
-| Milestone | Scenario | Status |
-| --- | --- | --- |
-| 1. First run | A developer writes the report workflow, and runs it from the console | Complete |
-| 2. Approval | Alice starts the report, and Bob approves it before the run saves it | Complete |
-| 3. From an AI assistant | Alice runs the report from Claude, and approves the action of the model in the console | Complete |
-| 4. Every night, and from Slack | The report runs on a schedule, and Alice starts it from a Slack thread | Complete |
-| 5. Safe with real data | Restricted data stays with an approved model, budgets hold, and the secrets stay secret | Complete |
-| 6. Running for a customer | An operator runs Zelkova for an organization, through crashes and upgrades | Complete |
-| 7. Websites without an API | The nightly report also reads a supplier portal that has no API, and Alice logs in again when its session expires | Planned |
+- **Workflows and runs.** You write a workflow in TypeScript. A run saves each step, so
+  it continues after a crash or a restart. A person can approve a step before the run
+  continues. [Workflows and runs](../concepts/workflows-and-runs.md) states the model.
+- **Entry points.** A run starts from the console, the HTTP API or a schedule. An AI
+  assistant can start it through MCP, and a person can start it from Slack.
+  [Workflows as APIs](../concepts/workflows-as-apis.md) lists each entry point.
+- **Data and models.** Adapters connect a workflow to databases, HTTP APIs, file
+  storage and AI models. Restricted data goes only to an approved model, and model
+  budgets limit the cost.
+  [Restricted contexts](../concepts/restricted-contexts.md) and
+  [Model budgets](../concepts/model-budgets.md) state the rules.
+- **People and secrets.** Roles control each action. Owners and administrators use a
+  passkey or a second factor. The secrets stay encrypted in the database, or in
+  1Password. [Identity and roles](../concepts/identity-and-roles.md) and
+  [Secrets and connections](../concepts/secrets-and-connections.md) state the rules.
+- **Websites without an API.** The browser adapter automates a website in a real
+  browser, with a login session that a person renews.
+  [Automate a website](../guides/browser-adapter.md) states the adapter.
+- **Operation.** Two or more instances share one database, and an instance recovers
+  the runs of a lost instance. Zelkova has health endpoints, a graceful shutdown,
+  OpenTelemetry metrics, `zelkova check` and rolling upgrades.
+  [Deploy an instance](../guides/deploy.md) states these parts.
 
-The [Getting started](../getting-started/index.md) pages follow the scenarios of
-milestones 1 to 5.
-
-## The parts of milestone 6
-
-You can use these parts of milestone 6 now:
-
-- two or more instances on one database, with the recovery of the runs of a lost
-  instance;
-- the health endpoints, a graceful shutdown and OpenTelemetry metrics;
-- `zelkova check`;
-- the container image of an application, and the rolling upgrade.
-
-[Deploy an instance](../guides/deploy.md) states these parts.
-
-The operator guides of milestone 6 are also available:
+The operator guides show two arrangements:
 
 - [Arrangement A: run Zelkova in the cloud of the operator](../guides/arrangement-a.md);
 - [Arrangement B: run Zelkova on an office server](../guides/arrangement-b.md);
 - [Backup and restore](../guides/backup-and-restore.md);
 - [Reach the office through Tailscale](../guides/tailscale.md).
 
-The milestone 6 check by hand passed on 2026-12-11. All its instances ran on one
-computer, and they used the `env` secret store.
-[The result of the check](https://github.com/zelkovajs/zelkova/issues/618#issuecomment-7614972490)
-lists each limit of the run.
+## Checks with real services
 
-On 2026-12-11, a check by hand of the Tailscale setup passed on a test tailnet with a
-stand-in office. The milestone 6 check by hand used a test tailnet and the same
-stand-in office. A real NAS and the maintenance path of arrangement B have no check
-yet. The Tailscale guide states each part that the check did not cover.
+The automated tests use fakes in place of real services. These checks by hand used
+the real service:
 
-The automated tests of the model adapter for OpenAI-compatible APIs use a fake API. The
-milestone 5 check by hand passed with Ollama on 2026-12-09. A check by hand on
-2026-12-08 also passed against OpenAI and vLLM.
-[Use an OpenAI-compatible model](../guides/openai-compatible.md) states the adapter.
-
-## Planned features
-
-This version does not have these features.
-
-| Feature | Milestone |
+| Part | Real service of the check |
 | --- | --- |
-| The browser module, which uses a real browser to automate a website that has no API | 7 |
-| A check of the 1Password secret store against a real vault. The store and its tests on a fake 1Password client are complete | 7 |
+| The master key provider `gcp-kms` | A Google Cloud KMS key |
+| The model adapter for OpenAI-compatible APIs | OpenAI, Ollama and vLLM |
+| The 1Password secret store | A 1Password vault and a service account |
+| The browser adapter | Chromium, with a test website and a Slack workspace |
+| The Tailscale setup | A test tailnet with a stand-in office. A real NAS has no check yet |
+
+Each guide states the parts that its check did not cover.
+
+## Features that Zelkova does not have yet
+
+| Feature | Plan |
+| --- | --- |
 | More key services for the master key, such as AWS KMS and Vault | When somebody asks for them |
 | An S3 storage adapter | When somebody asks for it |
+| A browser session for each person, and a pool of browser workers | Not planned yet |
 
 ## Production use
 
@@ -70,9 +64,6 @@ A production deployment needs a key service for the master key. The `env` provid
 keeps the master key beside the database, so an instance refuses it when `NODE_ENV` is
 `production`. Use the provider `gcp-kms` of Google Cloud KMS.
 [The master key](../guides/master-key.md#the-rules-for-production) states the rule.
-
-The automated tests of `gcp-kms` use a fake KMS. The milestone 5 check by hand passed
-with a real Cloud KMS key on 2026-12-09.
 
 ## The limits of this version
 
