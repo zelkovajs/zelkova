@@ -9,7 +9,7 @@ jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. It checks the licences of the dependencies. Then it builds, typechecks, lints, tests and packs the 13 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. It checks the licences of the dependencies. Then it builds, typechecks, lints, tests and packs the 13 packages. It also builds the browser worker image and runs the image tests of `packages/adapter-browser/test/worker.test.ts`. If a test fails, the job stops, and the release stages no package. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and
