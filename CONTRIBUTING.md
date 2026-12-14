@@ -25,8 +25,7 @@ maintainers.
 ## Set up the repository
 
 You need Node.js 24 or later and pnpm 11.28.5. The `packageManager` field in
-`package.json` sets the pnpm version. The git
-hooks also need `python3`.
+`package.json` sets the pnpm version. The git hooks also need `python3`.
 
 1. Fork the repository, and clone your fork.
 2. Install the dependencies:
