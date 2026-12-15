@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/key-gcp-kms",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "The Google Cloud KMS key provider of Zelkova: it keeps the master key of the system store in a Cloud KMS key.",
   "license": "Apache-2.0",
   "repository": {

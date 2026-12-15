@@ -1,6 +1,6 @@
 {
   "name": "@zelkovajs/adapter-browser",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "The browser adapter of Zelkova: Playwright scripts for a website with no API, and the browser worker container.",
   "license": "Apache-2.0",
   "repository": {
