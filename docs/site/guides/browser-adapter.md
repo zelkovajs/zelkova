@@ -199,7 +199,8 @@ the message of an `internal` error names only the kind of the error.
 
 The browser worker runs Chromium for each instance. The instances connect to it over
 WebSocket with the worker secret. [Run a browser worker](./deploy.md#_8-run-a-browser-worker)
-states the image, the secret and the private network.
+states the image, the secret, the private network, the Chromium sandbox and the health
+check of the image.
 
 `zelkova dev` starts a local worker in Docker. The worker must reach each allowed
 origin. In a container, `127.0.0.1` is the container itself. So a site on
@@ -207,7 +208,8 @@ origin. In a container, `127.0.0.1` is the container itself. So a site on
 that section states. Then start the worker on Linux:
 
 ```sh
-docker run --rm --init --network host --shm-size 1g \
+docker run --rm --network host --shm-size 1g \
+  --security-opt seccomp=node_modules/@zelkovajs/adapter-browser/worker/seccomp.json \
   -e ZELKOVA_BROWSER_WORKER_SECRET -e ZELKOVA_WORKER_HOST=127.0.0.1 zelkova-browser-worker
 ```
 
@@ -318,7 +320,7 @@ the automation. Zelkova has:
 Read the terms of service of the website before you automate it. If the site does not
 allow automated access, do not use a browser adapter.
 
-Milestone 7 also has these limits:
+The browser adapter also has these limits:
 
 - Each connection has one shared session. A session for each person is not
   available.

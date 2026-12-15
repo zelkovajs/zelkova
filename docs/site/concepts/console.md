@@ -61,6 +61,15 @@ Escape key closes it.
 The Workflows page shows only the workflows that the person may start. The console
 cannot change the roles file. The application code holds it.
 
+### The row menu
+
+A table row with two or more actions shows one menu button, the row menu. Its name
+names the row, for example **Actions for nightly-report**. Click the row menu, and
+then select the action. The Enter key or the Space key also opens the menu. The arrow
+keys move between the actions, and the Escape key closes the menu. A dangerous action,
+such as **Delete**, is the last item. A row with one action shows that action as a
+button.
+
 ## Sign in
 
 The page `/sign-in` offers two ways to sign in:
@@ -486,10 +495,12 @@ the workflow, the page names the account and the missing permissions next to the
 
 ### Change, pause and delete a schedule
 
-- To change a schedule, click **Edit** in its row. Change the values, and click
+Each action is in the [row menu](#the-row-menu) of the schedule.
+
+- To change a schedule, select **Edit** in its row menu. Change the values, and click
   **Save**. The page sends only the changed values.
-- To stop the firings for a time, click **Pause**. Click **Resume** to start them again.
-- To delete a schedule, click **Delete**. A dialog names the schedule. Click **Delete**
+- To stop the firings for a time, select **Pause**. Select **Resume** to start them again.
+- To delete a schedule, select **Delete**. A dialog names the schedule. Click **Delete**
   with the name of the schedule in the dialog. The runs that the schedule started stay.
 
 If a different change came first, or a firing has no run yet, the save fails with a
@@ -497,12 +508,12 @@ message. Click **Reload the schedule**. The form then shows the current values. 
 the change again, and click **Save**.
 
 After [`zelkova keys reset`](../guides/backup-and-restore.md#a-lost-master-key), nobody
-can read the input of an old schedule. The row of such a schedule states this. Click **Edit**, enter the input again, and click **Save**. A change
+can read the input of an old schedule. The row of such a schedule states this. Select **Edit** in its row menu. Enter the input again, and click **Save**. A change
 without a new input fails, and so does **Pause**.
 
 A suspension of the account pauses each schedule that runs as that account. The row
 then shows the reason. A reactivation of the account does not resume the schedule.
-Reactivate the account or choose a different one. Then click **Resume**.
+Reactivate the account or choose a different one. Then select **Resume** in the row menu.
 
 The browser module keeps the schedule of the session check of each browser
 connection. Its row states this, and it has only the **Firings** button. Change the
@@ -511,10 +522,10 @@ suspended owner, save the check setting of the connection again.
 
 ### Fire now and the firings
 
-Click **Fire now** in the row of a schedule. The schedule starts one run at once, and
-the page shows the link of the run. The next due time does not change.
+Select **Fire now** in the row menu of a schedule. The schedule starts one run at once,
+and the page shows the link of the run. The next due time does not change.
 
-Click **Firings** to see the latest firings of a schedule, newest first. A row holds
+Select **Firings** in the row menu to see the latest firings of a schedule, newest first. A row holds
 the due time, the outcome, the link of the run and the error code. The outcome has one
 of four values: **Started**, **Skipped: missed**, **Skipped: overlap** or **Failed**.
 
@@ -554,14 +565,14 @@ response of the API holds it. If you lose the credential, rotate it.
 
 ### Rotate a credential
 
-Click **Rotate** in the row of the adapter. The dialog shows the new credential once, in
+Select **Rotate** in the [row menu](#the-row-menu) of the adapter. The dialog shows the new credential once, in
 the same way. The old credential fails at the next request of the adapter. So give the
 new credential to the adapter at once.
 
 ### Revoke a chat service adapter
 
-1. Click **Revoke** in the row of the adapter. A dialog names the adapter and its
-   provider.
+1. Select **Revoke** in the row menu of the adapter. A dialog names the adapter and
+   its provider.
 2. Click **Revoke** with the name of the adapter in the dialog.
 
 To close the dialog and change nothing, click **Cancel**. After the revoke, the next
@@ -654,7 +665,7 @@ The text area shows the value while you type it, so make sure that nobody else c
 see your screen. The page sends each line break of the text area as it is. After the
 response, the page clears the text area, as it does for the password field.
 
-To replace the value of a secret, click **Change** in its row. The form then holds the
+To replace the value of a secret, select **Change** in its [row menu](#the-row-menu). The form then holds the
 name and the kind. Type the new value, and click **Save**. After the response, the page
 clears the **Value** field. If the save fails, type the value again.
 
@@ -666,7 +677,7 @@ With each other store, do these steps:
 4. Type the reference of the value in the secret store.
 5. Click **Save**.
 
-To change the reference of a secret, click **Change** in its row. The form then holds
+To change the reference of a secret, select **Change** in its row menu. The form then holds
 the name, the kind and the reference. Type the new reference, and click **Save**.
 
 With each store, each instance reads the new value or the new reference at once. A
@@ -680,7 +691,7 @@ instance. Without a reload, each instance finds the change at its next check.
 
 ### Delete a secret
 
-Click **Delete** in the row of the secret. A dialog names the secret. Click the button
+Select **Delete** in the row menu of the secret. A dialog names the secret. Click the button
 that names the secret again to delete it. With the `database` store, Zelkova deletes
 the value too. With each other store, the value stays in the secret store. If a part
 uses the secret, Zelkova refuses the delete, and the page names each part that uses
@@ -787,7 +798,9 @@ The page has these filters. Click **Apply** to use them, and **Clear** to remove
 | Before | the entries before this time |
 
 Click **Show** on an entry to see its details. The details hold `meta`, and the data of
-the entry when you may see it. The data of a run goes only to the person who started
+the entry when you may see it. If a fallback model answered a model call, the Name
+column names that model. Then `meta` holds `servedBy`, and `costEstimated: true` if
+the model had no price. The data of a run goes only to the person who started
 the run and to an administrator with `zelkova:runs-all`.
 
 The page reads `GET /v1/admin/logs`. A script with the same session can send the same

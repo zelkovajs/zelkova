@@ -25,7 +25,7 @@ opens Chromium at the login page and sends the session to the instance. The guid
 ## The browser worker
 
 The directory `worker/` holds the container definition of the browser worker. The
-worker runs Playwright `run-server` on the official Playwright image. A gate in front
+worker runs Playwright `run-server` with only the full Chromium of Playwright. A gate in front
 of it accepts only a connection with the worker secret. A filter proxy in the
 container passes on only the requests to the allowed origins of a connection.
 

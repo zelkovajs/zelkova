@@ -327,6 +327,11 @@ The cost comes from the `price` of the model in the application module. A model
 without a price costs 0, and the instance still records its tokens. Neither table
 holds the instructions, the input or the reply of a model.
 
+If a fallback model answered a call, the `model_calls` row holds its model ID in
+`served_by`. If `fallbackPrices` has no price for that model, the cost uses `price`,
+and `cost_estimated` is `true`. [Model budgets and usage](../concepts/model-budgets.md)
+explains `fallbackPrices`.
+
 The retention job deletes a `model_calls` row 13 months after the call. It deletes a
 `model_spend` row 13 months after its last change. The budget check reads the totals,
 and the usage report reads `model_calls`. [Model budgets and usage](../concepts/model-budgets.md)
@@ -424,8 +429,8 @@ The exporter reads the two variables once, at startup. `zelkova config` prints
 ## 8. Run a browser worker
 
 An application with a browser adapter of `@zelkovajs/adapter-browser` needs a browser
-worker. The worker is a separate container with Chromium on the official Playwright
-image. The instances connect to it over WebSocket. Without `browser.workerUrl`, an
+worker. The worker is a separate container with Node.js and the Chromium of Playwright.
+The instances connect to it over WebSocket. Without `browser.workerUrl`, an
 instance with a browser adapter stops at startup with the exit code 2.
 
 Build the image from the installed package:
@@ -433,6 +438,10 @@ Build the image from the installed package:
 ```sh
 docker build -t zelkova-browser-worker node_modules/@zelkovajs/adapter-browser/worker
 ```
+
+The image supports `linux/amd64` and `linux/arm64`. The release workflow tests it on
+both platforms. Build it on a computer of the target platform, or use
+`docker buildx build --platform`.
 
 Make a worker secret of 32 random bytes as hex:
 
@@ -459,6 +468,8 @@ Put the worker on a private network with the instances. Publish no port of the w
 - A filter proxy in the container passes on only the requests to the allowed origins
   of a browser connection.
 - Chromium in the worker sends no WebRTC traffic past that proxy.
+- The gate and Chromium run as two different users. A Chromium process cannot read
+  the worker secret.
 
 A process on the Docker host can reach a container on a private network. So keep the
 secret also on a single host.
@@ -468,13 +479,49 @@ private network. Only the instance publishes a port, on `127.0.0.1`:
 
 <<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
 
+### The Chromium sandbox and the users of the container
+
+Chromium in the worker runs with its sandbox only if the container allows a user
+namespace. The default seccomp profile of Docker refuses a user namespace. So give
+the container the seccomp profile `seccomp.json` of the worker directory:
+
+```sh
+docker run --security-opt seccomp=node_modules/@zelkovajs/adapter-browser/worker/seccomp.json ...
+```
+
+The profile is the default profile of Docker with one more rule. The rule lets a
+process make a user namespace. Without the profile, Chromium runs without its
+sandbox. The worker then writes a line about it at its start.
+
+- On a platform without a custom seccomp profile, the worker runs without the
+  sandbox. The two users below are then the second layer of defense.
+- The container must start as root, the default user of the image. Do not set a
+  different user, for example with `docker run --user`.
+- The worker starts Chromium as the user `pwuser`. Then the worker becomes the user
+  `gate`. So a Chromium process cannot read the worker secret.
+- The container needs the capabilities `SETUID` and `SETGID`, and the sandbox needs
+  `SYS_CHROOT`. Docker gives them by default. If you remove all capabilities, add
+  these three again.
+
 ### Memory and the init process
 
 - Give the worker 2 GiB of memory and a shared memory of 1 GiB. Chromium needs the
   shared memory. One browser context with one page took about 25 MiB in a test.
-- Start the worker with an init process: `docker run --init`, or `init: true` in
-  Compose. The init process collects the ended Chromium processes.
+- The image starts its own init process, `tini`. It collects the ended Chromium
+  processes. So `docker run --init` and `init: true` in Compose are not necessary.
 - `maxContexts` of each browser connection limits the live contexts on the worker.
+
+### The health check
+
+The image has a `HEALTHCHECK`. Every 5 seconds, it sends a plain GET to the gate
+and expects `404`. The check holds no secret, and it starts no browser.
+
+- `docker inspect` shows `healthy` when the worker accepts connections.
+- A worker whose gate does not answer becomes `unhealthy` after three failed checks.
+- In `compose.yaml`, the instance starts after the worker is healthy. It uses
+  `depends_on` with `condition: service_healthy`.
+
+Docker restarts no unhealthy container itself. Let your platform replace it.
 
 ### The version rule
 
@@ -499,6 +546,8 @@ without a browser adapter, the command needs no Docker. The command reads the mo
 at its start. So restart it after you add a browser adapter.
 The command builds the image, and it writes a new secret to
 `.zelkova/browser-worker.secret`. It publishes the worker port on `127.0.0.1` only.
+It gives the container the seccomp profile of the package, so Chromium runs with its
+sandbox.
 At its end, it stops the worker. Without Docker, the command stops and tells you to
 install Docker.
 

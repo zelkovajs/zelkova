@@ -4,12 +4,13 @@ This page states how a release of Zelkova goes to the public npm registry. The
 Releases section of `AGENTS.md` states the steps on GitHub: the release pull request,
 the merge commit, the tag and the GitHub release.
 
-The workflow `.github/workflows/release.yml` runs when a `v*` tag arrives. It has two
+The workflow `.github/workflows/release.yml` runs when a `v*` tag arrives. It has three
 jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
-| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. It checks the licences of the dependencies. Then it builds, typechecks, lints, tests and packs the 13 packages. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Pack` | Checks that the tag commit is on `main` and that each package has the version of the tag. It checks the licences of the dependencies. Then it builds, typechecks, lints, tests and packs the 13 packages. It also builds the browser worker image and runs the image tests of `packages/adapter-browser/test/worker.test.ts`. If a test fails, the job stops, and the release stages no package. It keeps the tarballs as the artifact `npm-tarballs` for 30 days. | At each `v*` tag, and at each manual run |
+| `Test the browser worker image on arm64` | Builds the browser worker image on an `ubuntu-24.04-arm` runner and runs the same image tests. It packs nothing and stages nothing. If a test fails, the release stages no package. | At each `v*` tag, and at each manual run |
 | `Stage on npm` | Stages each tarball on npm with trusted publishing (OIDC). It stores no npm token. It skips a package that npm does not have. | At a `v*` tag, if the repository variable `NPM_TRUSTED_PUBLISHING` is `true` |
 
 A staged version is not public. A maintainer approves it on npmjs.com with 2FA, and

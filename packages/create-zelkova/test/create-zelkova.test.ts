@@ -236,7 +236,16 @@ export default mergeConfig(config, {
         JSON.parse(result.stdout) as {
           services: Record<
             string,
-            { ports?: unknown[]; networks: object; build?: { context: string }; image?: string; environment?: Record<string, string>; stop_grace_period?: string }
+            {
+              ports?: unknown[];
+              networks: object;
+              build?: { context: string };
+              image?: string;
+              environment?: Record<string, string>;
+              stop_grace_period?: string;
+              depends_on?: Record<string, object>;
+              security_opt?: string[];
+            }
           >;
         }
       ).services;
@@ -245,6 +254,8 @@ export default mergeConfig(config, {
       for (const name of ['db', 'browser-worker']) expect(services[name]!.ports).toBeUndefined();
       for (const service of Object.values(services)) expect(Object.keys(service.networks)).toEqual(['private']);
       expect(services['browser-worker']!.build!.context).toMatch(/node_modules\/@zelkovajs\/adapter-browser\/worker$/);
+      // The seccomp profile of the package lets Chromium use its sandbox (#765).
+      expect(services['browser-worker']!.security_opt).toEqual(['seccomp=./node_modules/@zelkovajs/adapter-browser/worker/seccomp.json']);
       // The instance runs the image of the Dockerfile, with a fixed instance ID.
       expect(services['app']!.build!.context).toBe(TEMPLATE_DIR.replace(/\/$/, ''));
       expect(services['app']!.image).toBe('zelkova-app');
@@ -252,6 +263,8 @@ export default mergeConfig(config, {
       expect(services['app']!.environment!['ZELKOVA_MASTER_KEY']).toBe('');
       // More than the default app.shutdownTimeout of 45s, so that Docker does not kill the instance during its shutdown.
       expect(services['app']!.stop_grace_period).toBe('1m0s');
+      // The instance starts after the worker is healthy. Without the profile `browser`, Compose skips the worker (#764).
+      expect(services['app']!.depends_on!['browser-worker']).toEqual({ condition: 'service_healthy', required: false });
     },
   );
 

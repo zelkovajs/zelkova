@@ -140,8 +140,8 @@ still holds the data keys.
 6. Start the instances with the new master key.
 7. Run `zelkova accounts reset-factors` for each person with a TOTP factor.
 8. Enter each lost value again, for example the input of each schedule. The
-   Schedules page of the console marks each schedule with a lost input. Click
-   **Edit**, enter the input again, and click **Save**. A schedule that the code of
+   Schedules page of the console marks each schedule with a lost input. Select
+   **Edit** in the row menu of the schedule. Enter the input again, and click **Save**. A schedule that the code of
    the application makes gets its input again at the start.
 9. Make a new backup. No instance starts on a backup from before the command.
 
@@ -175,7 +175,7 @@ that nobody can read the value. A person can still answer a wait with a lost que
 
 A change of a schedule with a lost input needs a new `input`. Without one,
 `PATCH /v1/admin/schedules/{id}` fails with `invalid_input`, and the `details` hold
-`field: "input"` and `reason: "data_key_lost"`. So the **Pause** button of the console
+`field: "input"` and `reason: "data_key_lost"`. So the **Pause** action of the console
 fails for such a schedule too. Until you change it, each firing fails with
 `non_retryable`.
 

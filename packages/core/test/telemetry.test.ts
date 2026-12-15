@@ -278,6 +278,34 @@ describe('the metrics', () => {
   });
 });
 
+describe('the model metrics of a call that a fallback model answered (#752)', () => {
+  it('adds the attribute served_by to the cost and the tokens, and keeps the labels of a plain call', async () => {
+    const telemetry = startTelemetry({
+      settings: { otlpEndpoint: collector.endpoint, interval: '1h' },
+      instanceId: 'test-instance',
+      version: '0.0.0',
+      workflows: [],
+      models: [],
+      sources: { runGauges: () => null, adapters: () => [] },
+      out: () => {},
+    });
+    telemetry.metrics.modelCalled('default', { inputTokens: 200, outputTokens: 10, costUsd: 0.5, servedBy: 'claude-opus-4-8' });
+    telemetry.metrics.modelCalled('default', { inputTokens: 7, outputTokens: 3, costUsd: 0.25 });
+    // The stop exports the values once.
+    await telemetry.stop();
+
+    expect(last(collector, METRIC_NAMES.modelCost, { model: 'default', served_by: 'claude-opus-4-8' })).toBe(0.5);
+    expect(last(collector, METRIC_NAMES.modelTokens, { model: 'default', served_by: 'claude-opus-4-8', type: 'input' })).toBe(200);
+    expect(last(collector, METRIC_NAMES.modelTokens, { model: 'default', served_by: 'claude-opus-4-8', type: 'output' })).toBe(10);
+    const plain = metricsOf(collector)
+      .filter((metric) => metric.name === METRIC_NAMES.modelTokens)
+      .flatMap(points)
+      .map(labels)
+      .filter((got) => !('served_by' in got));
+    expect(plain).toEqual([{ model: 'default', type: 'input' }, { model: 'default', type: 'output' }]);
+  });
+});
+
 describe('the collector headers', () => {
   // The exporter reads the variables once, when `startTelemetry` constructs it. So
   // each test sets them before the start, and the hook restores the environment.

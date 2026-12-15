@@ -96,7 +96,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 
 ### The header and the sidebar
 
-`pages/layout.tsx` is the frame of each page after sign-in. The header starts with the name of the console, which links to `/`. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. The sidebar holds the navigation in two groups.
+`pages/layout.tsx` is the frame of each page after sign-in. The header starts with the zelkova leaf mark and the name of the console. Both link to `/`. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. The sidebar holds the navigation in two groups.
 
 ```
  [=] Zelkova                         Alice  My account  [Sign out]
@@ -131,7 +131,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 
 ### The Logs page
 
-The sidebar shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, workflow name, a start time and an end time. Each entry is one table row. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
+The sidebar shows Logs only when the permissions of `GET /v1/me` hold `zelkova:logs`. A member who opens `/admin/logs` gets a `403`, and the page names `zelkova:logs`. The page has a filter form: kind, account ID, run ID, workflow name, a start time and an end time. Each entry is one table row. If a fallback model answered a model call, the Name column also names that model. A "Show" button opens the request ID, the duration, the usage, `meta` and the data as text. The list refreshes every 15 seconds, and "Show more" reads the next page.
 
 The run page shows the log entries of its run in the same table, without the Run column. It reads them from `GET /v1/runs/<id>/logs`, newest first, and "Show more" reads the next page. The starter and an administrator with `zelkova:runs-all` see them. Each other person gets a `404` from `GET /v1/runs/<id>/logs`. A person who may only answer the wait can open the run page, so the page uses that `404` as for the steps: it shows no Logs section and no error message, and it stops the refresh. Each other error still shows its message.
 
@@ -148,7 +148,7 @@ The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova
  +-- Accounts
      Name / email | Status | System role | Second factor | Application roles         | Chat accounts           | Actions
      Carol        | Invited| member      | None          | payroll [x]  retired (unknown) [x]                    |
-                  |        |             |               | [Choose a role v] [Assign] | carol.slack [Remove]    | [New invitation] [Suspend]
+                  |        |             |               | [Choose a role v] [Assign] | carol.slack [Remove]    | [...] New invitation, Suspend
  +-- Chat accounts blocked from the link by email
      Chat account          | Account of the removed link | Blocked by | Blocked at | Actions
      carol.slack           | Carol                       | Alice      | ...        | [Remove the block]
@@ -198,7 +198,7 @@ The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelk
  |   <error next to the form, with [Reload the schedule] for a 409>
  +-- All schedules
  |   Name | Workflow | Timetable          | Runs as | Next due time        | Status  | Actions
- |   ...  | report   | 0 2 * * * in Asia/Seoul | Nightly | Dec 6, 2:00 AM (Asia/Seoul) | Enabled | [Edit] [Pause] [Fire now] [Firings] [Delete]
+ |   ...  | report   | 0 2 * * * in Asia/Seoul | Nightly | Dec 6, 2:00 AM (Asia/Seoul) | Enabled | [...] Edit, Pause, Fire now, Firings, Delete
  +-- Firings of <name>
      Due time | Outcome | Run    | Error code
 ```
@@ -227,7 +227,7 @@ The sidebar shows Chat services and Adapters only when the permissions of `GET /
  |   [ ] Link by verified email automatically
  +-- Chat services
      Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
-     slack-main | slack    | T-main  | Yes           | Active  | Never     | [Rotate] [Revoke]
+     slack-main | slack    | T-main  | Yes           | Active  | Never     | [...] Rotate, Revoke
 
  Adapters (/admin/adapters, pages/adapters.tsx)
  +-- Data and storage connections
@@ -260,8 +260,8 @@ The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkov
  +-- Set a secret: Name  Kind [Connection v]  Reference  [Save]
  +-- Secrets
      Name              | Kind       | Reference                | Used by        | Last change    | Last read on this instance        | Actions
-     connection.crm-db | Connection | vault/connection.crm-db  | adapter:crm-db | acc_... 10:01  | OK 10:01                          | [Change] [Delete]
-     model.extra       | Model      | vault/model.extra        | Not used       | acc_... 10:02  | not_found 10:03 The old value ... | [Change] [Delete]
+     connection.crm-db | Connection | vault/connection.crm-db  | adapter:crm-db | acc_... 10:01  | OK 10:01                          | [...] Change, Delete
+     model.extra       | Model      | vault/model.extra        | Not used       | acc_... 10:02  | not_found 10:03 The old value ... | [...] Change, Delete
 ```
 
 - "Save" sends `PUT /v1/admin/secrets/<name>` with `{ kind, ref }`. "Change" puts the name, the kind and the reference of a row in the form.
@@ -746,11 +746,28 @@ flowchart LR
 
 The console uses shadcn/ui as its design system. The repository holds a copy of each shadcn/ui component, from the style "new-york" with the base color "neutral". Each page builds on these components: button, input, label, card, table, alert, badge, textarea, checkbox, native select and dialog. Tailwind CSS 4 makes one stylesheet from the classes in these files at build time.
 
+The console also has its own row menu, `ui/row-actions.tsx`. A table row with two or more actions shows one menu button `[...]`, with the name "Actions for <name>". The button opens a Radix dropdown menu. The menu lists the safe actions first. A separator and the dangerous actions, such as Delete, Revoke and Suspend, follow them in the destructive style. A row with one action shows a button, and a row without an action shows nothing. The Schedules, People, Chat services and Secrets tables use the row menu.
+
+- The menu is not modal. A modal Radix menu adds a `style` element to stop the page scroll, and the policy `default-src 'self'` refuses it.
+- The selected action runs after the menu closes, with the focus on the menu button. So a dialog of the action gives the focus back to the menu button, and an action that moves the focus keeps it. Escape closes the menu and gives the focus back to the menu button.
+
 The form of a workflow uses a theme of react-jsonschema-form. The theme renders each field, each error and each button with a shadcn/ui component. A choice from an `enum` uses a native `<select>` element, so the form opens no popover.
 
 A list field is a fieldset with its title as the legend. Each item is a row with its field and its buttons: move up, move down and remove. An add button follows the last row. A list of `enum` values with `uniqueItems` is a multi-select. It shows a group of shadcn/ui checkboxes, and the label of the field names the group. Each checkbox has its own label, and the space key toggles it.
 
 The theme follows the color scheme of the system. The status badge of a run has a variant for each status, and it keeps the `data-run-status` attribute for the tests.
+
+The console uses the key color of the Zelkova brand, Canopy green. `styles.css` holds the tokens:
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `--primary` | `#1F6B4F` | `#6CC49B` | Main buttons, checked checkboxes, text selection |
+| `--primary-foreground` | `#FFFFFF` (6.4:1) | `#0E1012` (9.1:1) | Text on the primary |
+| `--primary-strong` | `#164F3A` | `#86D0AD` | Hover and pressed state of a main button |
+| `--accent` | `#E7F2EC` | `#1C3A2E` | Selected sidebar item, hover of a quiet button |
+| `--accent-foreground` | `#164F3A` (8.3:1) | `#E7F2EC` (10.8:1) | Text on the accent |
+
+A status color does not use the key color. So the default badge variant uses the neutral foreground color. The brand files are in `docs/site/public/brand/`. The console build copies the mark on the primary into its assets. The header and the favicon use it.
 
 The dialog uses the native `<dialog>` element in the style of shadcn/ui, not the Radix dialog. The Radix dialog adds a `<style>` element to stop the page scroll, and the content security policy refuses it. The browser keeps the focus in a modal `<dialog>`, and Escape closes it. React removes the `<dialog>` before the cleanup of its effect, so `close()` does not give the focus back. So the cleanup gives the focus back to the element that opened the dialog.
 
@@ -820,7 +837,7 @@ A different run page test sets the restricted models of a run and opens the page
 
 The service account tests create a service account, see the secret once, and check that no later response holds it. They also get the `conflict` message for a third credential and revoke a credential after the confirmation.
 
-The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
+The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member. One test opens the row menu with the keyboard and checks the order of its items. It also checks that Escape and a closed dialog give the focus back to the menu button. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
 
 The instance of the browser tests runs the real LLM provider with two models. `default` opens, and `fast` fails to open. The Models test allows `default`, gets the `404` message for an unknown target, and sets a budget for Bob. It reads the usage of rows that it inserts into `model_calls`, by account and by model, and removes the budget. A second test checks the message for a member.
 

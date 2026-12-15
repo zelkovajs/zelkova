@@ -10,6 +10,7 @@ export {
   RETRY_AFTER_MAX_MS,
   RETRY_BACKOFF_FIRST_MS,
   RETRY_IN_PLACE,
+  callCostOf,
   checkModels,
   costOf,
   createLlm,
@@ -21,6 +22,6 @@ export {
   usageMonth,
   usagePurgeAfter,
 } from './provider.js';
-export type { ChatClient, ChatRequest, LlmOptions, LlmProvider, RunningLlm, TurnInput } from './provider.js';
+export type { CallCost, ChatClient, ChatRequest, LlmOptions, LlmProvider, RunningLlm, TurnInput } from './provider.js';
 export { USAGE_RETENTION_MONTHS, llmMigrations, llmRetention } from './migrations.js';
 export type { ModelBudgetsTable, ModelCallsTable, ModelSettingsTable, ModelSpendTable } from './migrations.js';

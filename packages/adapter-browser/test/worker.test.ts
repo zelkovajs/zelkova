@@ -20,6 +20,17 @@ const WORKER_DIR = fileURLToPath(new URL('../worker/', import.meta.url));
 const WORKER = `${WORKER_DIR}worker.mjs`;
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> };
 
+/** Waits until the health of a container is `status`, or until the time limit. Returns the last health. */
+async function waitForHealth(container: string, status: string, limitMs: number): Promise<{ Status: string; Log: { ExitCode: number; Output: string }[] }> {
+  const started = Date.now();
+  for (;;) {
+    const { stdout } = await run('docker', ['inspect', '-f', '{{json .State.Health}}', container]);
+    const health = JSON.parse(stdout) as { Status: string; Log: { ExitCode: number; Output: string }[] };
+    if (health.Status === status || Date.now() - started > limitMs) return health;
+    await new Promise((done) => setTimeout(done, 500));
+  }
+}
+
 async function freePort(): Promise<number> {
   const server = createNetServer();
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -54,11 +65,12 @@ async function connect(url: string, secret: string | null, limitMs = 60_000): Pr
 }
 
 describe('the version of the worker image', () => {
-  it('uses the minor version of the playwright-core dependency for the image tag and the server', () => {
+  it('installs the playwright-core version of the package, and only the full Chromium of that version', () => {
     const version = pkg.dependencies['playwright-core'];
     const dockerfile = readFileSync(`${WORKER_DIR}Dockerfile`, 'utf8');
-    expect(dockerfile).toContain(`FROM mcr.microsoft.com/playwright:v${version}-noble`);
-    expect(dockerfile).toContain(`playwright-core@${version}`);
+    expect(dockerfile.match(/playwright-core@\S+/g)).toEqual([`playwright-core@${version}`]);
+    // The installed playwright-core installs the Chromium, so the two versions agree (#762).
+    expect(dockerfile).toContain('./node_modules/.bin/playwright-core install --with-deps --no-shell chromium');
   });
 });
 
@@ -241,7 +253,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the Chromium wrapper of
 });
 
 // Acceptance test 24 of SPECS.md, section "Browser connections". The test builds the
-// image, so it needs Docker and the Playwright image of about 1 GB. Set
+// image, so it needs Docker and a download of about 600 MB. Set
 // ZELKOVA_TEST_DOCKER=1 to run it.
 describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', () => {
   const secret = randomBytes(32).toString('hex');
@@ -251,8 +263,11 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
 
   beforeAll(async () => {
     await run('docker', ['build', '-q', '-t', image, WORKER_DIR], { maxBuffer: 16 * 1024 * 1024 });
-    // The test publishes the port on 127.0.0.1 only, so this computer can reach it.
-    await run('docker', ['run', '-d', '--rm', '--init', '--name', name, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', image], {
+    // The test publishes the port on 127.0.0.1 only, so this computer can reach it. It
+    // gives no `--init`, because the image starts its own init process (#763). The
+    // seccomp profile of the worker directory lets Chromium use its sandbox (#765).
+    const args = ['-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', '--security-opt', `seccomp=${WORKER_DIR}seccomp.json`];
+    await run('docker', ['run', '-d', '--rm', '--name', name, ...args, image], {
       env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret },
     });
     const { stdout } = await run('docker', ['port', name, '3000/tcp']);
@@ -263,6 +278,30 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     await run('docker', ['rm', '-f', name]).catch(() => {});
     await run('docker', ['image', 'rm', image]).catch(() => {});
   }, 60_000);
+
+  // This test runs before each test that opens a browser.
+  it('becomes healthy with a check that holds no secret and starts no browser (#764)', async () => {
+    const health = await waitForHealth(name, 'healthy', 90_000);
+    expect(health.Status).toBe('healthy');
+    const { stdout: check } = await run('docker', ['inspect', '-f', '{{json .Config.Healthcheck.Test}}', image]);
+    expect(check).not.toMatch(/SECRET|Authorization|Bearer/);
+    const { stdout: processes } = await run('docker', ['exec', name, 'sh', '-c', 'cat /proc/[0-9]*/comm']);
+    expect(processes).not.toMatch(/chrom/i);
+  }, 120_000);
+
+  it('becomes unhealthy when the gate does not answer (#764)', async () => {
+    // The container runs `sleep` in place of the worker, so no gate listens. The short
+    // times of the check only make the test fast. The check itself comes from the image.
+    const stuck = `${name}-stuck`;
+    try {
+      await run('docker', ['run', '-d', '--rm', '--name', stuck, '--health-interval', '1s', '--health-start-period', '1ms', '--health-retries', '2', image, 'sleep', '120']);
+      const health = await waitForHealth(stuck, 'unhealthy', 60_000);
+      expect(health.Status).toBe('unhealthy');
+      expect(health.Log.at(-1)!.ExitCode).toBe(1);
+    } finally {
+      await run('docker', ['rm', '-f', stuck]).catch(() => {});
+    }
+  }, 120_000);
 
   it('acceptance 24: a connect without the secret fails with 401, and a connect with it gets a browser', async () => {
     const browser = await connect(url, secret);
@@ -306,5 +345,95 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     } finally {
       await browser.close();
     }
+  }, 120_000);
+
+  it('runs Chromium with its sandbox when the container has the seccomp profile (#765)', async () => {
+    const browser = await connect(url, secret);
+    try {
+      const page = await browser.newPage();
+      await page.goto('chrome://version');
+      expect(await page.textContent('#command_line')).not.toContain('--no-sandbox');
+      await page.goto('chrome://sandbox');
+      expect(await page.textContent('body')).toContain('You are adequately sandboxed.');
+      const { stdout: commands } = await run('docker', ['exec', name, 'sh', '-c', 'cat /proc/[0-9]*/cmdline | tr "\\0" " "']);
+      expect(commands).toContain('chrome.real');
+      expect(commands).not.toContain('--no-sandbox');
+    } finally {
+      await browser.close();
+    }
+    const { stdout } = await run('docker', ['logs', name]);
+    expect(stdout).toContain('Chromium runs with its sandbox.');
+  }, 120_000);
+
+  it('runs Chromium as pwuser and the gate as a different user, and pwuser cannot read the secret (#765)', async () => {
+    const browser = await connect(url, secret);
+    try {
+      await browser.newPage();
+      // Each line is `<real user ID> <command line>` of one process.
+      const owners = 'for p in /proc/[0-9]*; do echo "$(awk \'/^Uid:/ { print $2 }\' $p/status) $(tr "\\0" " " < $p/cmdline)"; done';
+      const { stdout: lines } = await run('docker', ['exec', name, 'sh', '-c', owners]);
+      const users = (command: RegExp): Set<string> => {
+        const found = lines.split('\n').map((line) => /^(\d+) (.*)$/.exec(line)).filter((match) => match !== null && command.test(match[2]!));
+        return new Set(found.map((match) => match![1]!));
+      };
+      expect(users(/^\S*chrome\.real /)).toEqual(new Set(['1001']));
+      expect(users(/^\S*node .* run-server /)).toEqual(new Set(['1001']));
+      expect(users(/^node \/opt\/zelkova-worker\/worker\.mjs /)).toEqual(new Set(['1002']));
+      // The shell runs as pwuser, without the variable that docker exec gives it.
+      const script = 'for p in /proc/[0-9]*; do cat $p/environ $p/cmdline 2>/dev/null; done | tr "\\0" "\\n"';
+      const { stdout: seen } = await run('docker', ['exec', '-u', 'pwuser', name, 'env', '-u', 'ZELKOVA_BROWSER_WORKER_SECRET', 'sh', '-c', script], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      expect(seen).toContain('PLAYWRIGHT_BROWSERS_PATH');
+      expect(seen).not.toContain(secret);
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
+
+  it('runs Chromium without its sandbox, and says so, in a container without the seccomp profile (#765)', async () => {
+    const plain = `${name}-plain`;
+    try {
+      await run('docker', ['run', '-d', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', image], {
+        env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret },
+      });
+      expect((await waitForHealth(plain, 'healthy', 90_000)).Status).toBe('healthy');
+      const { stdout } = await run('docker', ['logs', plain]);
+      expect(stdout).toContain('Chromium runs without its sandbox');
+      // Chromium still starts, with `--no-sandbox`.
+      const { stdout: address } = await run('docker', ['port', plain, '3000/tcp']);
+      const browser = await connect(`ws://${address.trim().split('\n')[0]}/`, secret);
+      try {
+        const page = await browser.newPage();
+        await page.goto('chrome://version');
+        expect(await page.textContent('#command_line')).toContain('--no-sandbox');
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await run('docker', ['rm', '-f', plain]).catch(() => {});
+    }
+  }, 120_000);
+
+  it('starts tini as PID 1, and tini collects an ended orphan process (#763)', async () => {
+    const { stdout: init } = await run('docker', ['exec', name, 'cat', '/proc/1/comm']);
+    expect(init.trim()).toBe('tini');
+    // The inner shell ends at once. Its `sleep` then has no parent, and goes to PID 1.
+    // Without an init process, it stays as a zombie after it ends.
+    await run('docker', ['exec', name, 'sh', '-c', 'sh -c "sleep 1 &"']);
+    await new Promise((done) => setTimeout(done, 3000));
+    const { stdout: zombies } = await run('docker', ['exec', name, 'sh', '-c', 'grep -l "^State:.*Z" /proc/[0-9]*/status || true']);
+    expect(zombies.trim()).toBe('');
+  }, 60_000);
+
+  // This test stops the container, so it is the last test of the image.
+  it('stops at SIGTERM with an open browser, before docker stop sends SIGKILL (#763)', async () => {
+    const browser = await connect(url, secret);
+    await browser.newPage();
+    const disconnected = new Promise((done) => browser.once('disconnected', done));
+    const started = Date.now();
+    await run('docker', ['stop', '-t', '30', name]);
+    expect(Date.now() - started).toBeLessThan(20_000);
+    await disconnected;
   }, 120_000);
 });

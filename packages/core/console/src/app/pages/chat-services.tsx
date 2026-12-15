@@ -15,6 +15,7 @@ import { Checkbox } from '../ui/checkbox.js';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog.js';
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
+import { RowActions } from '../ui/row-actions.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 
 const ADAPTERS_KEY = ['admin-adapters'] as const;
@@ -277,30 +278,24 @@ export function ChatServicesPage() {
                   </TableCell>
                   <TableCell>{formatTime(registration.lastUsedAt) ?? t('chatServices.never')}</TableCell>
                   <TableCell>
-                    {registration.status === 'active' && (
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          aria-label={t('chatServices.rotateLabel', { name: registration.name })}
-                          onClick={() => rotate.mutate(registration)}
-                        >
-                          {t('chatServices.rotate')}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          disabled={busy}
-                          aria-label={t('chatServices.revokeLabel', { name: registration.name })}
-                          onClick={() => setRevoking(registration)}
-                        >
-                          {t('chatServices.revoke')}
-                        </Button>
-                      </div>
-                    )}
+                    <RowActions
+                      label={t('table.rowActions', { name: registration.name })}
+                      actions={[
+                        registration.status === 'active' && {
+                          label: t('chatServices.rotate'),
+                          ariaLabel: t('chatServices.rotateLabel', { name: registration.name }),
+                          disabled: busy,
+                          onSelect: () => rotate.mutate(registration),
+                        },
+                        registration.status === 'active' && {
+                          label: t('chatServices.revoke'),
+                          ariaLabel: t('chatServices.revokeLabel', { name: registration.name }),
+                          disabled: busy,
+                          destructive: true,
+                          onSelect: () => setRevoking(registration),
+                        },
+                      ]}
+                    />
                   </TableCell>
                 </TableRow>
               ))}

@@ -12,6 +12,8 @@ export interface ModelCallUsage {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  /** The vendor's model ID of the fallback model that answered, if one answered (#752). */
+  servedBy?: string;
 }
 
 /** One answered HTTP request. */

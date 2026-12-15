@@ -44,6 +44,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # The image of the browser worker has a health check. Without the profile `browser`,
+      # Compose skips this entry, because it is not required.
+      browser-worker:
+        condition: service_healthy
+        required: false
     restart: unless-stopped
     # More than app.shutdownTimeout (default 45s). Docker sends SIGKILL after this time.
     stop_grace_period: 60s
@@ -68,9 +73,11 @@ services:
   browser-worker:
     profiles: [browser]
     build: ./node_modules/@zelkovajs/adapter-browser/worker
-    init: true
     shm_size: 1gb
     mem_limit: 2g
+    # The seccomp profile lets Chromium use its sandbox. The deploy guide states why.
+    security_opt:
+      - seccomp=./node_modules/@zelkovajs/adapter-browser/worker/seccomp.json
     environment:
       ZELKOVA_BROWSER_WORKER_SECRET: ${ZELKOVA_BROWSER_WORKER_SECRET:-}
     networks: [private]

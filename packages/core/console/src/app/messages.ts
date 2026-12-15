@@ -12,6 +12,7 @@ export const APP_TITLE: string = (globalThis as { document?: { title: string } }
  */
 export const en = {
   'app.loading': 'Loading…',
+  'table.rowActions': 'Actions for {name}',
   'factors.column': 'Second factor',
   'factors.passkeys': 'Passkey ({count})',
   'factors.totp': 'Authenticator app',
@@ -334,6 +335,7 @@ export const en = {
   'logs.column.details': 'Details',
   'logs.details': 'Details of {id}',
   'logs.show': 'Show',
+  'logs.servedBy': 'Answered by the fallback model {model}',
 
   'people.title': 'People',
   'people.invite': 'Invite a person',

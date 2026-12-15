@@ -67,10 +67,12 @@ export async function startLocalWorker(): Promise<LocalWorker> {
       },
     });
     child = process_;
+    // `output` keeps the output of an earlier process. Only a ready line of this process counts.
+    const from = output.length;
     await new Promise<void>((resolve, reject) => {
       const onData = (chunk: Buffer): void => {
         output += chunk.toString();
-        if (output.includes('The browser worker is ready')) resolve();
+        if (output.includes('The browser worker is ready', from)) resolve();
       };
       process_.stdout!.on('data', onData);
       process_.stderr!.on('data', (chunk: Buffer) => (output += chunk.toString()));

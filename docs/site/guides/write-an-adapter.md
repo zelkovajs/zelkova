@@ -184,7 +184,7 @@ states all the path checks. If the system keeps no content type, return `null` f
 
 A model adapter implements `ModelAdapter`, and the class has `@ModelAdapterKind`. The
 `kind` names the vendor, for example `anthropic`. The configuration extends
-`ModelConfig`, which adds `credentials` and `price`:
+`ModelConfig`, which adds `credentials`, `price` and `fallbackPrices`:
 
 <<< ../../../examples/custom-adapter/src/model.adapter.ts#config
 
@@ -195,6 +195,12 @@ The adapter has two more members:
   `responseSchema` to the vendor.
 - `complete(request, ctx)` sends one request to the model, and returns the reply, the
   stop reason and the token counts.
+
+If a fallback model of the vendor can answer a call, set `usage.servedBy` to the model
+ID that answered. Set `usage.attempts` to the tokens of each attempt, and mark each
+attempt of a fallback model with `fallback: true`. The LLM provider then prices each
+attempt with the price of its model. Both fields are optional. An adapter without them
+works as before.
 
 The runtime runs the tool loop, and the LLM provider runs the retries. So `complete`
 sends exactly one request. Do not let the client library of the vendor retry a call.
@@ -329,7 +335,7 @@ The package of the example has these fields:
 
 - `peerDependencies` holds `@zelkovajs/adapter-kit`. The example is a part of the
   Zelkova repository, so it uses `workspace:^`. In your own package, write a version
-  range, for example `^0.10.0`. Use the version of `@zelkovajs/core` in the application.
+  range, for example `^0.11.0`. Use the version of `@zelkovajs/core` in the application.
 - `devDependencies` holds `@zelkovajs/adapter-kit` for the build. It also holds
   `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.

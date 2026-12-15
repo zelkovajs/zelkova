@@ -17,7 +17,9 @@ migration or a key rotation.
 | [Write an action tool](./action-tools.md) | Class tools with `@Tool` and `@Context`, the effect check and `repeatSafe` |
 | [Offer tools to a model](./model-tools.md) | The tool loop of `llm.generate`, `maxTurns`, the approval of action tools and `autoApprove` |
 | [Read an HTTP API](./http-api.md) | The HTTP API adapter: its configuration, the credential, the rules and the errors |
+| [Read a PostgreSQL database](./postgres.md) | The PostgreSQL adapter: its configuration, the operations, the credential, the pool, the timeouts, the errors and the limits |
 | [Automate a website](./browser-adapter.md) | The browser adapter: when to use it, the browser connection, the session check, the operations, the downloads, the CLI login, the login view, the re-login wait, the safety rules and the tests |
+| [Use an Anthropic model](./anthropic.md) | The Anthropic adapter: its configuration, the effort, the key, the open, the refusal fallback, its cost and the errors |
 | [Use an OpenAI-compatible model](./openai-compatible.md) | The adapter for OpenAI, Ollama and vLLM: its configuration, the key, the capabilities, the context of Ollama and the errors |
 | [Write an adapter](./write-an-adapter.md) | A data adapter, a storage adapter and a model adapter of your own, the conformance suites and the package |
 | [Write a chat service adapter](./chat-service-adapter.md) | A chat platform service with `@zelkovajs/adapter-kit`: the adapter class, buttons, the retries and `fakeZelkova` |
