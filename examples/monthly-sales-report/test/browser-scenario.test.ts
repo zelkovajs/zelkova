@@ -23,7 +23,7 @@ import { MemoryChat, link } from './support/memory-chat.js';
 import { ScriptedModel } from './support/scripted-model.js';
 import { PORTAL_LOGIN, startSupplierPortal } from './support/supplier-portal.js';
 
-// The milestone 7 scenario of WHITEPAPER.md, section Milestones: websites without an API.
+// The scenario of `docs/milestones/7-websites-without-an-api.md`: websites without an API.
 // The test starts the fake supplier portal, a local browser worker and the example with
 // the supplier portal on `startTestInstance`. A chat service adapter in memory stands in
 // for Slack. Only the model, the database servers and the website are replaced. The test

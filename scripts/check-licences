@@ -25,7 +25,7 @@ const EXCEPTIONS = [
   },
 ];
 
-// WHITEPAPER.md, section "Tech stack": this package is proprietary. The
+// This package is proprietary. The
 // lockfile names it with a version, `<name>@<version>`, only when it installs
 // it. `@dbos-inc/dbos-sdk` also lists it as an optional peer, with no version.
 const FORBIDDEN = ['@dbos-inc/dbos-enterprise'];

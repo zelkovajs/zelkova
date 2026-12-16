@@ -90,7 +90,7 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 
 ### Its place in the core
 
-The whitepaper puts the LLM provider in the outbound group of the core, beside the [data contexts](../../terms/data-context/README.md). The provider holds the key of each model, and it reaches the model vendors. Before each turn, it asks access management for the permission `model:<name>`.
+The [documentation site](../../../docs/site/overview/architecture.md#the-four-groups-of-the-core) puts the LLM provider in the outbound group of the core, beside the [data contexts](../../terms/data-context/README.md). The provider holds the key of each model, and it reaches the model vendors. Before each turn, it asks access management for the permission `model:<name>`.
 
 The runtime group runs the tool loop. The file `packages/core/src/tools/model-loop.ts` holds it, beside the model tool set of the [tools](../tools-and-data-contexts/README.md). The provider sends one turn for each call of `turn(input)`. It does not import the run hooks of the [workflow runs](../workflow-runs/README.md) or the tools module. The loop gives it the caller and the run as input.
 
