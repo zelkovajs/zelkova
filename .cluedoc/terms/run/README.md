@@ -10,8 +10,12 @@ sources:
 stateDiagram-v2
     [*] --> queued
     queued --> running
+    queued --> failed
+    queued --> cancelled
     running --> waiting
     waiting --> running
+    waiting --> failed
+    waiting --> cancelled
     running --> succeeded
     running --> failed
     running --> cancelled
