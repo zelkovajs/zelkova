@@ -68,22 +68,22 @@ One deployment serves one organization. The system store keeps all the state of 
 
 The top-level features of the core:
 
-- [Core contracts](./core-contracts/README.md) — the shared vocabulary: IDs, callers, requests, permissions, errors and log entries.
-- [System store](./system-store/README.md) — the PostgreSQL database, the schema migrations, the encryption and the secrets.
-- [Logger](./logger/README.md) — the structured log entries of each request, run and administrative change.
-- [Identity](./identity/README.md) — the accounts, the first owner, the invitations and the sign-in sessions.
-- [Access management](./access-management/README.md) — the roles, the permission checks and the outbound adapters.
-- [Workflow runs](./workflow-runs/README.md) — the router, the run record and the durable execution of steps.
-- [Tools and data contexts](./tools-and-data-contexts/README.md) — the tool registry, the domain operations and the database adapters.
-- [LLM provider](./llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
-- [Chat session manager](./chat-session-manager/README.md) — turns a chat conversation into one proposal, starts the run after a yes, and relays the run through an outbox.
-- [Scheduler](./scheduler/README.md) — starts workflows at set times, with the policies for missed and overlapping runs.
-- [Browser connections](./browser-connections/README.md) — the record, the encrypted session and the context leases of each website login, and their API.
-- [Web server](./web-server/README.md) — the HTTP API, the MCP server, the sign-in paths, the health checks and the console files.
-- [Console](./console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
-- [Application and command line](./application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
-- [Adapter kit](./adapter-kit/README.md) — the contracts of each adapter kind. It is also the library of a chat service adapter, a service that connects a chat platform to Zelkova.
-- [Testing module](./testing-module/README.md) — a real application inside a test, with fake contexts, scripted models and a test clock. A test instance also serves a console for a browser test.
+- [Core contracts](features/core-contracts/README.md) — the shared vocabulary: IDs, callers, requests, permissions, errors and log entries.
+- [System store](features/system-store/README.md) — the PostgreSQL database, the schema migrations, the encryption and the secrets.
+- [Logger](features/logger/README.md) — the structured log entries of each request, run and administrative change.
+- [Identity](features/identity/README.md) — the accounts, the first owner, the invitations and the sign-in sessions.
+- [Access management](features/access-management/README.md) — the roles, the permission checks and the outbound adapters.
+- [Workflow runs](features/workflow-runs/README.md) — the router, the run record and the durable execution of steps.
+- [Tools and data contexts](features/tools-and-data-contexts/README.md) — the tool registry, the domain operations and the database adapters.
+- [LLM provider](features/llm-provider/README.md) — the one path from a workflow to a model, with saved turns and retries.
+- [Chat session manager](features/chat-session-manager/README.md) — turns a chat conversation into one proposal, starts the run after a yes, and relays the run through an outbox.
+- [Scheduler](features/scheduler/README.md) — starts workflows at set times, with the policies for missed and overlapping runs.
+- [Browser connections](features/browser-connections/README.md) — the record, the encrypted session and the context leases of each website login, and their API.
+- [Web server](features/web-server/README.md) — the HTTP API, the MCP server, the sign-in paths, the health checks and the console files.
+- [Console](features/console/README.md) — the web client: sign-in, the workflow forms, the run lists and the run page.
+- [Application and command line](features/application/README.md) — the configuration, the dependency injection, the startup order and the `zelkova` command.
+- [Adapter kit](features/adapter-kit/README.md) — the contracts of each adapter kind. It is also the library of a chat service adapter, a service that connects a chat platform to Zelkova.
+- [Testing module](features/testing-module/README.md) — a real application inside a test, with fake contexts, scripted models and a test clock. A test instance also serves a console for a browser test.
 
 ## Description
 
@@ -118,7 +118,7 @@ The whitepaper sorts the parts of the core in four groups. The groups exist only
 | Governance | identity, access management, the logger, the system store | Checks each call out of the core, and keeps the state and the secrets |
 | Outbound | the data contexts and their adapters; the LLM provider | Reaches outside with a credential |
 
-The paper [Tools and data contexts](./tools-and-data-contexts/README.md) covers two groups. The tools are in the runtime, and the data contexts are in the outbound group. A data context and the LLM provider each ask access management before each call out of the core.
+The paper [Tools and data contexts](features/tools-and-data-contexts/README.md) covers two groups. The tools are in the runtime, and the data contexts are in the outbound group. A data context and the LLM provider each ask access management before each call out of the core.
 
 ### The npm packages
 
@@ -181,11 +181,11 @@ Each part that keeps state gives its schema migrations to the system store. An o
  4. release the lock
 ```
 
-The [application module](./application/README.md) starts each part in the order of the layer table above, and it stops them in the reverse order.
+The [application module](features/application/README.md) starts each part in the order of the layer table above, and it stops them in the reverse order.
 
 ### Tests
 
-The automated tests use an embedded PostgreSQL in memory. By default, they never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](./testing-module/README.md) gives an application test this setup.
+The automated tests use an embedded PostgreSQL in memory. By default, they never connect to a database server. A decision record states that the durable engine does not run on that embedded database. So the tests run the run rules on a small engine in memory. The [testing module](features/testing-module/README.md) gives an application test this setup.
 
 Four opt-in tests run the real DBOS on a local PostgreSQL server. They test the recovery by the sweeper, the waits, the scheduler with two instances and two `zelkova migrate` commands at the same time. They run only when `ZELKOVA_TEST_POSTGRES_URL` names a server on this computer. They never use a cloud database.
 
@@ -234,4 +234,4 @@ The supplier report test replaces the `supplier` context with a fake and needs n
 
 ## Conclusion
 
-Zelkova is a core of eight parts that share one vocabulary and one encrypted store. The application module wires the parts together. Start with the [core contracts](./core-contracts/README.md) for the shared names. Then follow one request through the [web server](./web-server/README.md) and the [workflow runs](./workflow-runs/README.md).
+Zelkova is a core of eight parts that share one vocabulary and one encrypted store. The application module wires the parts together. Start with the [core contracts](features/core-contracts/README.md) for the shared names. Then follow one request through the [web server](features/web-server/README.md) and the [workflow runs](features/workflow-runs/README.md).

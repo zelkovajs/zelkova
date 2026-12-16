@@ -67,7 +67,7 @@ The fourth milestone adds the chat service adapter registrations: a chat adapter
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the caller that identity returns.
 - [System store](../system-store/README.md) — keeps the accounts and the sign-in secret.
 - [Logger](../logger/README.md) — records each account change as an administrative entry.

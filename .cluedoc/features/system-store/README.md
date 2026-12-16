@@ -59,11 +59,11 @@ Each part of the core owns its own tables. The store does not know these tables.
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
 - [Adapter kit](../adapter-kit/README.md) — the contract of a key provider, and the fake provider of the tests.
-- [Database secret store](./database-secret-store/README.md) — the child paper: the default secret store adapter, which keeps each value encrypted in the database.
-- [1Password secret store](./1password-secret-store/README.md) — the child paper: the secret store adapter that reads each value from 1Password.
+- [Database secret store](database-secret-store/README.md) — the child paper: the default secret store adapter, which keeps each value encrypted in the database.
+- [1Password secret store](1password-secret-store/README.md) — the child paper: the secret store adapter that reads each value from 1Password.
 - [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
 - [Identity](../identity/README.md) — keeps its sign-in secret as an internal key.
 - [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys as an internal key.
@@ -288,9 +288,9 @@ flowchart LR
 ```
 
 - An environment variable selects the secret store adapter of an instance. An instance uses one adapter. Without the variable, an instance uses the `database` adapter, also in production. The development command keeps the `env` adapter, and a test instance keeps a fake adapter.
-- The `database` adapter keeps each value encrypted in the database. An administrator writes each value through Zelkova. The [Database secret store](./database-secret-store/README.md) paper states it.
+- The `database` adapter keeps each value encrypted in the database. An administrator writes each value through Zelkova. The [Database secret store](database-secret-store/README.md) paper states it.
 - The `env` adapter reads environment variables, and it is for development and tests only. An instance refuses it in production.
-- The `1password` adapter comes from a separate package. The instance loads that package from the project. The [1Password secret store](./1password-secret-store/README.md) paper states it.
+- The `1password` adapter comes from a separate package. The instance loads that package from the project. The [1Password secret store](1password-secret-store/README.md) paper states it.
 - Before each read, the store checks the form of each reference with the adapter. The adapter does not read a reference that it refuses, such as a reference of a different store.
 - A part reads a value from memory. So a read makes no call to the secret store.
 - If a secret has a reference but no value, the read fails with `source_unavailable`. The error gives the reason of the last read, such as a lost data key. If a secret has no reference, the read fails with `not_found`.

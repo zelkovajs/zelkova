@@ -54,12 +54,12 @@ The browser module keeps the record and the session of each browser connection. 
 
 A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the secret store, which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a data key.
 
-Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, the command line with a one-time upload code, or the login view. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. With the scheduler, the module also runs the session check on a schedule. This paper describes the part of milestone 7 that exists now. The [browser adapter](./browser-adapter/README.md) package uses the port.
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all instances. A person gives a new session through the web API, the command line with a one-time upload code, or the login view. When a session expires during a run, the module gives the runtime the rule of a re-login wait, and a saved session ends that wait. With the scheduler, the module also runs the session check on a schedule. This paper describes the part of milestone 7 that exists now. The [browser adapter](browser-adapter/README.md) package uses the port.
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
-- [Browser adapter](./browser-adapter/README.md) — the child paper: the adapter package that calls the port.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
+- [Browser adapter](browser-adapter/README.md) — the child paper: the adapter package that calls the port.
 - [Access management](../access-management/README.md) — the check of the permission of the connection before each browser operation.
 - [System store](../system-store/README.md) — the data keys that encrypt the session, the advisory locks and the retention job.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — a browser adapter is a database adapter of a data context.

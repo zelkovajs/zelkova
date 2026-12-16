@@ -43,7 +43,7 @@ The roles file of the application defines the application roles. Identity stores
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the permission, the caller and the permission check.
 - [Identity](../identity/README.md) — gives the status, the system role and the application roles of each account.
 - [Logger](../logger/README.md) — records each denial as an access denial entry.

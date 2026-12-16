@@ -41,7 +41,7 @@ flowchart LR
 
 ## Introduction
 
-The chat session manager talks to a chat service adapter over HTTP only: the chat endpoint and the outbox. Each adapter needs the same client code: queues, retries, buttons and acks. The kit holds that code once. Issue #397 built it. The [Slack adapter](./slack-adapter/README.md) (#398) uses it.
+The chat session manager talks to a chat service adapter over HTTP only: the chat endpoint and the outbox. Each adapter needs the same client code: queues, retries, buttons and acks. The kit holds that code once. Issue #397 built it. The [Slack adapter](slack-adapter/README.md) (#398) uses it.
 
 The kit keeps no state on disk, and it does not depend on `@zelkovajs/core`. A dependency on the core would install DBOS, PGlite and Fastify into a small chat service.
 
@@ -49,7 +49,7 @@ Issue #472 moved the adapter contracts from the core into the kit. So an adapter
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper.
+- [Zelkova](../../README.md) — the parent paper.
 - [Chat session manager](../chat-session-manager/README.md) — the server side of the chat endpoint and the outbox.
 - [Core contracts](../core-contracts/README.md) — the source of the wire types that the kit copies.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the core side of a database and a storage adapter.
@@ -57,7 +57,7 @@ Issue #472 moved the adapter contracts from the core into the kit. So an adapter
 - [System store](../system-store/README.md) — the core side of a key provider.
 - [1Password secret store](../system-store/1password-secret-store/README.md) — the first secret store adapter on the contract of the kit.
 - [Identity](../identity/README.md) — the adapter credential and the links of platform users.
-- [Slack adapter](./slack-adapter/README.md) — the child paper: the first chat service adapter on the kit.
+- [Slack adapter](slack-adapter/README.md) — the child paper: the first chat service adapter on the kit.
 
 ## Description
 

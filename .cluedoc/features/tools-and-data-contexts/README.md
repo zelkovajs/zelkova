@@ -58,11 +58,11 @@ The first milestone builds tools that only expose one operation each. The second
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
-- [PostgreSQL adapter](./postgresql-adapter/README.md) — the child paper: the database adapter that runs named SQL statements, and the database conformance suite.
-- [HTTP API adapter](./http-api-adapter/README.md) — the child paper: the database adapter that sends named requests to a REST API.
-- [File system adapter](./file-system-adapter/README.md) — the child paper: the storage adapter that keeps files below a mount.
-- [Google Drive adapter](./google-drive-adapter/README.md) — the child paper: the storage adapter that keeps files in a Google shared drive or in My Drive.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
+- [PostgreSQL adapter](postgresql-adapter/README.md) — the child paper: the database adapter that runs named SQL statements, and the database conformance suite.
+- [HTTP API adapter](http-api-adapter/README.md) — the child paper: the database adapter that sends named requests to a REST API.
+- [File system adapter](file-system-adapter/README.md) — the child paper: the storage adapter that keeps files below a mount.
+- [Google Drive adapter](google-drive-adapter/README.md) — the child paper: the storage adapter that keeps files in a Google shared drive or in My Drive.
 - [Access management](../access-management/README.md) — checks the permissions of each tool and each operation, and holds the adapter instances.
 - [LLM provider](../llm-provider/README.md) — sends each turn of the tool loop to the model.
 - [Workflow runs](../workflow-runs/README.md) — gives each run its tool caller, and retries a step that fails with a transient error.

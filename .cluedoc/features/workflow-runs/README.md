@@ -49,7 +49,7 @@ A workflow is a class with a name, a description, a version, an input schema and
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the internal request and the retry rule of each error code.
 - [Access management](../access-management/README.md) — checks the permissions of the workflow, and opens a scope for each run execution.
 - [Logger](../logger/README.md) — records each status change and each step attempt.

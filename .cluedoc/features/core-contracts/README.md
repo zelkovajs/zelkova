@@ -45,7 +45,7 @@ The contracts hold almost no behavior. They hold types, patterns and small helpe
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Logger](../logger/README.md) — writes the log entry that the contracts define.
 - [Access management](../access-management/README.md) — implements the permission check that the contracts define.
 - [Workflow runs](../workflow-runs/README.md) — reads the retry rule of each error code.

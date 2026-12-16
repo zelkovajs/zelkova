@@ -72,7 +72,7 @@ Issue #395 built the conversation flow and the confirm flow. Issue #396 added th
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [LLM provider](../llm-provider/README.md) — `forChat` runs the chat model call, with no run and no tools.
 - [Workflow runs](../workflow-runs/README.md) — the router lists the startable workflows and starts the run.
 - [Identity](../identity/README.md) — the adapter credential and the links of chat accounts.

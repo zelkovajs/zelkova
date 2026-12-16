@@ -49,7 +49,7 @@ This paper describes the pages of the first milestone and the consent page for a
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Web server](../web-server/README.md) — serves the console files with the security headers, and serves the API that the console calls.
 - [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, keeps the session, and owns the account administration of the People page.
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.

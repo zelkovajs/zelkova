@@ -72,7 +72,7 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Workflow runs](../workflow-runs/README.md) — the durable steps. The provider saves each turn as a sub-step of the run.
 - [System store](../system-store/README.md) — the system store reads the key of each model from the secret store, and the retention job deletes old usage records.
 - [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call, and one admin entry for each change of the allowed setting.
@@ -82,9 +82,9 @@ A workflow sends instructions and an input, and it gets text, or output that a s
 - [Chat session manager](../chat-session-manager/README.md) — a spent account budget gives a chat reply that points to the console.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the tool loop and the model tool set. The loop sends each turn to the provider, and the tool set checks and runs each tool call of the model.
-- [Anthropic model adapter](./anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
-- [OpenAI-compatible model adapter](./openai-model-adapter/README.md) — the child paper: the adapter for OpenAI and the self-hosted runtimes that copy its API.
-- [Model adapter conformance](./model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
+- [Anthropic model adapter](anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
+- [OpenAI-compatible model adapter](openai-model-adapter/README.md) — the child paper: the adapter for OpenAI and the self-hosted runtimes that copy its API.
+- [Model adapter conformance](model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
 
 ## Description
 

@@ -42,7 +42,7 @@ An operator must see what happened in each request and each run. But a log write
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the log entry and its kinds.
 - [System store](../system-store/README.md) — keeps the log table, encrypts the data field and runs the retention rules.
 - [Access management](../access-management/README.md) — writes an entry for each access denial.

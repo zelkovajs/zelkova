@@ -47,7 +47,7 @@ A project needs runs at fixed times, for example a report each night at 02:00 in
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Workflow runs](../workflow-runs/README.md) — the router starts each scheduled run, with its checks.
 - [Identity](../identity/README.md) — the account of each run, and the event `account.suspended`.
 - [Access management](../access-management/README.md) — the permission checks of the administrator and of the account in `runAs`.

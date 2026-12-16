@@ -38,7 +38,7 @@ The same module class serves each environment. A value that changes between envi
 
 ## Related Work
 
-- [Zelkova](../README.md) — the root paper and the layers of the core.
+- [Zelkova](../../README.md) — the root paper and the layers of the core.
 - [System store](../system-store/README.md) — the migrations that the migrate command applies, and the startup checks of step 4.
 - [Logger](../logger/README.md) — the logger that flushes at shutdown, after the runtime stops.
 - [Identity](../identity/README.md) — the first owner that the command line creates.

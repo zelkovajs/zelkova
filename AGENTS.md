@@ -480,7 +480,7 @@ The repository tracks its agent skills in two directories. Claude Code reads
 
 | Skill | Source | Version | Directories |
 | --- | --- | --- | --- |
-| `cluedoc` | [KeunwooPark/cluedoc](https://github.com/KeunwooPark/cluedoc) | tag `v1.1.0` | `.claude/skills/` |
+| `cluedoc` | [KeunwooPark/cluedoc](https://github.com/KeunwooPark/cluedoc) | tag `v1.2.0` | `.claude/skills/` |
 | `ponytail` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | tag `v5.3.3` | both |
 | `ponytail-review` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | tag `v5.3.3` | both |
 
@@ -626,5 +626,10 @@ The user can make the repository public or move to a paid plan.
 <!-- cluedoc:start -->
 ## Documentation (Cluedoc)
 
-This repository keeps human-readable, visual "papers" under `.cluedoc/`, one per feature. After finishing a set of code changes, use the **cluedoc** skill to update every affected paper — parent, self, and children — so the docs stay in sync with the code. When answering questions about how the system works, consult these papers and append a short Reading Guide.
+This repository keeps human-readable, visual "papers" under `.cluedoc/`. The
+`features/` tree holds one paper for each feature, and the `terms/` tree holds one
+paper for each project term. After a set of code changes, use the **cluedoc** skill.
+Update each affected paper: the parent, the paper itself and the children. If you
+answer a question about how the system works, read these papers first. Then add a
+short Reading Guide to the answer.
 <!-- cluedoc:end -->

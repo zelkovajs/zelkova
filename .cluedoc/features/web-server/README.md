@@ -58,7 +58,7 @@ Each workflow is also an endpoint of `/v1`, so a program on a server can use the
 
 ## Related Work
 
-- [Zelkova](../README.md) — the parent paper: the whole core.
+- [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the HTTP status of each error code and the internal request.
 - [Identity](../identity/README.md) — serves the sign-in paths and the OAuth paths, finds the caller of each session cookie, and does each change of the account administration.
 - [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
@@ -67,7 +67,7 @@ Each workflow is also an endpoint of `/v1`, so a program on a server can use the
 - [Logger](../logger/README.md) — reads the log entries for `GET /v1/admin/logs` and `GET /v1/runs/{id}/logs`, and applies the read rules.
 - [Chat session manager](../chat-session-manager/README.md) — answers each message of the chat endpoint.
 - [Console](../console/README.md) — the web client whose files the server serves, and which calls the API.
-- [MCP server](./mcp-server/README.md) — the child paper: `/mcp`, its token check, `tools/list` and `tools/call`.
+- [MCP server](mcp-server/README.md) — the child paper: `/mcp`, its token check, `tools/list` and `tools/call`.
 
 ## Description
 
@@ -251,4 +251,4 @@ flowchart LR
 
 ## Conclusion
 
-The web server is the one HTTP door into the core. It authenticates each call, opens one permission scope, and gives each error a fixed form. Go back to the [root paper](../README.md) for the path of one request across all parts.
+The web server is the one HTTP door into the core. It authenticates each call, opens one permission scope, and gives each error a fixed form. Go back to the [root paper](../../README.md) for the path of one request across all parts.
