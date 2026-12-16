@@ -3,7 +3,6 @@ title: Zelkova
 sources:
   - packages/
   - SPECS.md
-  - WHITEPAPER.md
   - docs/decisions/
   - trials/
   - examples/monthly-sales-report/  # the scenarios of milestones 1 to 5 and 7
@@ -113,7 +112,7 @@ Each part of the core depends only on the parts below it in this table. The core
 
 ### The four groups of the core
 
-The whitepaper sorts the parts of the core in four groups. The groups exist only in the documents. The code has one folder for each part and no folder for a group. No lint rule checks the imports between the groups.
+The [documentation site](../docs/site/overview/architecture.md#the-four-groups-of-the-core) sorts the parts of the core in four groups. The groups exist only in the documents. The code has one folder for each part and no folder for a group. No lint rule checks the imports between the groups.
 
 | Group | Parts | Job |
 | --- | --- | --- |

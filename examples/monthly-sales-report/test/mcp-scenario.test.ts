@@ -16,7 +16,7 @@ import { PASSWORD, acceptInvite, mcp, send } from './support/http.js';
 import type { Session } from './support/http.js';
 import { ScriptedModel } from './support/scripted-model.js';
 
-// The milestone 3 scenario of WHITEPAPER.md, section Milestones: a person asks for the
+// The scenario of `docs/milestones/3-from-an-ai-assistant.md`: a person asks for the
 // report from an AI assistant. The test starts the application module of the example on
 // a local port with `startTestInstance`. It acts as Claude Code on `/mcp` with a bearer
 // token, and as the console on `/v1` with a session. Only the model and the database

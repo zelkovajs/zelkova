@@ -17,7 +17,7 @@ import { MonthlySalesReport } from '../src/workflows/monthly-sales-report.workfl
 import { ReadReport } from '../src/workflows/read-report.workflow.js';
 import { crmAdapter } from './support/crm-adapter.js';
 
-// The scenarios of milestones 1, 2 and 3 in WHITEPAPER.md, section Milestones. The real
+// The scenarios of milestones 1, 2 and 3 in `docs/milestones/`. The real
 // crm context and the real PostgreSQL adapter read and write the crm tables. The real
 // reports context and the file system adapter save the report in a temporary directory.
 // Only the model and the database server are replaced: the model by a script, the

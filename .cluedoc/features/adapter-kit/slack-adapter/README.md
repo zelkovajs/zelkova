@@ -38,7 +38,7 @@ flowchart LR
 
 ## Introduction
 
-Milestone 4 of the whitepaper starts [workflows](../../../terms/workflow/README.md) from Slack. Decision 0004 (#388) chose `@slack/web-api` 8.5.0 and `@slack/socket-mode` 3.2.0, not Bolt, and a manual run checked them against real Slack. Issue #398 built the [adapter](../../../terms/adapter/README.md). The kit does the calls to Zelkova, so this package holds only the Slack side.
+[Milestone 4](../../../../docs/milestones/4-every-night-and-from-slack.md) starts [workflows](../../../terms/workflow/README.md) from Slack. Decision 0004 (#388) chose `@slack/web-api` 8.5.0 and `@slack/socket-mode` 3.2.0, not Bolt, and a manual run checked them against real Slack. Issue #398 built the [adapter](../../../terms/adapter/README.md). The kit does the calls to Zelkova, so this package holds only the Slack side.
 
 ## Related Work
 

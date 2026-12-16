@@ -2,17 +2,17 @@
 
 Nov 25, 2026 · @Keunwoo
 
-Implementation specs for Zelkova v0. The reasoning behind each design is in [WHITEPAPER.md](WHITEPAPER.md); these specs say exactly what to build.
+Implementation specs for Zelkova v0. These specs say exactly what to build. The [documentation site](docs/site/) and the [decision records](docs/decisions/) give the reasons.
 
 ## How to use these specs
 
 These specs are for the developers building Zelkova itself. Each one should let a developer build its module without asking design questions; where a spec leaves a question open, it lists it.
 
-- **The whitepaper explains why; the specs say what.** A spec does not repeat the reasoning, and it never contradicts the whitepaper. If building reveals that a whitepaper decision is wrong, change the whitepaper first.
+- **The documentation and the decision records explain why; the specs say what.** A spec does not repeat the reasoning, and it never contradicts a decision record. If the work shows that a decision is wrong, record a new decision first.
 - **Core contracts come first.** They define the types, tables, and rules that every module shares. Module specs use them and never redefine them.
 - **Code is the source of truth for shapes.** Types and schemas are written as TypeScript and SQL, not prose, and are meant to be copied into the codebase as they are.
 
-Modules are specified in this order, because each depends on the ones before it. They are not built in this order: the whitepaper's Milestones section builds Zelkova in vertical slices, and each milestone takes from every spec below the part its scenario needs.
+The specs give the modules in this order, because each module depends on the modules before it. The work does not follow this order. The plans in [docs/milestones/](docs/milestones/) build Zelkova in vertical slices. Each milestone takes the part of each spec below that its scenario needs.
 
 1. Core contracts
 2. System store and migrations
@@ -130,7 +130,7 @@ The types, tables, and rules every module shares. They live in one package, `@ze
 - **Names.** Workflow, tool, context, adapter, model, and role names are lowercase with hyphens or underscores, match `^[a-z][a-z0-9_-]{0,62}$`, and are unique within their kind.
 - **Time.** Timestamps are UTC. In TypeScript they are ISO 8601 strings; in PostgreSQL they are `timestamptz`.
 - **Durations.** Written as a number and a unit: `500ms`, `30s`, `10m`, `2h`, `3d`. They are parsed once at startup into milliseconds; an invalid duration stops startup.
-- **Sensitive payloads.** Inputs, results, questions, answers, and error messages may hold organization data. They are stored only in columns ending in `_enc`, encrypted as described in the whitepaper's Deployment section, and never written to plain columns or plain logs.
+- **Sensitive payloads.** Inputs, results, questions, answers, and error messages may hold organization data. The instance stores them only in columns that end in `_enc`, and it never writes them to plain columns or plain logs. [Data security](docs/site/concepts/data-security.md) states the encryption.
 - **Clock.** No module reads the system time directly. Each takes the current time from one injected `Clock` (`now(): Date`, plus timers) and passes it to SQL as a parameter instead of calling `now()` there, so the testing module can replace it. Column defaults such as `created_at default now()` are the only exception. Wherever a spec's prose says a column is set to the current time, as in "started\_at = now()", it means the Clock's time.
 
 ```ts
@@ -1563,7 +1563,7 @@ The grant or credential row is read on every request, so revoking it applies at 
 - A chat account with a link to a different account answers `conflict` with `details.reason = 'linked_elsewhere'`, and the link stays. A link of the same chat account to the same account does not change. A new link deletes the block of the chat account, as flow 2 does, and writes the `link.create` entry.
 - A provider that refuses the code answers `invalid_input`. A provider that does not answer gives `source_unavailable`. After a success, the console opens `/account`, which shows the new link.
 
-The code in flow 2 is a deliberate addition to the whitepaper's flow. Without it, someone could message the bot, forward the link to a colleague, and have the colleague's sign-in attach the sender's chat account to the colleague's Zelkova account.
+The code in flow 2 is deliberate. Without it, a person can message the bot and forward the link to a colleague. The sign-in of the colleague then attaches the chat account of the sender to the Zelkova account of the colleague.
 
 A person can remove their own links; an administrator with `zelkova:accounts` can remove anyone's. Removal applies from the next request.
 
@@ -1819,7 +1819,7 @@ async effectivePermissions(caller) {
 
 The cache lives in an `AsyncLocalStorage` scope opened by `scope()`, so a role change applies from the next request or the next resume, never in the middle of one. Calling `effectivePermissions` outside a scope is a bug and throws `internal`.
 
-**Administration needs a session.** `zelkova:` permissions apply only when `caller.via.kind` is `session`, meaning a person signed in to the console or a web app. A client grant, an adapter, a service credential, or a schedule never carries them, even when the account is an owner. This extends the whitepaper's rule that the MCP server exposes no administration: without it, a chat adapter or an OAuth client acting for an administrator could call the administration API.
+**Administration needs a session.** `zelkova:` permissions apply only when `caller.via.kind` is `session`, meaning a person signed in to the console or a web app. A client grant, an adapter, a service credential, or a schedule never carries them, even when the account is an owner. This rule extends the rule that the MCP server exposes only workflows. [Connect an MCP client](docs/site/guides/mcp-client.md#the-tools) states that rule. Without this rule, a chat adapter or an OAuth client for an administrator can call the administration API.
 
 **`require`.** Computes effective permissions and throws `permission_denied` with `details.missing` if any requested permission is absent. When a missing permission is a `zelkova:` one that the account would hold in a session, `details.reason` is `'session_required'`. Every denial writes an `access.denied` log entry with the caller, the missing permissions, and what was being attempted.
 
@@ -3093,7 +3093,7 @@ Packages `@zelkovajs/server` and `@zelkovajs/mcp`. The web server is built on Fa
 | `POST /mcp` | MCP clients | The MCP server |
 | Everything else | Public | The console's static files, with `index.html` for unknown paths. The files come from `console.root`, else from the built-in console; section Console, part 2, states the reserved paths |
 
-The whitepaper's "Administration" group gains the secrets, budgets, usage, and logs endpoints that its console pages already need.
+The administration endpoints also include the secrets, budgets, usage, and logs endpoints that the console pages need.
 
 ```ts
 // @zelkovajs/server — what the application's main file calls
@@ -3152,7 +3152,7 @@ Chat service adapters relay questions and results through the chat outbox, not t
 3. Call `runs.settle` for up to `mcp.quickRunWait` (10 seconds).
 4. A run that `succeeded` returns its result directly: the result as JSON text, and as `structuredContent` when the result is a JSON object. A run that `failed` returns a tool error with the contracts' error body: the code and the message of the run error, `runId`, and `details.step` when a step failed. Anything else, including a run that is waiting, returns a task whose ID is the run ID.
 
-The task of step 4 is a `CreateTaskResult` with `resultType: "task"` and the base fields of a task: `taskId`, `status` (the state mapping from the whitepaper), `statusMessage`, `createdAt`, `lastUpdatedAt`, `ttlMs: null` and `pollIntervalMs: 2000`. `ttlMs` is `null` because the task lives as long as its run. It holds no `inputRequests`, because the SDK then checks the result as a `CallToolResult`. The model of a client does not see the forms and links that the client shows to the person, so the status message stands alone. It names the run, the workflow and the state, the question of a wait, and the console link `<publicUrl>/runs/<id>`. During a shutdown, the wait of step 3 ends at once and the call returns the task.
+The task of step 4 is a `CreateTaskResult` with `resultType: "task"`. It holds the base fields of a task: `taskId`, `status`, `statusMessage`, `createdAt`, `lastUpdatedAt`, `ttlMs: null` and `pollIntervalMs: 2000`. `status` follows the state mapping of [The state of a task](docs/site/guides/mcp-client.md#the-state-of-a-task). `ttlMs` is `null` because the task lives as long as its run. It holds no `inputRequests`, because the SDK then checks the result as a `CallToolResult`. The model of a client does not see the forms and links that the client shows to the person, so the status message stands alone. It names the run, the workflow and the state, the question of a wait, and the console link `<publicUrl>/runs/<id>`. During a shutdown, the wait of step 3 ends at once and the call returns the task.
 
 Errors before the run starts, such as `invalid_input`, `permission_denied` or `not_found` for an unknown tool, return as tool errors with the same body, as text and as `structuredContent`. An `internal` error gets the generic message, and the real one goes to the log with the request ID.
 
@@ -3160,7 +3160,7 @@ Errors before the run starts, such as `invalid_input`, `permission_denied` or `n
 
 | Method | Behavior |
 | --- | --- |
-| `tasks/get` | `runs.get`, with the state mapping from the whitepaper. A completed task carries `result`, a `CallToolResult` with `resultType: "complete"`. Its first text block states the run and its outcome, and the second holds the result as JSON. A failed task carries `error`: the JSON-RPC code `-32000`, a message that names the run, the step and the error, and the contracts' error body in `data`. A waiting task carries `inputRequests` under the key of the wait ID. A wait with `mayAnswer` gives a form elicitation with the question and the answer schema. Each other wait, such as a `humanOnly` approval, gives a URL elicitation with the console link and no form |
+| `tasks/get` | `runs.get`, with the state mapping of [The state of a task](docs/site/guides/mcp-client.md#the-state-of-a-task). A completed task carries `result`, a `CallToolResult` with `resultType: "complete"`. Its first text block states the run and its outcome, and the second holds the result as JSON. A failed task carries `error`: the JSON-RPC code `-32000`, a message that names the run, the step and the error, and the contracts' error body in `data`. A waiting task carries `inputRequests` under the key of the wait ID. A wait with `mayAnswer` gives a form elicitation with the question and the answer schema. Each other wait, such as a `humanOnly` approval, gives a URL elicitation with the console link and no form |
 | `tasks/update` | `runs.answer` for the run's open wait, with the values of an `accept` response under the wait ID. A `decline` or a `cancel`, and a response for a wait that is not open, change nothing. On a wait without `mayAnswer`, a response without values only states that the person saw the link, so it changes nothing; a response with values is refused with `permission_denied` |
 | `tasks/cancel` | `runs.cancel`, acknowledged at once; the client confirms by polling |
 
@@ -3688,7 +3688,7 @@ Milestone 7 adds this module. Decision record 0008 states the trial behind it.
 
 The browser module reaches websites that have no API. It is a module of its own in the outbound group, beside the database module and the storage module. It keeps the record and the session of each browser connection. It gives each browser adapter the session, the session check and a context lease. With the runtime, it runs the re-login wait. With the scheduler, it runs the session check on a schedule. It also serves the login view and the CLI login.
 
-These names have the sense of WHITEPAPER.md, section "Browser module":
+These names have the sense of [Automate a website](docs/site/guides/browser-adapter.md):
 
 - **Browser adapter**: the data adapter for one website, in `@zelkovajs/adapter-browser`. It declares a session check and its operations as Playwright scripts.
 - **Browser worker**: the container with Playwright `run-server` and only the full Chromium of Playwright. The core connects to it over WebSocket.
@@ -3702,7 +3702,7 @@ These names have the sense of WHITEPAPER.md, section "Browser module":
 
 This part adds two names. A **context lease** is the right of one browser context to exist for a connection. An **upload code** is the one-time code with which the CLI login reaches the API.
 
-The browser module calls access management itself before each browser operation, as each other outbound module does. Access management does not wrap the browser module. The whitepaper sentence about one gate for each path out names this check, not a wrapper.
+The browser module calls access management itself before each browser operation, as each other outbound module does. Access management does not wrap the browser module. The rule of one gate for each path out names this check, not a wrapper. [The four groups of the core](docs/site/overview/architecture.md#the-four-groups-of-the-core) states the rule.
 
 The module does not decide permissions (access management), run steps or waits (the runtime), or fire schedules (the scheduler). The core has no Playwright dependency: the adapter package holds Playwright, and it gives the core a `BrowserDriver`.
 
@@ -3775,7 +3775,7 @@ export interface BrowserConnectionAdapter extends DataAdapter {
 }
 ```
 
-The adapter package gives the developer these parts. WHITEPAPER.md, section "Writing adapters", shows an example.
+The adapter package gives the developer these parts. [Write an adapter](docs/site/guides/write-an-adapter.md) shows an example.
 
 ```ts
 // @zelkovajs/adapter-browser
@@ -4000,7 +4000,7 @@ The question is "Log in to <connection> again." with the link `<publicUrl>/conne
 These three rules settle the open items of decision 0008:
 
 - *A `repeatSafe: false` tool.* A step that started a `repeatSafe: false` tool gets no re-login wait. The run fails with `non_retryable`, as for each such step. The error keeps `details.reason = 'credential_rejected'` and `details.connection`, so a person sees the cause. The connection is still `expired`, and the owner gets the re-login notice. Reason: such a tool can call two browser operations, and the first one can have an effect before the second one fails its check. The core cannot tell, so it does not run the step again.
-- *`onSourceFailure: 'partial'`.* The re-login wait comes first. The failure policy `'partial'` does not catch a `credential_rejected` failure of a browser adapter. The operation fails, and the step opens the re-login wait. Reason: WHITEPAPER.md puts the re-login wait before the `onSourceFailure` policy. A run then gets the full data after one login, not an incomplete result.
+- *`onSourceFailure: 'partial'`.* The re-login wait comes first. The failure policy `'partial'` does not catch a `credential_rejected` failure of a browser adapter. The operation fails, and the step opens the re-login wait. Reason: [A session that expires during a run](docs/site/concepts/secrets-and-connections.md#a-session-that-expires-during-a-run) puts the re-login wait before the `onSourceFailure` policy. A run then gets the full data after one login, not an incomplete result.
 - *A limit on re-login waits.* One step opens at most 3 re-login waits. After the third one, a `credential_rejected` failure is an ordinary `source_unavailable` failure under the retry rule of the step. Reason: a site that refuses each new session in the worker would ask the owner again after each login. For example, a site can bind a session to the IP address of the browser.
 
 A browser operation has no flag of its own for an unsafe write. The tool that calls such an operation declares `repeatSafe: false`, as for each other adapter.
@@ -4069,7 +4069,7 @@ The command keeps no copy of the session in a file. No error and no output line 
 
 The view draws each frame on a canvas with `createImageBitmap`, and takes the keys in a hidden `textarea`. During an input method composition, the view sends no key. At `compositionend` and at a paste, it sends the text with `Input.insertText`. So the view needs no change of the Content-Security-Policy of the console. The login view works only with Chromium, because the screencast is a Chromium feature.
 
-The login view is a path out of the core that does not go through the outbound group (WHITEPAPER.md, "One gate for each path out"). Only the owner and administrators can open it. Each start and each end writes a `browser.login-view` admin entry with the result: `saved`, `cancelled`, `timeout` or `error`. No entry holds a frame, a key or the session.
+The login view is a path out of the core that does not go through the outbound group ([The four groups of the core](docs/site/overview/architecture.md#the-four-groups-of-the-core)). Only the owner and administrators can open it. Each start and each end writes a `browser.login-view` admin entry with the result: `saved`, `cancelled`, `timeout` or `error`. No entry holds a frame, a key or the session.
 
 **A download.** `ctx.download(action)` runs the action and waits for the download event. It reads `download.createReadStream()` into memory, up to `browser.maxDownloadBytes`. It then calls `download.delete()`, so the worker keeps no copy. A larger file stops the read and fails with `invalid_input` and `details.reason = 'download_too_large'`. If the reply of the site states a larger `content-length`, the adapter cancels the download on the worker before the read. If the reply states no length, the adapter watches `Page.downloadProgress` of the page. At the first report over the limit, it cancels the download on the worker (#602). Only the reports of the download that the call returns count. The adapter finds that download by its URL in `Page.downloadWillBegin` (#630). The operation returns the bytes. A context does not call a different context, so the tool that calls the operation writes the bytes to a file context.
 
@@ -4810,7 +4810,7 @@ The testing module sets `runtime.maxRunning` to 100 and turns off the logger's b
 
 | # | Given | When | Then |
 | --- | --- | --- | --- |
-| 1 | The whitepaper's `MonthlySalesReport` test | It runs with no database server | It passes |
+| 1 | The `MonthlySalesReport` test in `examples/monthly-sales-report/test/monthly-sales-report.test.ts` | It runs with no database server | It passes |
 | 2 | A caller without `crm:read` | A step calls a fake `crm` operation | `permission_denied`; the fake body never ran |
 | 3 | A fake wrapped in `failTimes(2, 'source_unavailable', ...)` | The run starts | `start` returns with the run succeeded, and `stepCalls` shows 3 calls |
 | 4 | A run with two finished steps | `run.restart()` is called during the third | `stepCalls` shows 1 call for each of the first two |
@@ -5051,7 +5051,7 @@ export const crmQueries = {
 - An error holds the operation name and the status only: no URL, no query value, no header and no body.
 - OAuth access token (issue #351). With `oauth: { tokenUrl }`, the secret holds JSON `{ clientId, clientSecret, refreshToken }`. The token URL is in the code, not in the secret, so a changed secret cannot send the refresh token to a different host. The adapter gets an access token from the refresh token at the first call, and keeps it until shortly before `expires_in`. Concurrent calls share one refresh. If the token endpoint refuses the refresh token or the client (`400`, `401`, `403`), the call fails with `source_unavailable` and `credential_rejected`. If the API answers `401` to a cached token, the adapter refreshes once and sends the request once again. No error holds the access token, the client secret or the refresh token. The command `zelkova-http login` gives the first refresh token with the loopback flow of OAuth and PKCE, and `--manual` reads a pasted redirect address.
 
-**S3.** Milestone 5 does not build this adapter. It comes when somebody asks for it (WHITEPAPER.md, "Limitations and future work"). Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
+**S3.** Milestone 5 does not build this adapter. It comes when somebody asks for it ([Status and limits](docs/site/overview/status.md#features-that-zelkova-does-not-have-yet)). Config: `bucket`, `region`, `endpoint` for compatible stores, `prefix`, `credentials`. Paths map to keys under the prefix. `list` uses the store's paging tokens as cursors.
 
 **Google Drive.** Config: exactly one of `sharedDrive` (its name or ID) and `myDrive: true`, then `rootFolder`, `credentials`. A path names folders and a file inside the shared drive or below the root of My Drive. The credential is a service account key (a shared drive only, as a service account has no storage in My Drive) or the `authorized_user` JSON of a person with the scope `drive.file`; the package's `login` command runs the OAuth loopback flow and prints that JSON. With `drive.file`, the adapter sees only the files and folders it created. A revoked refresh token is `source_unavailable` with `credential_rejected`; a full storage quota is `source_unavailable` with `storage_quota_exceeded`. Drive allows two files with one name in a folder; the adapter treats that as `conflict` on read and never creates a second one on write, replacing the existing file's content instead. Google Docs, Sheets, and Slides have no bytes of their own: `get` exports them as PDF and reports that content type, and `put` cannot write them.
 
@@ -5197,13 +5197,13 @@ The tests of the package use a fake SDK client, which the package takes as an op
 - *The credential.* The credential is the session of the browser connection. Only the browser module writes it, through the CLI login, the login view and the write-back of a run. The application module names the connection, not a secret: `configure({ connection, origins, loginUrl })`.
 - *The worker.* The adapter connects to the browser worker with `chromium.connect`, and opens one browser context for each operation. The worker is plain `run-server`, not Steel Browser.
 - *Errors.* A failed session check is `source_unavailable` with `credential_rejected` and `details.connection`. A worker that is down is `source_unavailable` with `connection_failed`. A context limit that stays full is `source_unavailable` with `context_limit`. No error holds a cookie, a storage value or the content of a page.
-- *No stealth.* The adapter has no stealth mode, changes no user agent, and has no anti-bot bypass and no CAPTCHA solver. A person solves a CAPTCHA in the login view. WHITEPAPER.md, "Deliberate omissions", gives the reason.
+- *No stealth.* The adapter has no stealth mode, changes no user agent, and has no anti-bot bypass and no CAPTCHA solver. A person solves a CAPTCHA in the login view. [What Zelkova does not do](docs/site/guides/browser-adapter.md#what-zelkova-does-not-do) gives the reason.
 
 **Slack.** Built on the adapter kit and Slack's `@slack/web-api` and `@slack/socket-mode`, connecting in Socket Mode, so it needs no public URL. It takes a bot token and an app-level token. It drops a second delivery of an event by its `event_id`. It answers direct messages and mentions. A thread is `<channel>:<thread timestamp>`, and a direct message without a thread uses the channel alone. Replies in channels always go in a thread. Buttons use Block Kit. When its registration allows automatic linking, it reads the user's email from Slack. It passes the email as `verifiedEmail` only when Slack marks it confirmed (`is_email_confirmed`). Its registration's `tenant` is the Slack team ID. Config: `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_AUTO_LINK_BY_EMAIL` (`true` when the registration has `autoLinkByEmail`), and the settings of the kit. The command `zelkova-slack` starts the service. From milestone 7, it sends a `notice` item as a direct message to the linked Slack user, with a button that opens the link (#415). v0 ships no Discord adapter and no other channel; such an adapter uses the kit the same way.
 
 ## Deployment
 
-This section is not a module, so it does not follow the seven parts. It states what an operator builds and does to run Zelkova for an organization in arrangements A and B (milestone 6). WHITEPAPER.md, sections "Deployment" and "Who runs what", states the reasons. Decision 0010 (#610) states the Tailscale trial, and decision 0011 (#611) states the trial with several instances.
+This section is not a module, so it does not follow the seven parts. It states what an operator builds and does to run Zelkova for an organization in arrangements A and B (milestone 6). The sections "Deployment" and "Who runs what" of the design document at the tag `v0.11.0` state the reasons. Decision 0010 (#610) states the Tailscale trial, and decision 0011 (#611) states the trial with several instances.
 
 ### 1. The container image
 
@@ -5216,7 +5216,7 @@ This section is not a module, so it does not follow the seven parts. It states w
 - *The CLI.* `zelkova start` and `zelkova migrate` run in the image. So the starter lists `@zelkovajs/cli` under `dependencies`, not under `devDependencies`. The deploy guide then no longer asks the operator to keep the dev dependencies.
 - *`@swc/core`.* The CLI imports `@swc/core` when it loads, also for `zelkova start`. `@swc/core` loads a native binary for its platform, such as `@swc/core-linux-x64-gnu`. The build stage runs on the platform of the image, so the production install holds the binary for that platform and for glibc. An image for `linux/amd64` and an image for `linux/arm64` each come from their own build.
 - *The configuration files.* `zelkova start` imports `zelkova.config.ts` with the type stripping of Node.js 24. So the image holds the file as TypeScript. A file that `ZELKOVA_CONFIG` names goes into the image in the same way. Neither file holds a secret.
-- *The licences.* The production install keeps the `LICENSE` and `NOTICE` files of each package. The base image keeps the copyright file of each Debian package in `/usr/share/doc/`. The build removes none of these files, as WHITEPAPER.md, section "Tech stack", asks.
+- *The licences.* The production install keeps the `LICENSE` and `NOTICE` files of each package. The base image keeps the copyright file of each Debian package in `/usr/share/doc/`. The build removes none of these files, as the section "Tech stack" of the design document at the tag `v0.11.0` asks.
 - *The instance ID.* The image does not set `ZELKOVA_INSTANCE_ID`. The deployment sets it for each container, to a name that stays the same when the platform makes the container again. A Kubernetes StatefulSet pod name and a Compose service name are two examples. On a platform with no such name, the sweeper recovers the runs of a replaced container after `runtime.instanceTimeout`.
 - *Health.* The image has no `HEALTHCHECK`, because it has no shell and no HTTP client. The platform probes `/healthz` and `/readyz` over HTTP.
 - *TLS.* The instance serves plain HTTP on `server.port`. A load balancer or a reverse proxy in front of the instance ends TLS, as section Entry points states.
@@ -5230,7 +5230,7 @@ The script `scripts/check-licences` checks the licence of each dependency of the
 1. It reads `pnpm licenses list --json --recursive`. The list holds the production and the dev dependencies of each package of the workspace.
 2. It checks the licence of each package against the allow-list below. In an SPDX expression, each part of an `AND` must pass, and one part of an `OR` must pass.
 3. It fails on a package with no licence, with an unknown licence or with a licence outside the allow-list. It prints the name, the version and the licence of each such package, and exits with code 1.
-4. It also fails when `pnpm-lock.yaml` names `@dbos-inc/dbos-enterprise`. That package is proprietary, as WHITEPAPER.md, section "Tech stack", states. The lockfile names a version of a package that it installs, such as `@dbos-inc/dbos-enterprise@5.7.0`. The optional peer entry of `@dbos-inc/dbos-sdk` holds no version, so it does not fail the check.
+4. It also fails when `pnpm-lock.yaml` names `@dbos-inc/dbos-enterprise`. That package is proprietary, as the section "Tech stack" of the design document at the tag `v0.11.0` states. The lockfile names a version of a package that it installs, such as `@dbos-inc/dbos-enterprise@5.7.0`. The optional peer entry of `@dbos-inc/dbos-sdk` holds no version, so it does not fail the check.
 
 The allow-list holds `MIT`, `ISC`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `BlueOak-1.0.0`, `Unlicense`, `CC0-1.0` and `MPL-2.0`. MPL-2.0 applies its copyleft to each file of the package, and Zelkova changes no such file.
 
@@ -5242,7 +5242,7 @@ The check runs at two points. The pre-push hook runs it first in `CHECK_CMD`. Th
 
 Decision 0010 (#610) states the trial on a stand-in office. Its manual run on a test tailnet passed on 2026-12-11. The run did not check a rule with the mark "(not checked on a tailnet)". If a later check shows a different result, change the rule.
 
-**Arrangement A.** The organization owns the tailnet, as WHITEPAPER.md states. The operator's staff join it as administrators.
+**Arrangement A.** The organization owns the tailnet, as [Arrangement A](docs/site/guides/arrangement-a.md#what-the-organization-gives) states. The operator's staff join it as administrators.
 
 - *The sidecar.* tailscaled runs in its own container from the image `tailscale/tailscale`, beside each instance. The instance container shares the network namespace of the sidecar: `network_mode: service:<sidecar>` in Compose, or one Kubernetes pod. The Zelkova image does not hold Tailscale.
 - *Kernel mode.* The sidecar runs in kernel mode on a platform that gives `/dev/net/tun` and the capability `NET_ADMIN`. A VM, a Docker host and a Kubernetes node that allows `NET_ADMIN` are examples. Only the sidecar gets the device and the capability. The sidecar sets `--accept-routes`, because Linux turns it off by default. Each program in the namespace then reaches the office with no proxy.
@@ -5288,7 +5288,7 @@ A tagged auth key makes a device that belongs to the tag, not to a person. So a 
 
 ### 4. Backup and restore
 
-WHITEPAPER.md, section "Backup and recovery", states the reasons. The operator backs up two things and keeps them apart: the PostgreSQL database and the master key. The image needs no backup, because the code builds it again.
+[Backup and restore](docs/site/guides/backup-and-restore.md) states the reasons. The operator backs up two things and keeps them apart: the PostgreSQL database and the master key. The image needs no backup, because the code builds it again.
 
 **The database.**
 
@@ -5343,7 +5343,7 @@ A backup from before the command holds the lost data keys, so no instance starts
 
 ### 5. Arrangement A: the procedure of the operator
 
-The operator runs Zelkova in its own cloud for one organization. The organization gives an owner, a tailnet and the decisions that WHITEPAPER.md lists. #617 puts this procedure on the documentation site.
+The operator runs Zelkova in its own cloud for one organization. The organization gives an owner, a tailnet and the decisions that [Arrangement A](docs/site/guides/arrangement-a.md#what-the-organization-gives) lists. #617 puts this procedure on the documentation site.
 
 1. The organization makes its tailnet and invites the operator's staff as administrators.
 2. The operator installs the office device as the subnet router. An administrator approves its route.
@@ -5358,7 +5358,7 @@ The operator runs Zelkova in its own cloud for one organization. The organizatio
 
 Each instance reaches PostgreSQL through a direct connection, not a transaction-mode pooler. Each instance has its own `ZELKOVA_INSTANCE_ID` and a Tailscale sidecar. Its environment holds only the bootstrap variables of section System store.
 
-**An upgrade.** An upgrade has the two steps of WHITEPAPER.md, section "Upgrades":
+**An upgrade.** An upgrade has these two steps. [Upgrade to a new version](docs/site/guides/deploy.md#upgrade-to-a-new-version) states them too:
 
 1. Run `migrate` of the new image as a one-off container, while the old instances run.
 2. Replace the instances one at a time. Before the next replacement, wait until `/readyz` of the new instance answers `200`.
@@ -5395,7 +5395,7 @@ The Compose file does not require `ZELKOVA_MASTER_KEY`. An empty value is an uns
 | 6 | A lockfile that names `@dbos-inc/dbos-enterprise` | The licence check runs | It exits with code 1 and names the package |
 | 7 | An instance with a sidecar in kernel mode, and the policy of part 3 | `adapter-postgres` reads an office database on a port with a grant, then on a port with no grant | The first read works; the second fails with `timeout` and `details.reason = 'connect_timeout'` |
 | 8 | A backup of a database with a run at a wait | The restore steps run into a new database, and the instances start | The run waits again and continues after the answer; no step before the wait runs again |
-| 9 | The scenario of milestone 6 in WHITEPAPER.md | It runs | It passes as an automated test and once by hand |
+| 9 | The scenario of milestone 6 in [docs/milestones/6-running-for-a-customer.md](docs/milestones/6-running-for-a-customer.md) | It runs | It passes as an automated test and once by hand |
 
 Milestone 6 issues build these tests: #614 builds tests 1 to 3, #615 builds tests 4 to 6, and #618 builds test 9. Tests 7 and 8 need a real tailnet or a person, so no automated test runs them. The manual checklist of #618 checks tests 7 and 8.
 
