@@ -85,9 +85,9 @@ async function signIn(page: Page, person: Person): Promise<void> {
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-/** The heading of the landing page at `/`. The instance sets `console.links`, so `/` shows it. */
+/** The heading of the Apps page at `/`. The instance sets `console.links`, so `/` shows it. */
 function landingHeading(page: Page) {
-  return page.getByRole('heading', { name: 'Pages', level: 1 });
+  return page.getByRole('heading', { name: 'Apps', level: 1 });
 }
 
 /** Signs in from `/sign-in` and waits for the landing page. */
@@ -353,8 +353,9 @@ describe('console in the browser', () => {
     expect(new URL(page.url()).pathname).toBe('/home');
     expect(await page.getByRole('banner').getByText(CONSOLE_TITLE, { exact: true }).count()).toBe(1);
 
-    // The header shows no link of `console.links`.
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs']);
+    // The sidebar shows no link of `console.links`. Apps opens the list of the links.
+    expect(await navLinks(page).allTextContents()).toEqual(['Apps', 'Home', 'Inbox', 'Workflows', 'Runs']);
+    expect(await navLinks(page).getByText('Apps').getAttribute('href')).toBe('/');
     expect(await navLinks(page).getByText('Home').getAttribute('href')).toBe('/home');
     // My account is in the header beside Sign out, for each person.
     expect(await page.getByRole('banner').getByRole('link', { name: 'My account' }).getAttribute('href')).toBe('/account');
@@ -396,6 +397,9 @@ describe('console in the browser', () => {
     expect(await name.getAttribute('href')).toBe('/');
     await name.click();
     await landingHeading(page).waitFor();
+    // On `/`, only the Apps item of the sidebar is current.
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Apps']);
 
     // The application serves its own page at /services/. A route of the browser stands in for it.
     await page.route('**/services/', (route) =>
@@ -450,8 +454,9 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    // The instance sets `console.links`, so the main group starts with Apps.
     // The instance has browser connections, and an owner sees each one, so the main group also holds Connections.
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
+    const all = ['Apps', 'Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -459,7 +464,7 @@ describe('console in the browser', () => {
     const nav = page.getByRole('navigation', { name: 'Main' });
     await navLinks(page).getByText('Connections', { exact: true }).waitFor();
     expect(await navLinks(page).allTextContents()).toEqual(all);
-    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(5));
+    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(6));
     expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
     expect(await menuButton.isVisible()).toBe(false);
     const headerItems = [CONSOLE_TITLE, 'Signed-in account', 'My account', 'Sign out'];

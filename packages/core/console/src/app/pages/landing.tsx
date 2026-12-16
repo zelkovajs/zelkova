@@ -10,7 +10,7 @@ import { Card, CardHeader, CardTitle } from '../ui/card.js';
 const ENTRY_LINK = 'underline-offset-4 hover:underline';
 
 /**
- * `/` when `console.links` has entries: the console first, then each link in its order.
+ * The Apps page: `/` when `console.links` has entries. It lists the console first, then each link in its order.
  * The route sends `/` to `/home` when the setting has no entry.
  */
 export function LandingPage() {
