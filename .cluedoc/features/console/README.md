@@ -67,7 +67,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/consent` | approve an MCP client and choose its permissions | `GET /auth/oauth2/public-client`, `GET /v1/me`, `POST /auth/oauth2/consent` |
 | `/invite/<token>` | accept an invitation, choose a password or register a passkey | `GET` and `POST /auth/invite/<token>`, `GET /auth/passkey/generate-register-options?context=invite:<token>`, `POST /auth/passkey/verify-registration` |
 | `/enroll` | an owner or an administrator with no second factor adds a passkey or TOTP. The last request starts the session, and with a signed OAuth query it continues the authorization | `GET /auth/passkey/generate-register-options?context=enroll`, `POST /auth/passkey/verify-registration`, `POST /auth/enroll/totp`, `POST /auth/enroll/totp/verify` |
-| `/` | the landing page: the console, then each link of `console.links`. With no link, `/` redirects to `/home` | `GET /v1/me` |
+| `/` | the Apps page: the console, then each link of `console.links`. With no link, `/` redirects to `/home` | `GET /v1/me` |
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
 | `/inbox` | the runs that wait for an answer from the person, and the `expired` [browser connections](../../terms/browser-connection/README.md) that the person must log in to | `GET /v1/runs?waiting=mine`, `GET /v1/browser-connections`, `GET /v1/admin/accounts?status=suspended` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
@@ -101,6 +101,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 ```
  [=] Zelkova                         Alice  My account  [Sign out]
 +----------------+-----------------------------------------------+
+| Apps           |   only when `console.links` has a link        |
 | Home           |                                               |
 | Inbox          |   the page                                    |
 | Workflows      |                                               |
@@ -121,6 +122,7 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 ```
 
 - `MAIN_PAGES` lists the main group: Home, Inbox, Workflows and Runs. Each person has them.
+- `APPS_PAGE` opens `/` and comes first in the main group when `console.links` of `GET /v1/me` has a link. Without a link, `/` redirects to `/home`, so the item does not show. The router marks the item only on `/`. Its fuzzy match needs a second `/` after the first, and no console path starts with `//`.
 - `CONNECTIONS_PAGE` joins the main group when `GET /v1/browser-connections` lists a connection. An owner of a browser connection can be a member, so the page is not in the admin group. The list holds the connections of the owner, or each connection for `zelkova:adapters`. An application with no browser module answers `404`, and the item does not show. The layout reads the list once and does not poll it.
 - `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. The permission `null` marks a page of any administrator: Data contexts and System show to each person with a `zelkova:` permission. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
 - The sidebar is one `nav` with the name "Main". The admin group is a `role="group"` with the name "Administration".
@@ -386,12 +388,12 @@ flowchart LR
 - A message that tells what Zelkova did keeps the name `Zelkova`.
 - The tests of the message catalog run in Node.js without a document. There the name is `Zelkova`.
 
-### Links of the application on the landing page
+### Links of the application on the Apps page
 
-An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is a landing page. The header and the sidebar show no link of the application.
+An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is the Apps page, and the sidebar shows the item Apps before Home. The header and the sidebar show no link of the application.
 
 ```
- /  Pages
+ /  Apps
     +----------------+  +----------------+  +--------------------+
     | km-console     |  | Services       |  | Handbook  [->]     |
     | -> /home       |  | -> /services/  |  | -> https://...     |
@@ -428,7 +430,7 @@ sequenceDiagram
 ```
 
 - A later `401` of `/v1` does the same, from any page.
-- The console accepts a return path only if it is a path of a console page. A URL of a different host, a server path or a sign-in page gives `/`. A sign-in without a return path also opens `/`: the landing page, or Home through the redirect.
+- The console accepts a return path only if it is a path of a console page. A URL of a different host, a server path or a sign-in page gives `/`. A sign-in without a return path also opens `/`: the Apps page, or Home through the redirect.
 - After sign-in, sign-out or an accepted invitation, the console clears its query cache.
 
 ### Passkeys and two-factor sign-in (milestone 5)

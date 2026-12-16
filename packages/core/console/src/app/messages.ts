@@ -19,6 +19,7 @@ export const en = {
   'factors.none': 'None',
   'factors.required': 'Must enroll at the next sign-in',
   'nav.label': 'Main',
+  'nav.apps': 'Apps',
   'nav.home': 'Home',
   'nav.inbox': 'Inbox',
   'nav.workflows': 'Workflows',
@@ -211,7 +212,7 @@ export const en = {
   'enroll.totpIntro': 'To use an authenticator app, type your password.',
   'enroll.totpStart': 'Use an authenticator app',
 
-  'landing.title': 'Pages',
+  'landing.title': 'Apps',
   'landing.otherSite': '(a different site)',
 
   'home.title': 'Home',

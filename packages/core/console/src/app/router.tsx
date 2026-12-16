@@ -123,7 +123,7 @@ const appRoute = createRoute({
   ),
 });
 
-/** `/` shows the landing page when `console.links` has entries. Else it sends the person to Home. */
+/** `/` shows the Apps page when `console.links` has entries. Else it sends the person to Home. */
 const landingRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/',

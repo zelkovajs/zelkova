@@ -13,7 +13,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Add a factor | `/enroll` | The passkey button and the form for an authenticator app, for an owner or an administrator with no factor. The section [Sign in](#sign-in) states the page |
 | Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
 | Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
-| Landing page | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
+| Apps | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
 | Home | `/home` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer, and the browser connections that you must log in to again |
 | Workflows | `/workflows` | Each workflow with its description and its version |
@@ -39,7 +39,7 @@ The header starts with the name of the console. The name links to `/`. The heade
 also shows your display name and your email, the link **My account** and **Sign out**.
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
-Inbox, Workflows and Runs. It also holds Connections when you see a browser connection.
+Inbox, Workflows and Runs. It holds Apps before Home when `console.links` has a link. It also holds Connections when you see a browser connection.
 The group **Administration** holds People, Roles, Schedules, Chat services, Adapters,
 Secrets, Data contexts, Models, Logs, System and Administrators. The sidebar marks the
 page that is open.
@@ -294,12 +294,14 @@ Each link holds a `label` and an `href`. The `href` is a path on the origin of t
 console, such as `/services/`, or an `https` URL. Startup refuses each other value.
 The browser loads the page of a link in full, so the page need not be a console page.
 
-With one or more links, `/` is a landing page. The first entry has the name of the
-console and opens Home at `/home`. Each link follows in its order in the list. An entry
-with an `https` URL has a mark that shows a different site. The header shows no link
-of `console.links`.
+With one or more links, `/` is the page **Apps**, and the sidebar shows Apps as its
+first item. The first entry of the page has the name of the console and opens Home at
+`/home`. Each link follows in its order in the list. An entry with an `https` URL has a
+mark that shows a different site. The header and the sidebar show no link of
+`console.links`.
 
-With no link, the console has no landing page, and `/` opens Home at `/home`. A sign-in
+With no link, the console has no Apps page, and the sidebar has no Apps item. `/`
+opens Home at `/home`. A sign-in
 with a `return` path opens that path. A sign-in without one opens `/`.
 
 The variable `ZELKOVA__CONSOLE__LINKS` sets the links as a JSON array.
