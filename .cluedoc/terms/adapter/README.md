@@ -9,7 +9,7 @@ sources:
 
 | Kind | Reaches | Used by | Credential |
 | --- | --- | --- | --- |
-| Database adapter | a database, a REST API or a website, through listed operations | a data context | the secret `connection.<name>` |
+| Database adapter | a database, a REST API or a website, through listed [adapter operations](../adapter-operation/README.md) | a data context | the secret `connection.<name>` |
 | Storage adapter | files under paths | a file context | the secret `connection.<name>` |
 | Model adapter | one model API | the LLM provider | the key of the model |
 | Chat service adapter | one chat platform | a separate service that calls Zelkova | an adapter credential of identity |

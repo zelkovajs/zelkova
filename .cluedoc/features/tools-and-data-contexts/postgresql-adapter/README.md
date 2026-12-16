@@ -11,11 +11,11 @@ sources:
 
 ```mermaid
 flowchart TB
-    client["Data client: listed operation, checked input"]
+    client["Data client: listed adapter operation, checked input"]
     subgraph adapter["PostgreSQL adapter"]
-        list{"Listed operation?"}
+        list{"Listed adapter operation?"}
         check["Input check"]
-        tx["Own transaction: read-only for a read operation"]
+        tx["Own transaction: read-only for a read adapter operation"]
         bind["Statement with numbered parameters and bound values"]
         stop["Stop: abort signal or client deadline"]
         map["Error map to contract errors"]
@@ -32,11 +32,11 @@ flowchart TB
 
 ## Abstract
 
-The PostgreSQL adapter is a [database adapter](../../../terms/adapter/database-adapter/README.md) that runs named, reviewed SQL statements on a PostgreSQL server. Each operation has one statement, an input schema and an effect. The [adapter](../../../terms/adapter/README.md) runs no other SQL, so a [workflow](../../../terms/workflow/README.md) or a model cannot send a query of its own.
+The PostgreSQL adapter is a [database adapter](../../../terms/adapter/database-adapter/README.md) that runs named, reviewed SQL statements on a PostgreSQL server. Each [adapter operation](../../../terms/adapter-operation/README.md) has one statement, an input schema and an effect. The [adapter](../../../terms/adapter/README.md) runs no other SQL, so a [workflow](../../../terms/workflow/README.md) or a model cannot send a query of its own.
 
 ## Introduction
 
-A [data context](../../../terms/data-context/README.md) needs rows from the database of the organization, but nobody may send arbitrary SQL to that database. So a developer writes each statement once, in the configuration of the adapter, and a reviewer reads it there. The adapter then refuses each operation that the configuration does not list.
+A [data context](../../../terms/data-context/README.md) needs rows from the database of the organization, but nobody may send arbitrary SQL to that database. So a developer writes each statement once, in the configuration of the adapter, and a reviewer reads it there. The adapter then refuses each adapter operation that the configuration does not list.
 
 The adapter also turns each failure of the database into a contract error. The [step](../../../terms/step/README.md) of a [run](../../../terms/run/README.md) can then retry a transient failure and stop on a permanent one.
 
@@ -51,7 +51,7 @@ The adapter also turns each failure of the database into a contract error. The [
 
 ### The configuration
 
-The configuration names the server, the database, the user, the TLS settings, the credential name, the pool size, the statement timeout and the operations. The pool size has the default 5, and the statement timeout has the default 30 seconds. The password is not in the configuration. Access management reads it from the stored secret "connection." plus the credential name, and gives it to the adapter when it opens the adapter.
+The configuration names the server, the database, the user, the TLS settings, the credential name, the pool size, the statement timeout and the adapter operations. The pool size has the default 5, and the statement timeout has the default 30 seconds. The password is not in the configuration. Access management reads it from the stored secret "connection." plus the credential name, and gives it to the adapter when it opens the adapter.
 
 ### Startup: the statement compiler
 
@@ -82,18 +82,18 @@ sequenceDiagram
     participant C as Data client
     participant A as PostgreSQL adapter
     participant P as PostgreSQL server
-    C->>A: operation and input
-    A->>A: refuse an unlisted operation (internal)
+    C->>A: adapter operation and input
+    A->>A: refuse an unlisted adapter operation (internal)
     A->>A: check the input (invalid input)
     A->>A: refuse an aborted signal (cancelled)
-    A->>P: begin (read only for a read operation)
+    A->>P: begin (read only for a read adapter operation)
     A->>P: set the statement timeout of the transaction
     A->>P: the statement, with bound values
     A->>P: commit
     A-->>C: rows, or the row count and rows
 ```
 
-A read operation returns its rows. A write operation returns the number of rows that it changed, and the rows that the statement returns. If the statement fails, the adapter rolls back the transaction.
+A read adapter operation returns its rows. A write adapter operation returns the number of rows that it changed, and the rows that the statement returns. If the statement fails, the adapter rolls back the transaction.
 
 ### Stops
 
@@ -112,7 +112,7 @@ After a stop, the adapter asks the server to cancel the statement through a seco
 | The server is not reachable, shuts down or has no free connection | source unavailable |
 | A connection or a statement passes its time limit | timeout |
 | A constraint violation | conflict |
-| Each other SQL error, for example a write in a read operation | internal |
+| Each other SQL error, for example a write in a read adapter operation | internal |
 
 When the adapter opens, it tries one connection. A rejected credential or a refused database then fails the open, and access management marks the adapter unavailable. If the server is not reachable, the open succeeds, and each call fails as source unavailable until the server returns.
 
@@ -120,8 +120,8 @@ When the adapter opens, it tries one connection. A rejected credential or a refu
 
 The testing module has one conformance suite for each kind of adapter. Each database adapter runs the database suite in its own tests, on a fake or an emulator of its system. The suite checks these rules:
 
-- the adapter lists each operation with an input schema and an effect;
-- a listed operation runs, and an unlisted operation fails as internal;
+- the adapter lists each adapter operation with an input schema and an effect;
+- a listed adapter operation runs, and an unlisted adapter operation fails as internal;
 - an input that fails the schema fails as invalid input;
 - an aborted signal stops a call, before the call and during a long call;
 - each sample failure maps to its contract error;

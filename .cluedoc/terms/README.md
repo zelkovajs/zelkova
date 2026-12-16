@@ -18,8 +18,9 @@ terms/
 ├── data context             domain operations over adapters
 │   └── file context         files under routed paths
 ├── operation                one domain action of a data context
+├── adapter operation        one listed action of a database adapter
 ├── adapter                  the link to one outside system
-│   ├── database adapter     listed operations on one system
+│   ├── database adapter     listed adapter operations
 │   │   └── browser adapter  scripts on a website
 │   ├── storage adapter      files
 │   ├── model adapter        one model API
@@ -53,6 +54,7 @@ The papers use one word for one meaning. A feature paper links the first use of 
 - [Tool](tool/README.md)
 - [Data context](data-context/README.md)
 - [Operation](operation/README.md)
+- [Adapter operation](adapter-operation/README.md)
 - [Adapter](adapter/README.md)
 - [Browser connection](browser-connection/README.md)
 - [Master key](master-key/README.md)
@@ -81,11 +83,12 @@ The papers use one word for one meaning. A feature paper links the first use of 
 - [Data context](data-context/README.md) — a class that turns adapters into named domain operations.
   - [File context](data-context/file-context/README.md) — a data context for files, with routes to storage adapters.
 - [Operation](operation/README.md) — one named domain action of a data context.
+- [Adapter operation](adapter-operation/README.md) — one named action that a database adapter lists, such as one SQL statement.
 
 ### The outside systems
 
 - [Adapter](adapter/README.md) — a class that connects Zelkova to one outside system.
-  - [Database adapter](adapter/database-adapter/README.md) — an adapter that runs only the named operations that it lists.
+  - [Database adapter](adapter/database-adapter/README.md) — an adapter that runs only the named adapter operations that it lists.
     - [Browser adapter](adapter/database-adapter/browser-adapter/README.md) — a database adapter that runs scripts on a website with no API.
   - [Storage adapter](adapter/storage-adapter/README.md) — an adapter that reads and writes files under paths.
   - [Model adapter](adapter/model-adapter/README.md) — an adapter that sends the turns of the LLM provider to one model API.

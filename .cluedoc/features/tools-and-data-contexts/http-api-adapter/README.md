@@ -13,9 +13,9 @@ sources:
 
 ```mermaid
 flowchart TB
-    client["Data adapter client: operation name and input"]
+    client["Data adapter client: adapter operation name and input"]
     subgraph adapter["HTTP API adapter"]
-        listed{"A listed operation?"}
+        listed{"A listed adapter operation?"}
         check{"Input passes the schema?"}
         url["Make the URL: fixed base URL, encoded path values, query fields, fixed query fields"]
         token["Access token: from the cache, or from the token endpoint"]
@@ -65,13 +65,13 @@ The configuration has five values:
 - an optional name of the stored secret that holds the credential;
 - optional OAuth settings with the fixed URL of the token endpoint;
 - an optional timeout of one request, with the default 30 seconds;
-- the operations.
+- the [adapter operations](../../../terms/adapter-operation/README.md).
 
-Each operation has a method, a path template, an input schema, an optional output schema and an effect. It also lists the input fields that go to the query and the input fields that go to the JSON body. A field name at the start of a path segment sends that field in the path.
+Each adapter operation has a method, a path template, an input schema, an optional output schema and an effect. It also lists the input fields that go to the query and the input fields that go to the JSON body. A field name at the start of a path segment sends that field in the path.
 
 ### The startup checks
 
-The constructor checks each operation and reports every problem as invalid input. The [instance](../../../terms/instance/README.md) then does not start.
+The constructor checks each adapter operation and reports every problem as invalid input. The [instance](../../../terms/instance/README.md) then does not start.
 
 | Check | Problem |
 | --- | --- |
@@ -84,7 +84,7 @@ The constructor checks each operation and reports every problem as invalid input
 
 ### Fixed query values
 
-An operation can give fixed query fields, such as a project ID and a team ID. The adapter adds them to the query of each request. A [caller](../../../terms/caller/README.md) cannot change them, because an input field with the same name is a startup error.
+An adapter operation can give fixed query fields, such as a project ID and a team ID. The adapter adds them to the query of each request. A [caller](../../../terms/caller/README.md) cannot change them, because an input field with the same name is a startup error.
 
 ### The URL
 
@@ -155,7 +155,7 @@ The flow uses PKCE and a random state. A manual mode starts no server, and the p
 
 ### The request
 
-A write operation sends the idempotency key of the call in a header, so the API can drop a repeated request. An abort of the signal or the timeout stops the request and the read of the reply. The adapter returns the parsed JSON body, or no value for an empty body.
+A write adapter operation sends the idempotency key of the call in a header, so the API can drop a repeated request. An abort of the signal or the timeout stops the request and the read of the reply. The adapter returns the parsed JSON body, or no value for an empty body.
 
 ### The error map
 
@@ -173,7 +173,7 @@ A write operation sends the idempotency key of the call in a header, so the API 
 | A redirect, a body that is not JSON, or a body that fails the output schema | internal |
 | The abort signal aborts | cancelled |
 
-An error holds the operation name and the status only. It holds no URL, no query value, no header and no body. So no token goes to a log.
+An error holds the adapter operation name and the status only. It holds no URL, no query value, no header and no body. So no token goes to a log.
 
 ### Tests
 
