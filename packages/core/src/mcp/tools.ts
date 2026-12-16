@@ -71,10 +71,7 @@ export function inputOf(workflow: StartableWorkflow | undefined, args: Record<st
   return value[WRAPPED_INPUT];
 }
 
-/**
- * The task status of a run status. The table "The state of a task" in
- * `docs/site/guides/mcp-client.md` states the mapping.
- */
+/** The task status of a run status, from the state mapping of SPECS.md, part "Tasks". */
 export function taskStatusOf(status: RunStatus): TaskStatus {
   switch (status) {
     case 'queued':

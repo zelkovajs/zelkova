@@ -3152,15 +3152,25 @@ Chat service adapters relay questions and results through the chat outbox, not t
 3. Call `runs.settle` for up to `mcp.quickRunWait` (10 seconds).
 4. A run that `succeeded` returns its result directly: the result as JSON text, and as `structuredContent` when the result is a JSON object. A run that `failed` returns a tool error with the contracts' error body: the code and the message of the run error, `runId`, and `details.step` when a step failed. Anything else, including a run that is waiting, returns a task whose ID is the run ID.
 
-The task of step 4 is a `CreateTaskResult` with `resultType: "task"`. It holds the base fields of a task: `taskId`, `status`, `statusMessage`, `createdAt`, `lastUpdatedAt`, `ttlMs: null` and `pollIntervalMs: 2000`. `status` follows the state mapping of [The state of a task](docs/site/guides/mcp-client.md#the-state-of-a-task). `ttlMs` is `null` because the task lives as long as its run. It holds no `inputRequests`, because the SDK then checks the result as a `CallToolResult`. The model of a client does not see the forms and links that the client shows to the person, so the status message stands alone. It names the run, the workflow and the state, the question of a wait, and the console link `<publicUrl>/runs/<id>`. During a shutdown, the wait of step 3 ends at once and the call returns the task.
+The task of step 4 is a `CreateTaskResult` with `resultType: "task"`. It holds the base fields of a task: `taskId`, `status`, `statusMessage`, `createdAt`, `lastUpdatedAt`, `ttlMs: null` and `pollIntervalMs: 2000`. `status` follows the state mapping below. `ttlMs` is `null` because the task lives as long as its run. It holds no `inputRequests`, because the SDK then checks the result as a `CallToolResult`. The model of a client does not see the forms and links that the client shows to the person, so the status message stands alone. It names the run, the workflow and the state, the question of a wait, and the console link `<publicUrl>/runs/<id>`. During a shutdown, the wait of step 3 ends at once and the call returns the task.
 
 Errors before the run starts, such as `invalid_input`, `permission_denied` or `not_found` for an unknown tool, return as tool errors with the same body, as text and as `structuredContent`. An `internal` error gets the generic message, and the real one goes to the log with the request ID.
 
 **Tasks.**
 
+The state mapping gives the task state of each run state. [The state of a task](docs/site/guides/mcp-client.md#the-state-of-a-task) states what `tasks/get` gives for each task state.
+
+| Run state | Task state |
+| --- | --- |
+| `queued`, `running` | `working` |
+| `waiting` | `input_required` |
+| `succeeded` | `completed` |
+| `failed` | `failed` |
+| `cancelled` | `cancelled` |
+
 | Method | Behavior |
 | --- | --- |
-| `tasks/get` | `runs.get`, with the state mapping of [The state of a task](docs/site/guides/mcp-client.md#the-state-of-a-task). A completed task carries `result`, a `CallToolResult` with `resultType: "complete"`. Its first text block states the run and its outcome, and the second holds the result as JSON. A failed task carries `error`: the JSON-RPC code `-32000`, a message that names the run, the step and the error, and the contracts' error body in `data`. A waiting task carries `inputRequests` under the key of the wait ID. A wait with `mayAnswer` gives a form elicitation with the question and the answer schema. Each other wait, such as a `humanOnly` approval, gives a URL elicitation with the console link and no form |
+| `tasks/get` | `runs.get`, with the state mapping below. A completed task carries `result`, a `CallToolResult` with `resultType: "complete"`. Its first text block states the run and its outcome, and the second holds the result as JSON. A failed task carries `error`: the JSON-RPC code `-32000`, a message that names the run, the step and the error, and the contracts' error body in `data`. A waiting task carries `inputRequests` under the key of the wait ID. A wait with `mayAnswer` gives a form elicitation with the question and the answer schema. Each other wait, such as a `humanOnly` approval, gives a URL elicitation with the console link and no form |
 | `tasks/update` | `runs.answer` for the run's open wait, with the values of an `accept` response under the wait ID. A `decline` or a `cancel`, and a response for a wait that is not open, change nothing. On a wait without `mayAnswer`, a response without values only states that the person saw the link, so it changes nothing; a response with values is refused with `permission_denied` |
 | `tasks/cancel` | `runs.cancel`, acknowledged at once; the client confirms by polling |
 
@@ -3775,7 +3785,7 @@ export interface BrowserConnectionAdapter extends DataAdapter {
 }
 ```
 
-The adapter package gives the developer these parts. [Write an adapter](docs/site/guides/write-an-adapter.md) shows an example.
+The adapter package gives the developer these parts. [Write the adapter](docs/site/guides/browser-adapter.md#write-the-adapter) shows an example.
 
 ```ts
 // @zelkovajs/adapter-browser
