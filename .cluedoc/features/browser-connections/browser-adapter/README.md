@@ -1,7 +1,7 @@
 ---
 title: Browser adapter
 sources:
-  - packages/adapter-browser/src/adapter.ts  # the decorators, the call of an operation and the driver
+  - packages/adapter-browser/src/adapter.ts  # the decorators, the call of an adapter operation and the driver
   - packages/adapter-browser/src/worker.ts  # the shared connection to the worker and the proxy credentials
   - packages/adapter-browser/src/errors.ts  # the map of the errors
   - packages/adapter-browser/src/login.ts  # the command zelkova-browser login
@@ -33,7 +33,7 @@ sequenceDiagram
         A-->>D: source_unavailable, credential_rejected
     else the check passes
         A->>P: markActive(version)
-        A->>W: the operation script
+        A->>W: the script of the adapter operation
         A->>P: write the new session with the version check
         A-->>D: the result
     end
@@ -60,7 +60,7 @@ A website with no API needs a real browser and the session of a person. The deve
 
 ### The decorators
 
-`@BrowserAdapter({ kind })` gives back a new database adapter class. Each instance of it makes one instance of the class of the developer, and calls `isLoggedIn` and the operation methods on it. So an operation name cannot clash with a method of the adapter. `@BrowserOperation` records the input schema, the output schema and the effect of each method.
+`@BrowserAdapter({ kind })` gives back a new database adapter class. Each instance of it makes one instance of the class of the developer, and calls `isLoggedIn` and the methods of the [adapter operations](../../../terms/adapter-operation/README.md) on it. So the name of an adapter operation cannot clash with a method of the adapter. `@BrowserOperation` records the input schema, the output schema and the effect of each method.
 
 ### The bind at startup
 

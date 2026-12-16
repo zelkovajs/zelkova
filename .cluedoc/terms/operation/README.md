@@ -33,6 +33,7 @@ A workflow or a model reaches data only through a declared operation. Access man
 - [Term index](../README.md) — the list of each term.
 - [Data context](../data-context/README.md) — a related term.
 - [Tool](../tool/README.md) — a related term.
+- [Adapter operation](../adapter-operation/README.md) — a related term that is easy to confuse with this term.
 - [Database adapter](../adapter/database-adapter/README.md) — a related term.
 
 The feature papers that use the term:
@@ -55,7 +56,7 @@ The feature papers that use the term:
 
 ### Terms that are easy to confuse
 
-An **adapter operation** is a named action that a database adapter lists, such as one reviewed SQL statement or one HTTP request. An operation of a data context calls adapter operations. An adapter runs only the adapter operations that it lists.
+An **[adapter operation](../adapter-operation/README.md)** is a named action that a database adapter lists, such as one reviewed SQL statement or one HTTP request. An operation of a data context calls adapter operations. An adapter runs only the adapter operations that it lists.
 
 ## Conclusion
 

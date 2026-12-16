@@ -42,7 +42,7 @@ flowchart TB
     proxy -->|"permission check"| access
     access -->|"the declared adapters only"| op
     op -->|"commits before the result returns"| restrict
-    op --> client -->|"listed operation, checked input"| adapter --> system
+    op --> client -->|"listed adapter operation, checked input"| adapter --> system
     op --> fclient -->|"checked path"| storage --> system
 ```
 
@@ -52,7 +52,7 @@ flowchart TB
 
 ## Introduction
 
-A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An [adapter](../../terms/adapter/README.md) reaches one system, and it runs only the operations that it lists.
+A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An [adapter](../../terms/adapter/README.md) reaches one system, and it runs only the [adapter operations](../../terms/adapter-operation/README.md) that it lists.
 
 The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, [file contexts](../../terms/data-context/file-context/README.md) and `@Tool` classes with their own logic. The third milestone adds the tool set that a model calls, and the tool loop of a model uses it. The fifth milestone adds restricted contexts. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
 
@@ -144,7 +144,7 @@ The run view shows both lists to each caller who can see the run, because they h
 
 ### Effects
 
-A tool has an effect: read or action. A tool on a read operation is a read tool, and a tool on a write operation is an action tool. A class tool declares its effect. The call scope keeps the effect of the tool. If a read tool reaches a write operation, or a write operation of an adapter, the call fails as an internal error. The check runs before the operation, so the operation writes nothing.
+A tool has an effect: read or action. A tool on a read operation is a read tool, and a tool on a write operation is an action tool. A class tool declares its effect. The call scope keeps the effect of the tool. If a read tool reaches a write operation, or a write adapter operation, the call fails as an internal error. The check runs before the operation, so the operation writes nothing.
 
 ### Class tools
 
