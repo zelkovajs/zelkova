@@ -31,7 +31,7 @@ flowchart LR
 
 ## Abstract
 
-The logger records structured log entries for requests, run status changes, steps, access denials and administrative changes. It keeps each entry in the system store, and it prints a copy to standard output. It encrypts the organization data of each entry. Its query gives the entries to the starter of a run and to administrators.
+The logger records structured log entries for requests, run status changes, steps, access denials and administrative changes. It keeps each entry in the system store, and it prints a copy to standard output. It encrypts the organization data of each entry. Its query gives the entries to the starter of a [run](../../terms/run/README.md) and to administrators.
 
 ## Introduction
 
@@ -46,8 +46,8 @@ An operator must see what happened in each request and each run. But a log write
 - [Core contracts](../core-contracts/README.md) — defines the log entry and its kinds.
 - [System store](../system-store/README.md) — keeps the log table, encrypts the data field and runs the retention rules.
 - [Access management](../access-management/README.md) — writes an entry for each access denial.
-- [Workflow runs](../workflow-runs/README.md) — writes an entry for each status change and each step attempt.
-- [Identity](../identity/README.md) — writes an administrative entry for each account change.
+- [Workflow runs](../workflow-runs/README.md) — writes an entry for each status change and each [step](../../terms/step/README.md) attempt.
+- [Identity](../identity/README.md) — writes an administrative entry for each [account](../../terms/account/README.md) change.
 - [Web server](../web-server/README.md) — serves the query as `GET /v1/admin/logs`, and for one run as `GET /v1/runs/{id}/logs`.
 - [Console](../console/README.md) — shows the query on the Logs page.
 
@@ -58,7 +58,7 @@ An operator must see what happened in each request and each run. But a log write
 The logger prepares each entry before it keeps the entry.
 
 1. It gives the entry an ID and the current time.
-2. It fills the request ID, the run ID and the account ID from the current log scope. If the entry has the run of the scope, it also fills the workflow name of that run.
+2. It fills the request ID, the run ID and the account ID from the current log scope. If the entry has the run of the scope, it also fills the [workflow](../../terms/workflow/README.md) name of that run.
 3. It checks the shape of the entry. A malformed entry is a bug, and the logger refuses it.
 4. It cuts the data field at 64 KiB of JSON by default, and it marks the entry as truncated.
 5. It sets the purge time of the entry.

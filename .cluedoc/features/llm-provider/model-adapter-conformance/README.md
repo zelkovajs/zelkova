@@ -25,7 +25,7 @@ flowchart LR
 
 ## Abstract
 
-The model conformance suite is a set of tests that each model adapter must pass. An adapter package runs the suite in its own tests, against an in-process fake of its vendor API. No test calls the real vendor API.
+The model conformance suite is a set of tests that each [model adapter](../../../terms/adapter/model-adapter/README.md) must pass. An [adapter](../../../terms/adapter/README.md) package runs the suite in its own tests, against an in-process fake of its vendor API. No test calls the real vendor API.
 
 ## Introduction
 
@@ -46,7 +46,7 @@ The suite tells the fake what to reply in neutral terms, for example "rate limit
 The fake has a key that it accepts. Each other key is a rejected key. The fake also has these parts:
 
 - a queue of replies, one for each call to the vendor;
-- a list of the requests that it received, in neutral terms, with the offered tools, the tool calls and the tool results;
+- a list of the requests that it received, in neutral terms, with the offered [tools](../../../terms/tool/README.md), the tool calls and the tool results;
 - a count of the requests that the client closed before a reply.
 
 ### What the suite checks

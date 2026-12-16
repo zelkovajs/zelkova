@@ -43,16 +43,16 @@ sequenceDiagram
 
 ## Abstract
 
-The browser adapter package turns a class with a session check and Playwright scripts into a data adapter. Each call runs in a new browser context on the browser worker, with the session of its connection. The package also gives the core a driver for the checks and the login view. Its command line login lets a person log in on their own computer.
+The [browser adapter](../../../terms/adapter/database-adapter/browser-adapter/README.md) package turns a class with a session check and Playwright scripts into a [database adapter](../../../terms/adapter/database-adapter/README.md). Each call runs in a new browser context on the browser worker, with the session of its connection. The package also gives the core a driver for the checks and the login view. Its command line login lets a person log in on their own computer.
 
 ## Introduction
 
-A website with no API needs a real browser and the session of a person. The developer writes only the session check and the scripts. The adapter does the rest: the lease, the session, the context, the filter of the origins, the write-back and the errors. Issue #410 built it.
+A website with no API needs a real browser and the session of a person. The developer writes only the session check and the scripts. The [adapter](../../../terms/adapter/README.md) does the rest: the lease, the session, the context, the filter of the origins, the write-back and the errors. Issue #410 built it.
 
 ## Related Work
 
 - [Browser connections](../README.md) — the parent paper: the records, the sessions, the port and the leases.
-- [Tools and data contexts](../../tools-and-data-contexts/README.md) — the data context calls the adapter through `@DataSource`.
+- [Tools and data contexts](../../tools-and-data-contexts/README.md) — the [data context](../../../terms/data-context/README.md) calls the adapter through `@DataSource`.
 - [Adapter kit](../../adapter-kit/README.md) — the contracts `BrowserConnectionAdapter`, `BrowserDriver` and `filterStorageState`.
 - [Application](../../application/README.md) — startup step 6 binds each browser adapter.
 
@@ -60,7 +60,7 @@ A website with no API needs a real browser and the session of a person. The deve
 
 ### The decorators
 
-`@BrowserAdapter({ kind })` gives back a new data adapter class. Each instance of it makes one instance of the class of the developer, and calls `isLoggedIn` and the operation methods on it. So an operation name cannot clash with a method of the adapter. `@BrowserOperation` records the input schema, the output schema and the effect of each method.
+`@BrowserAdapter({ kind })` gives back a new database adapter class. Each instance of it makes one instance of the class of the developer, and calls `isLoggedIn` and the operation methods on it. So an operation name cannot clash with a method of the adapter. `@BrowserOperation` records the input schema, the output schema and the effect of each method.
 
 ### The bind at startup
 
@@ -76,7 +76,7 @@ A website with no API needs a real browser and the session of a person. The deve
   └───────────────────────────────┘
 ```
 
-The port must exist before access management opens the adapters. Access management must exist before the port checks a permission. The browser module therefore reads access management only in a call, after startup.
+The port must exist before access management opens the adapters. Access management must exist before the port checks a [permission](../../../terms/permission/README.md). The browser module therefore reads access management only in a call, after startup.
 
 ### The worker connection
 
@@ -84,7 +84,7 @@ All adapters of one process share one connection for each worker address and sec
 
 ### Errors
 
-A failed session check marks the connection expired and gives `credential_rejected`, with the version that the adapter read. After a script error, a second check on a new page tells an ended session from the other errors. A network error or a lost browser is `connection_failed`, so a step retries. No error holds the text of a Playwright error, because that text can quote the page.
+A failed session check marks the connection expired and gives `credential_rejected`, with the version that the adapter read. After a script error, a second check on a new page tells an ended session from the other errors. A network error or a lost browser is `connection_failed`, so a [step](../../../terms/step/README.md) retries. No error holds the text of a Playwright error, because that text can quote the page.
 
 ### Test helpers
 
@@ -131,10 +131,10 @@ sequenceDiagram
     end
 ```
 
-The command keeps no copy of the session in a file. It prints only its own messages and the messages of the instance, so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
+The command keeps no copy of the session in a file. It prints only its own messages and the messages of the [instance](../../../terms/instance/README.md), so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
 
 A 401 reply means that the code is not valid, because the command sends no other credential. For a 401 reply, the command prints its own message, and the message asks for a new code one time (#709). If Chromium does not start, the command and `startTestWorker` give the same install commands. Each command names the exact version of `playwright-core`, one for npm and one for pnpm.
 
 ## Conclusion
 
-The adapter keeps each run in its own context and keeps the session fresh. Read the [parent paper](../README.md) for the port, and the guide `docs/site/guides/browser-adapter.md` for the developer view.
+The adapter keeps each [run](../../../terms/run/README.md) in its own context and keeps the session fresh. Read the [parent paper](../README.md) for the port, and the guide `docs/site/guides/browser-adapter.md` for the developer view.

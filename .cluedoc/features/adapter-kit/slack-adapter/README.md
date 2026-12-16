@@ -34,11 +34,11 @@ flowchart LR
 
 ## Abstract
 
-`@zelkovajs/adapter-slack` is a chat service adapter on the adapter kit. It connects one Slack workspace to Zelkova in Socket Mode, so it needs no public URL. It answers direct messages and mentions, shows Block Kit buttons and drops a second delivery of an event.
+`@zelkovajs/adapter-slack` is a [chat service adapter](../../../terms/adapter/chat-service-adapter/README.md) on the adapter kit. It connects one Slack workspace to Zelkova in Socket Mode, so it needs no public URL. It answers direct messages and mentions, shows Block Kit buttons and drops a second delivery of an event.
 
 ## Introduction
 
-Milestone 4 of the whitepaper starts workflows from Slack. Decision 0004 (#388) chose `@slack/web-api` 8.5.0 and `@slack/socket-mode` 3.2.0, not Bolt, and a manual run checked them against real Slack. Issue #398 built the adapter. The kit does the calls to Zelkova, so this package holds only the Slack side.
+Milestone 4 of the whitepaper starts [workflows](../../../terms/workflow/README.md) from Slack. Decision 0004 (#388) chose `@slack/web-api` 8.5.0 and `@slack/socket-mode` 3.2.0, not Bolt, and a manual run checked them against real Slack. Issue #398 built the [adapter](../../../terms/adapter/README.md). The kit does the calls to Zelkova, so this package holds only the Slack side.
 
 ## Related Work
 

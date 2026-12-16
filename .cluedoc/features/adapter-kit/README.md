@@ -37,7 +37,7 @@ flowchart LR
 
 ## Abstract
 
-`@zelkovajs/adapter-kit` is the kit of each adapter. Its entry point `contracts` holds the contracts of a database, storage and model adapter, of a key provider and of a secret store. Its main entry point is the library of a chat service adapter. A chat service adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
+`@zelkovajs/adapter-kit` is the kit of each [adapter](../../terms/adapter/README.md). Its entry point `contracts` holds the contracts of a database, storage and [model adapter](../../terms/adapter/model-adapter/README.md), of a key provider and of a [secret store](../../terms/adapter/secret-store/README.md). Its main entry point is the library of a [chat service adapter](../../terms/adapter/chat-service-adapter/README.md). A chat service adapter is a separate service that connects one chat platform to Zelkova. The author writes how an event arrives and how to post a message. The kit sends each message to the chat endpoint, posts each reply, and relays the outbox.
 
 ## Introduction
 
@@ -52,10 +52,10 @@ Issue #472 moved the adapter contracts from the core into the kit. So an adapter
 - [Zelkova](../../README.md) — the parent paper.
 - [Chat session manager](../chat-session-manager/README.md) — the server side of the chat endpoint and the outbox.
 - [Core contracts](../core-contracts/README.md) — the source of the wire types that the kit copies.
-- [Tools and data contexts](../tools-and-data-contexts/README.md) — the core side of a database and a storage adapter.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — the core side of a database and a [storage adapter](../../terms/adapter/storage-adapter/README.md).
 - [LLM provider](../llm-provider/README.md) — the core side of a model adapter.
 - [System store](../system-store/README.md) — the core side of a key provider.
-- [1Password secret store](../system-store/1password-secret-store/README.md) — the first secret store adapter on the contract of the kit.
+- [1Password secret store](../system-store/1password-secret-store/README.md) — the first secret store on the contract of the kit.
 - [Identity](../identity/README.md) — the adapter credential and the links of platform users.
 - [Slack adapter](slack-adapter/README.md) — the child paper: the first chat service adapter on the kit.
 
@@ -83,9 +83,9 @@ flowchart LR
 
 `src/contracts.ts` is the entry point `@zelkovajs/adapter-kit/contracts`. It exports six files: `errors.ts`, `duration.ts`, `adapters.ts`, `model.ts`, `key-provider.ts` and `secret-store.ts`. A chat service adapter does not load this entry point.
 
-A key provider wraps and unwraps each data key of the [system store](../system-store/README.md). A key provider package exports a module with its kind and a function that creates the provider. The function gets the key reference and the name of its variable, and it connects to nothing. The core finds the package from the environment, not from the application module.
+A key provider wraps and unwraps each [data key](../../terms/data-key/README.md) of the [system store](../system-store/README.md). A key provider package exports a module with its kind and a function that creates the provider. The function gets the key reference and the name of its variable, and it connects to nothing. The core finds the package from the environment, not from the application module.
 
-A secret store adapter reads the value of each secret reference for the [system store](../system-store/README.md). It checks the form of a reference, reads many references in one call, gives a revision for the periodic check, and reports its status. It never writes a value. The core keeps the one exception, the database secret store, and the kit does not export it. A secret store package exports a module with its kind and a function that creates the adapter from the environment. The core finds the package from the environment too.
+A secret store reads the value of each secret reference for the [system store](../system-store/README.md). It checks the form of a reference, reads many references in one call, gives a revision for the periodic check, and reports its status. It never writes a value. The core keeps the one exception, the database secret store, and the kit does not export it. A secret store package exports a module with its kind and a function that creates the adapter from the environment. The core finds the package from the environment too.
 
 Each decorator records the kind of a class in a `WeakMap` of the kit. The core reads it with `adapterMetaOf` and `modelAdapterKindOf`. The core also throws and checks the `ZelkovaError` of the kit. So the core and each adapter must share one copy of the kit. Each adapter package therefore lists the kit as a peer dependency, and the core lists it as a dependency.
 
@@ -154,7 +154,7 @@ The same entry point exports `fakeSecretStore()`. It keeps a map from reference 
 
 ## Conclusion
 
-The kit puts the chat client code and the adapter contracts in one place, without the core. An adapter author writes only the platform side, and `fakeZelkova` tests it without an instance.
+The kit puts the chat client code and the adapter contracts in one place, without the core. An adapter author writes only the platform side, and `fakeZelkova` tests it without an [instance](../../terms/instance/README.md).
 
 ## Reading Guide
 

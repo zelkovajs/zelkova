@@ -38,13 +38,13 @@ flowchart TB
 
 ## Abstract
 
-The HTTP API adapter is a database adapter that sends named, reviewed requests to one REST API. A data context reads the API as it reads a database through the PostgreSQL adapter. The adapter is a separate package.
+The HTTP API adapter is a [database adapter](../../../terms/adapter/database-adapter/README.md) that sends named, reviewed requests to one REST API. A [data context](../../../terms/data-context/README.md) reads the API as it reads a database through the PostgreSQL adapter. The [adapter](../../../terms/adapter/README.md) is a separate package.
 
 ## Introduction
 
 Many systems of an organization have a REST API and no database that Zelkova can read. Before this adapter, each application wrote its own HTTP adapter. The first user reads web analytics data for a dashboard.
 
-A workflow must not send a request of its own, and it must not reach a different host. So the adapter lists each request at startup, and it keeps each URL below one fixed base URL.
+A [workflow](../../../terms/workflow/README.md) must not send a request of its own, and it must not reach a different host. So the adapter lists each request at startup, and it keeps each URL below one fixed base URL.
 
 ## Related Work
 
@@ -71,7 +71,7 @@ Each operation has a method, a path template, an input schema, an optional outpu
 
 ### The startup checks
 
-The constructor checks each operation and reports every problem as invalid input. The instance then does not start.
+The constructor checks each operation and reports every problem as invalid input. The [instance](../../../terms/instance/README.md) then does not start.
 
 | Check | Problem |
 | --- | --- |
@@ -84,7 +84,7 @@ The constructor checks each operation and reports every problem as invalid input
 
 ### Fixed query values
 
-An operation can give fixed query fields, such as a project ID and a team ID. The adapter adds them to the query of each request. A caller cannot change them, because an input field with the same name is a startup error.
+An operation can give fixed query fields, such as a project ID and a team ID. The adapter adds them to the query of each request. A [caller](../../../terms/caller/README.md) cannot change them, because an input field with the same name is a startup error.
 
 ### The URL
 
@@ -165,7 +165,7 @@ A write operation sends the idempotency key of the call in a header, so the API 
 | 401 or 403 | source unavailable, with the reason "credential rejected" |
 | The token endpoint refuses the refresh token | source unavailable, with the reason "credential rejected" |
 | 404 | not found |
-| 408 | source unavailable, with the reason "request timeout". The step retries it |
+| 408 | source unavailable, with the reason "request timeout". The [step](../../../terms/step/README.md) retries it |
 | The timeout | timeout. The step does not retry it |
 | 409 | conflict |
 | 429 | rate limited, with the retry delay when the API sends one |

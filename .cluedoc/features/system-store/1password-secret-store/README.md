@@ -34,11 +34,11 @@ flowchart LR
 
 ## Abstract
 
-The 1Password secret store is a secret store adapter in a separate package. It reads the value of each secret from a 1Password vault with a service account. It only reads. An administrator writes each value in 1Password.
+The 1Password secret store is a [secret store](../../../terms/adapter/secret-store/README.md) in a separate package. It reads the value of each secret from a 1Password vault with a service account. It only reads. An administrator writes each value in 1Password.
 
 ## Introduction
 
-With this adapter, Zelkova keeps no credential that an administrator sets. The system store keeps only the name and the reference of each secret. A production deployment selects this adapter with an environment variable, and gives the token of the service account in a second variable.
+With this [adapter](../../../terms/adapter/README.md), Zelkova keeps no credential that an administrator sets. The system store keeps only the name and the reference of each secret. A production deployment selects this adapter with an environment variable, and gives the token of the service account in a second variable.
 
 The trial of decision record 0009 chose the official SDK of 1Password with a service account. A Connect server needs added containers in each deployment, so the adapter does not use it.
 
@@ -46,7 +46,7 @@ The trial of decision record 0009 chose the official SDK of 1Password with a ser
 
 - [System store](../README.md) — the parent paper: it loads the adapter, keeps the values in memory and runs the checks.
 - [Database secret store](../database-secret-store/README.md) — the default store, which keeps each value in the database.
-- [Adapter kit](../../adapter-kit/README.md) — holds the contract of a secret store adapter, and the fake store of the tests of the core.
+- [Adapter kit](../../adapter-kit/README.md) — holds the contract of a secret store, and the fake store of the tests of the core.
 - [Core contracts](../../core-contracts/README.md) — the error codes that the adapter gives.
 
 ## Description
@@ -63,7 +63,7 @@ The adapter makes only two kinds of call. Both are reads.
 
 The revision is a text of the ID and the content version of each vault. A content version increases when an item in its vault changes. So a check with no change makes one call only.
 
-The adapter connects to nothing when the instance makes it. The first call signs in. The adapter then keeps the client for the life of the process.
+The adapter connects to nothing when the [instance](../../../terms/instance/README.md) makes it. The first call signs in. The adapter then keeps the client for the life of the process.
 
 ### The reference
 

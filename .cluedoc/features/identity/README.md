@@ -53,15 +53,15 @@ flowchart TB
 
 ## Abstract
 
-Identity keeps the accounts of the organization and turns a sign-in session, an OAuth access token or a chat service adapter credential into a caller. It is also the OAuth authorization server for MCP clients and service accounts. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns roles, suspends accounts, creates service accounts and registers chat service adapters through identity. Access management reads the roles of each account through identity.
+Identity keeps the [accounts](../../terms/account/README.md) of the organization and turns a sign-in session, an OAuth access token or a [chat service adapter](../../terms/adapter/chat-service-adapter/README.md) credential into a [caller](../../terms/caller/README.md). It is also the OAuth authorization server for MCP clients and service accounts. It creates the first owner, accepts an invitation, signs a person in, and limits failed sign-ins. It records a client grant for each consent, and a person can revoke it. An administrator invites people, assigns [roles](../../terms/role/README.md), suspends accounts, creates service accounts and registers chat service adapters through identity. Access management reads the roles of each account through identity.
 
 ## Introduction
 
-Each run in Zelkova acts as an account, so each request needs a caller. Identity answers one question for the web server: which active account sent this request? It also answers one question for access management: which roles does this account hold?
+Each [run](../../terms/run/README.md) in Zelkova acts as an account, so each request needs a caller. Identity answers one question for the web server: which active account sent this request? It also answers one question for access management: which roles does this account hold?
 
 Identity uses a sign-in library for passwords and sessions. Only one small internal port touches that library. A different library needs a new adapter at that port and no other change.
 
-Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the permissions that a person gives to a client at the consent.
+Zelkova has no public sign-up. A person gets an account only through an invitation. The first milestone builds the invitation of the first owner. The second milestone adds the administration of person accounts: invitations, application roles and suspension. The third milestone adds the OAuth authorization server: an MCP client gets an access token and a refresh token for a person. It also adds the client grants and the check of an access token on each request. A client grant holds the [permissions](../../terms/permission/README.md) that a person gives to a client at the consent.
 
 The fourth milestone adds the chat service adapter registrations: a chat adapter, such as a Slack bot, acts for a linked platform user. The same milestone adds the links of chat accounts: a six-digit code or a verified email. The same milestone also adds service accounts: a program, such as a CI job, gets an access token with OAuth client credentials. Issue #509 adds the link with the Slack sign-in from My account. Issue #520 adds Discord and a generic OpenID Connect provider. The fifth milestone adds the change of a system role. Issue #484 adds passkeys and two-factor sign-in with TOTP and backup codes. Issue #485 adds the rule that an owner or an administrator needs a second factor, and the reset of the factors.
 
@@ -275,7 +275,7 @@ flowchart TB
     used --> caller["caller: via grant with its scope, or via service-credentials"]
 ```
 
-- **Keys.** The check reads the public keys from the key table of the library, and keeps them in memory. A token with an unknown key ID reads the table again, at most once in 30 seconds of the Clock. Within that interval, an unknown key ID fails without a query, so random key IDs cannot flood the store. When the library writes a new key in this instance, the next unknown key ID reloads at once. A key from a different instance works after 30 seconds at the latest. An opaque token is not a JWT, so it fails.
+- **Keys.** The check reads the public keys from the key table of the library, and keeps them in memory. A token with an unknown key ID reads the table again, at most once in 30 seconds of the Clock. Within that interval, an unknown key ID fails without a query, so random key IDs cannot flood the store. When the library writes a new key in this [instance](../../terms/instance/README.md), the next unknown key ID reloads at once. A key from a different instance works after 30 seconds at the latest. An opaque token is not a JWT, so it fails.
 - **Clock.** The expiry check takes the time from the Clock of identity, so a test can move it.
 - **Two kinds of token.** A token of a client grant names the account in `sub` and the client in `azp`. A token of client credentials names the client in both. So the check reads a service credential when the two are equal, and a grant otherwise.
 - **Grant or credential.** Each request reads the grant or the credential, so a revoke applies at once. The caller gets the grant scope only when the scope is not "all".
@@ -338,7 +338,7 @@ sequenceDiagram
 
 ### Chat service adapter registrations
 
-A chat service adapter, such as a Slack bot, brings the messages of a chat platform to Zelkova. An administrator with `zelkova:adapters` registers each adapter in a session. The registration returns a credential once: `zka_` and 32 random bytes in base64url. Identity stores only the SHA-256 of the credential.
+A chat service adapter, such as a Slack bot, brings the messages of a chat platform to Zelkova. An administrator with `zelkova:adapters` registers each [adapter](../../terms/adapter/README.md) in a session. The registration returns a credential once: `zka_` and 32 random bytes in base64url. Identity stores only the SHA-256 of the credential.
 
 | Method | Change |
 | --- | --- |

@@ -33,11 +33,11 @@ flowchart LR
 
 ## Abstract
 
-Access management decides what each caller may do. It turns the roles of an account into effective permissions, and it refuses a caller that lacks a permission. It also tells if a caller may answer a wait. It also holds each outbound adapter, and it gives an operation only the adapters that its data context declares.
+Access management decides what each [caller](../../terms/caller/README.md) may do. It turns the [roles](../../terms/role/README.md) of an [account](../../terms/account/README.md) into effective [permissions](../../terms/permission/README.md), and it refuses a caller that lacks a permission. It also tells if a caller may answer a [wait](../../terms/wait/README.md). It also holds each outbound adapter, and it gives an [operation](../../terms/operation/README.md) only the [adapters](../../terms/adapter/README.md) that its [data context](../../terms/data-context/README.md) declares.
 
 ## Introduction
 
-In Zelkova, the server is the only part with authority over data. A workflow or a model reaches data only through a declared operation, and access management stands in front of each operation. So one part of the core makes each permission decision, and it logs each denial.
+In Zelkova, the server is the only part with authority over data. A [workflow](../../terms/workflow/README.md) or a model reaches data only through a declared operation, and access management stands in front of each operation. So one part of the core makes each permission decision, and it logs each denial.
 
 The roles file of the application defines the application roles. Identity stores which roles each account holds. Access management joins the two.
 
@@ -49,7 +49,7 @@ The roles file of the application defines the application roles. Identity stores
 - [Logger](../logger/README.md) — records each denial as an access denial entry.
 - [System store](../system-store/README.md) — keeps the connection credentials of the adapters.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — defines the operations, the data clients and the adapters that access management checks and opens.
-- [Workflow runs](../workflow-runs/README.md) — checks the permissions of a workflow before it admits a run.
+- [Workflow runs](../workflow-runs/README.md) — checks the permissions of a workflow before it admits a [run](../../terms/run/README.md).
 - [Web server](../web-server/README.md) — opens one permission scope for each request.
 - [Browser connections](../browser-connections/README.md) — checks the permission of the connection for the caller of the current operation before each browser operation.
 
@@ -71,10 +71,10 @@ An admin gets the administrative permissions for accounts, roles, schedules, ada
 Access management checks the roles file at startup. It reports each problem that it finds, not only the first.
 
 1. Each role name is valid and is not a system role name. Each grant is a valid permission outside the administrative namespace.
-2. Each granted permission has a declaration in a workflow, tool, operation or model. This check finds typos. A workflow declares the permissions to start it, and the answer permissions that only its waits use.
+2. Each granted permission has a declaration in a workflow, [tool](../../terms/tool/README.md), operation or model. This check finds typos. A workflow declares the permissions to start it, and the answer permissions that only its waits use.
 3. At least one role grants each declared permission. A model permission without a role is only a warning.
 4. If an account holds a role that the roles file does not define, access management logs a warning and ignores the role.
-5. Each adapter reads its credential and opens. If this step fails, the adapter is unavailable, but the instance still starts.
+5. Each adapter reads its credential and opens. If this step fails, the adapter is unavailable, but the [instance](../../terms/instance/README.md) still starts.
 
 Startup waits at most 5 seconds for the opens of step 5. A host that gives no answer can hold an open until its connection timeout, for example 30 seconds for PostgreSQL. An adapter whose open has not ended after 5 seconds is unavailable until the open ends. Startup continues, so the server listens without that wait.
 
@@ -135,7 +135,7 @@ The credentials stay inside access management. They leave only as the argument t
 
 ### A change of a credential
 
-Each adapter sits in a credential swap from the system store. When the secret store reports a changed value of a `connection.*` secret, access management opens a fresh adapter with the new value. A secret that gets its first value opens its adapter the same way, so the adapter becomes available with no restart.
+Each adapter sits in a credential swap from the system store. When the [secret store](../../terms/adapter/secret-store/README.md) reports a changed value of a `connection.*` secret, access management opens a fresh adapter with the new value. A secret that gets its first value opens its adapter the same way, so the adapter becomes available with no restart.
 
 ```mermaid
 sequenceDiagram
@@ -161,11 +161,11 @@ A wait has an answer rule. The rule tells who may answer the wait. `mayAnswer` c
 | the starter | the starter of the run, while the account is active |
 | a permission | each caller that holds the permission |
 | a permission that excludes the starter | each caller that holds the permission, except the starter |
-| an account (milestone 7) | that account, while it is active. The re-login wait of a browser connection uses it for the owner. |
+| an account (milestone 7) | that account, while it is active. The re-login wait of a [browser connection](../../terms/browser-connection/README.md) uses it for the owner. |
 
 The permission "all runs" lets an administrator read and cancel each run. It does not let an administrator answer a wait for a different person.
 
-A rule can also require a person. Then the caller must be a person account that came through a session or a chat service adapter. A client grant, a service credential or a schedule cannot answer, because a model can act through a client grant. So a model cannot approve the action call that it made itself.
+A rule can also require a person. Then the caller must be a person account that came through a session or a [chat service adapter](../../terms/adapter/chat-service-adapter/README.md). A client grant, a service credential or a schedule cannot answer, because a model can act through a client grant. So a model cannot approve the action call that it made itself.
 
 Access management defines the type of the rule, `AnswerRule`. The runtime imports it from access management for its waits and approvals, and exports it again. The runtime does not call `mayAnswer` yet.
 

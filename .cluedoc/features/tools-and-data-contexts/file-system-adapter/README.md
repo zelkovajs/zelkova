@@ -31,18 +31,18 @@ flowchart TB
 
 ## Abstract
 
-The file system adapter is a storage adapter that keeps files in one directory of the local file system, the mount. It serves a NAS mount and local development. It is part of `@zelkovajs/core`, because it has no third-party dependency.
+The file system adapter is a [storage adapter](../../../terms/adapter/storage-adapter/README.md) that keeps files in one directory of the local file system, the mount. It serves a NAS mount and local development. It is part of `@zelkovajs/core`, because it has no third-party dependency.
 
 ## Introduction
 
-An organization often keeps its documents on a network drive that the server mounts. A file context needs those files, but a path must not reach a file outside the mount. A symbolic link in the mount can point anywhere, so a check of the path text is not sufficient. The adapter therefore checks the real path after the links resolve.
+An organization often keeps its documents on a network drive that the server mounts. A [file context](../../../terms/data-context/file-context/README.md) needs those files, but a path must not reach a file outside the mount. A symbolic link in the mount can point anywhere, so a check of the path text is not sufficient. The [adapter](../../../terms/adapter/README.md) therefore checks the real path after the links resolve.
 
 A reader must also not see a half-written file. So the adapter writes each file in full before the file gets its name.
 
 ## Related Work
 
 - [Tools and data contexts](../README.md) — the parent paper: the file contexts and the file clients that call this adapter.
-- [PostgreSQL adapter](../postgresql-adapter/README.md) — the sibling paper: a database adapter with the same lifecycle.
+- [PostgreSQL adapter](../postgresql-adapter/README.md) — the sibling paper: a [database adapter](../../../terms/adapter/database-adapter/README.md) with the same lifecycle.
 - [Google Drive adapter](../google-drive-adapter/README.md) — the sibling paper: a storage adapter for a Google shared drive or My Drive.
 - [Testing module](../../testing-module/README.md) — the storage conformance suite that the adapter passes.
 - [Core contracts](../../core-contracts/README.md) — the error codes that the adapter returns.
@@ -51,7 +51,7 @@ A reader must also not see a half-written file. So the adapter writes each file 
 
 ### The configuration
 
-The configuration has one value, `mount`: an absolute directory. A relative or empty value stops the adapter at construction, with invalid input. The adapter needs no credential. The open step does not check the mount, so the instance starts when the NAS is down.
+The configuration has one value, `mount`: an absolute directory. A relative or empty value stops the adapter at construction, with invalid input. The adapter needs no credential. The open step does not check the mount, so the [instance](../../../terms/instance/README.md) starts when the NAS is down.
 
 ### The mount check
 

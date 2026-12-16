@@ -37,25 +37,25 @@ flowchart TB
 
 ## Abstract
 
-The console is the web client of Zelkova. A person signs in, starts a workflow from a form, and follows the run to its result. The console holds no data and makes no decisions. It calls only the public API and the sign-in paths.
+The console is the web client of Zelkova. A person signs in, starts a [workflow](../../terms/workflow/README.md) from a form, and follows the [run](../../terms/run/README.md) to its result. The console holds no data and makes no decisions. It calls only the public API and the sign-in paths.
 
 ## Introduction
 
 The first milestone needs one person to start a workflow and read its result without a script. The console gives that path in a browser. It is a single-page app that the web server serves as static files.
 
-The console can do nothing that a script with the same session cannot do. The API checks each permission. The console only hides what the person cannot use.
+The console can do nothing that a script with the same session cannot do. The API checks each [permission](../../terms/permission/README.md). The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the steps of a run. Then it describes the link page, My account and the logs of a run. It also describes People, Roles, Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs and Administrators. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the [steps](../../terms/step/README.md) of a run. Then it describes the link page, My account and the logs of a run. It also describes People, [Roles](../../terms/role/README.md), Schedules, Chat services, Adapters, Secrets, [Data contexts](../../terms/data-context/README.md), Models, Logs and Administrators. The other administration pages arrive in later milestones.
 
 ## Related Work
 
 - [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Web server](../web-server/README.md) — serves the console files with the security headers, and serves the API that the console calls.
-- [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, keeps the session, and owns the account administration of the People page.
+- [Identity](../identity/README.md) — serves the sign-in, invitation and sign-out paths, keeps the session, and owns the [account](../../terms/account/README.md) administration of the People page.
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
 - [Scheduler](../scheduler/README.md) — owns the schedules and the firings of the Schedules page.
 - [Logger](../logger/README.md) — gives the log entries of the Logs page and of the run page, and decides who sees their data.
-- [Browser connections](../browser-connections/README.md) — owns the connections, the sessions and the upload codes of the Connections page, and the rule of each re-login wait.
+- [Browser connections](../browser-connections/README.md) — owns the connections, the sessions and the upload codes of the Connections page, and the rule of each [re-login wait](../../terms/wait/README.md).
 
 ## Description
 
@@ -69,7 +69,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/enroll` | an owner or an administrator with no second factor adds a passkey or TOTP. The last request starts the session, and with a signed OAuth query it continues the authorization | `GET /auth/passkey/generate-register-options?context=enroll`, `POST /auth/passkey/verify-registration`, `POST /auth/enroll/totp`, `POST /auth/enroll/totp/verify` |
 | `/` | the landing page: the console, then each link of `console.links`. With no link, `/` redirects to `/home` | `GET /v1/me` |
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
-| `/inbox` | the runs that wait for an answer from the person, and the `expired` browser connections that the person must log in to | `GET /v1/runs?waiting=mine`, `GET /v1/browser-connections`, `GET /v1/admin/accounts?status=suspended` |
+| `/inbox` | the runs that wait for an answer from the person, and the `expired` [browser connections](../../terms/browser-connection/README.md) that the person must log in to | `GET /v1/runs?waiting=mine`, `GET /v1/browser-connections`, `GET /v1/admin/accounts?status=suspended` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
 | `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page. For `zelkova:runs-all`, the field "Show" also gives "All runs" and each account, with the columns Account and Trigger (#708) | `GET /v1/runs`, `GET /v1/runs?all=true`, `GET /v1/runs?account=<id>`, `GET /v1/admin/accounts` |
@@ -83,13 +83,13 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the list of the blocks of the link by email | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
 | `/admin/roles` | Roles: each role of the roles file with its permissions and the accounts that hold it. Read only | `GET /v1/admin/roles` |
 | `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
-| `/admin/chat-services` | Chat services: the chat service adapter registrations with add, rotate and revoke | `/v1/admin/adapters` |
-| `/admin/adapters` | Adapters: the data and storage connections, a link from each browser adapter to its connection, and a link to the Models page | `GET /v1/admin/connections`, `GET /v1/browser-connections` |
-| `/admin/secrets` | Secrets: the secret store and the master key provider, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets`, `/v1/admin/system` |
-| `/admin/contexts` | Data contexts: each context with its model restriction, adapters and operations, and each tool. Read only | `GET /v1/admin/contexts` |
+| `/admin/chat-services` | Chat services: the [chat service adapter](../../terms/adapter/chat-service-adapter/README.md) registrations with add, rotate and revoke | `/v1/admin/adapters` |
+| `/admin/adapters` | Adapters: the data and storage connections, a link from each [browser adapter](../../terms/adapter/database-adapter/browser-adapter/README.md) to its connection, and a link to the Models page | `GET /v1/admin/connections`, `GET /v1/browser-connections` |
+| `/admin/secrets` | Secrets: the [secret store](../../terms/adapter/secret-store/README.md) and the [master key](../../terms/master-key/README.md) provider, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets`, `/v1/admin/system` |
+| `/admin/contexts` | Data contexts: each context with its model restriction, adapters and [operations](../../terms/operation/README.md), and each [tool](../../terms/tool/README.md). Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
 | `/admin/logs` | the log entries, newest first, with filters | `GET /v1/admin/logs` |
-| `/admin/system` | System: the master key provider, the last migration, the run counts and each instance with its state and logger health. Read only | `GET /v1/admin/system` |
+| `/admin/system` | System: the master key provider, the last migration, the run counts and each [instance](../../terms/instance/README.md) with its state and logger health. Read only | `GET /v1/admin/system` |
 | `/owner/admins` | Administrators: each person with the system role and the second factor, and the change of the role after a confirmation | `GET /v1/admin/accounts?kind=person`, `PUT /v1/admin/accounts/<id>/system-role` |
 
 Each page after sign-in first reads `GET /v1/me`. Each string on a page comes from one message catalog in English.
@@ -343,7 +343,7 @@ The sidebar shows System to each person with a `zelkova:` permission, after Logs
 - The route reads `store.info()` and `runs.stats()`. `runs.stats()` needs `zelkova:runs-all`. Without it, the route gives `stats: null` and writes no `access.denied` entry. The page then shows only the section System store and a note that names the permission.
 - `runs.stats()` lives in `runtime/stats.ts`. It counts the runs by status and reads each row of `instances`. An instance with a `stopped_at` has the state `stopped`. An instance has the state `lost` when its `last_seen_at` is older than `runtime.instanceTimeout`. The check uses the time of the database, as the sweeper does.
 - The `logger` column holds the logger `health()` of the last heartbeat. `LoggerHealth` moved to the core contracts, so the console imports it. The logger exports it again.
-- The body never holds a key, a key reference or a data key.
+- The body never holds a key, a key reference or a [data key](../../terms/data-key/README.md).
 
 ### The Administrators page
 
@@ -688,7 +688,7 @@ sequenceDiagram
  draft   | Failed    | 1        | 10:03   | 10:03    | non_retryable
 ```
 
-- The page reads `GET /v1/runs/<id>/steps`. The server gives the steps only to the starter and to an administrator with `zelkova:runs-all` in a session. Each other caller gets a `404`.
+- The page reads `GET /v1/runs/<id>/steps`. The server gives the steps only to the starter and to an administrator with `zelkova:runs-all` in a session. Each other [caller](../../terms/caller/README.md) gets a `404`.
 - The page uses that `404` as its sign: a person who may only answer the wait sees no Steps section and no Cancel button. The cancel endpoint has the same rule, so the API still refuses the cancel of such a person.
 - The steps refresh at once when the status of the run changes. While the run is unfinished, they also refresh at the list interval, because a retry does not change the status.
 - A result shows as text or as formatted JSON. A failed or retrying step shows the error code of its last attempt.

@@ -27,7 +27,7 @@ flowchart TB
         ret["Retention job"]
     end
     mk["Master key provider"]
-    ssa["Secret store adapter"]
+    ssa["Secret store"]
     pg[("PostgreSQL")]
 
     modules --> db
@@ -49,7 +49,7 @@ flowchart TB
 
 ## Abstract
 
-The system store keeps all the state of one Zelkova deployment in PostgreSQL. It applies the schema migrations of each part and encrypts sensitive values. It reads the secrets through a secret store adapter. The default adapter keeps each secret value encrypted in the database, and a store outside Zelkova can hold the values instead. A master key, which stays outside the database, protects each data key.
+The system store keeps all the state of one Zelkova deployment in PostgreSQL. It applies the schema migrations of each part and encrypts sensitive values. It reads the secrets through a [secret store](../../terms/adapter/secret-store/README.md). The default adapter keeps each secret value encrypted in the database, and a store outside Zelkova can hold the values instead. A [master key](../../terms/master-key/README.md), which stays outside the database, protects each [data key](../../terms/data-key/README.md).
 
 ## Introduction
 
@@ -62,8 +62,8 @@ Each part of the core owns its own tables. The store does not know these tables.
 - [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — the error codes and the clock that the store uses.
 - [Adapter kit](../adapter-kit/README.md) — the contract of a key provider, and the fake provider of the tests.
-- [Database secret store](database-secret-store/README.md) — the child paper: the default secret store adapter, which keeps each value encrypted in the database.
-- [1Password secret store](1password-secret-store/README.md) — the child paper: the secret store adapter that reads each value from 1Password.
+- [Database secret store](database-secret-store/README.md) — the child paper: the default secret store, which keeps each value encrypted in the database.
+- [1Password secret store](1password-secret-store/README.md) — the child paper: the secret store that reads each value from 1Password.
 - [Logger](../logger/README.md) — writes the administrative entries of each secret change, and uses the store encryption.
 - [Identity](../identity/README.md) — keeps its sign-in secret as an internal key.
 - [Workflow runs](../workflow-runs/README.md) — keeps the HMAC key of its idempotency keys as an internal key.
@@ -99,7 +99,7 @@ sequenceDiagram
 
 A second migrate command tries the lock once a second, between statements. So it keeps no transaction open while it waits. `CREATE INDEX CONCURRENTLY` in the upgrade hook of DBOS waits for each open transaction, so a wait inside a statement causes a deadlock. The command prints one line when it starts to wait.
 
-If a migration fails, the earlier migrations stay applied. A second run continues from the failure. An instance never applies migrations itself. If the code has a migration that the database lacks, the instance refuses to start.
+If a migration fails, the earlier migrations stay applied. A second run continues from the failure. An [instance](../../terms/instance/README.md) never applies migrations itself. If the code has a migration that the database lacks, the instance refuses to start.
 
 During a rolling restart, old instances run on the new schema. So a migration stays compatible with the previous release. The test `packages/core/test/store/migration-compat.test.ts` checks each migration of each part. It allows only a new table, an index, a dropped `not null` and a change of data. It also allows an added column with no constraint, or with `not null` and a default. A unique index goes only on a table of the same migration. The test refuses each code migration, because it cannot read the code. An allow-list in the test names each safe refused migration, with a reason.
 
@@ -178,7 +178,7 @@ flowchart TB
 - The update retires the old row only while it is active and this master key wraps it. So two instances make one key, and an instance with an old master key after a rewrap makes none.
 - The `keys.rotate` admin entry commits with the new key. It holds the two key IDs and the master key provider and reference. The actor is `MIGRATE_ACTOR`.
 - Without an attached logger, the rotation waits.
-- A blob of a key that is not in memory makes the keyring load and unwrap that key. If the key service fails, the read fails with `source_unavailable` and `details.source = 'key-service'`, so the step retries.
+- A blob of a key that is not in memory makes the keyring load and unwrap that key. If the key service fails, the read fails with `source_unavailable` and `details.source = 'key-service'`, so the [step](../../terms/step/README.md) retries.
 - Any failure of a check writes a `warn` line. The instance encrypts with the key that it has and tries again after a minute.
 - The store of `zelkova migrate` starts no check, and `close()` stops the checks.
 
@@ -189,10 +189,10 @@ The store encrypts only the columns with a name that ends in `_enc`. Each part o
 | Part | Encrypted columns | Examples of plain columns |
 | --- | --- | --- |
 | Internal keys | `internal_keys.key_enc` | the name |
-| Secret references | none | the name, the kind, the reference, the account of the last change |
+| Secret references | none | the name, the kind, the reference, the [account](../../terms/account/README.md) of the last change |
 | Runtime | `runs.input_enc`, `runs.result_enc`, `runs.error_message_enc`, and the question and the answers of `run_waits` | `runs.workflow`, `runs.status`, `runs.caller_account_id`, the error code, the timestamps |
-| Logger | `logs.data_enc` | the kind, the name, the run, the account, the outcome, `meta`, `usage` |
-| Scheduler | `schedules.input_enc` | the name, the workflow, the cron rule, the account of the runs |
+| Logger | `logs.data_enc` | the kind, the name, the [run](../../terms/run/README.md), the account, the outcome, `meta`, `usage` |
+| Scheduler | `schedules.input_enc` | the name, the [workflow](../../terms/workflow/README.md), the cron rule, the account of the runs |
 | Chat session manager | `chat_sessions.input_enc`, `chat_sessions.messages_enc`, `chat_outbox.item_enc` | the thread, the account, the state |
 | Identity, LLM provider | none | the names and emails of the accounts, the model use and its cost |
 
@@ -275,19 +275,19 @@ The new internal keys end each session, so each person signs in again. Each TOTP
 
 ### Secrets
 
-The store keeps the name, the kind and the reference of each secret. A secret has one of three kinds: connection, model and adapter. A secret store adapter holds each value. The store reads the values through the adapter, and it keeps them in memory.
+The store keeps the name, the kind and the reference of each secret. A secret has one of three kinds: connection, model and adapter. A secret store holds each value. The store reads the values through the [adapter](../../terms/adapter/README.md), and it keeps them in memory.
 
 ```mermaid
 flowchart LR
     admin["Administrator"] -->|"name, kind, reference"| refs[("Secret references")]
     refs --> reader["Serial reader"]
-    reader -->|"read references"| ext["Secret store adapter"]
+    reader -->|"read references"| ext["Secret store"]
     ext -->|"values"| mem["Values in memory, with a digest"]
     mem -->|"value"| part["Part that uses the secret"]
     mem -->|"changed names"| listeners["Change listeners"]
 ```
 
-- An environment variable selects the secret store adapter of an instance. An instance uses one adapter. Without the variable, an instance uses the `database` adapter, also in production. The development command keeps the `env` adapter, and a test instance keeps a fake adapter.
+- An environment variable selects the secret store of an instance. An instance uses one adapter. Without the variable, an instance uses the `database` adapter, also in production. The development command keeps the `env` adapter, and a test instance keeps a fake adapter.
 - The `database` adapter keeps each value encrypted in the database. An administrator writes each value through Zelkova. The [Database secret store](database-secret-store/README.md) paper states it.
 - The `env` adapter reads environment variables, and it is for development and tests only. An instance refuses it in production.
 - The `1password` adapter comes from a separate package. The instance loads that package from the project. The [1Password secret store](1password-secret-store/README.md) paper states it.
@@ -312,7 +312,7 @@ The store reads the references again at four events:
 - If a read fails as a whole, the old values stay in use. The store forgets the last revision, so the next check reads again.
 - If one reference fails, only that secret keeps its old value. The list of secrets shows the code and the time of the last read of each secret.
 - Each change writes an admin log entry with the name, the kind and the reference. No entry holds a value.
-- The list of secrets also shows the ID and the status of the secret store adapter.
+- The list of secrets also shows the ID and the status of the secret store.
 
 ### Internal keys
 
@@ -352,7 +352,7 @@ The health check reports four facts:
 - the database answers;
 - the key service answers;
 - the listener of the secret notifications has its connection;
-- the state of the secret store adapter.
+- the state of the secret store.
 
 The state of the secret store does not change the result of the check. The store probes the key service with `check()` at most once in 60 seconds, because each probe is a billed call.
 
@@ -360,7 +360,7 @@ After 60 seconds, a health check starts the next probe and gives the last result
 
 ### Credential swap
 
-The store also gives a credential swap. A swap holds one instance that a secret opens, for example a model adapter. When the secret changes, the swap opens a fresh instance with the new value. Later calls get the fresh instance. Each running call finishes on the old instance. The old instance closes after its last call, or after a drain timeout.
+The store also gives a credential swap. A swap holds one instance that a secret opens, for example a [model adapter](../../terms/adapter/model-adapter/README.md). When the secret changes, the swap opens a fresh instance with the new value. Later calls get the fresh instance. Each running call finishes on the old instance. The old instance closes after its last call, or after a drain timeout.
 
 If the new value does not read, or the fresh instance does not open, the old instance stays in use. Access management can use the same swap for the data adapters.
 

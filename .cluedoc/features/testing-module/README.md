@@ -50,26 +50,26 @@ flowchart LR
 
 ## Abstract
 
-The testing module starts a real Zelkova application inside a test. It replaces only the edges: the data contexts, the models, the clock and the caller. So a test shows the same steps, retries and permission checks as production. A second tool, the test instance, starts the application of a project behind a real web server, for a test through HTTP.
+The testing module starts a real Zelkova application inside a test. It replaces only the edges: the [data contexts](../../terms/data-context/README.md), the models, the clock and the [caller](../../terms/caller/README.md). So a test shows the same steps, retries and [permission](../../terms/permission/README.md) checks as production. A second tool, the test instance, starts the application of a project behind a real web server, for a test through HTTP.
 
 ## Introduction
 
-A workflow test must not need a database server or a model vendor. It must also be deterministic, so a test must control time and the order of events. The testing module gives each test its own embedded PostgreSQL with every migration, and its own test clock.
+A [workflow](../../terms/workflow/README.md) test must not need a database server or a model vendor. It must also be deterministic, so a test must control time and the order of events. The testing module gives each test its own embedded PostgreSQL with every migration, and its own test clock.
 
-A decision record states that the durable engine does not run on the embedded database. So the runs execute on the in-memory engine of the runtime. The tables of Zelkova still use the embedded database.
+A decision record states that the durable engine does not run on the embedded database. So the [runs](../../terms/run/README.md) execute on the in-memory engine of the runtime. The tables of Zelkova still use the embedded database.
 
 ## Related Work
 
 - [Application and command line](../application/README.md) — the testing module starts the application with the same startup steps as production.
-- [Workflow runs](../workflow-runs/README.md) — the in-memory engine and the step rules that a test exercises.
-- [Access management](../access-management/README.md) — the test caller gets real roles, and the real checks apply.
-- [Tools and data contexts](../tools-and-data-contexts/README.md) — a fake context goes through the real operation proxy.
-- [LLM provider](../llm-provider/README.md) — a scripted model takes the place of a model adapter.
-- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module. The storage suite is in [Tools and data contexts](../tools-and-data-contexts/README.md). The example `examples/custom-adapter` runs all three suites against adapters that a user writes, and the site guide "Write an adapter" shows it.
+- [Workflow runs](../workflow-runs/README.md) — the in-memory engine and the [step](../../terms/step/README.md) rules that a test exercises.
+- [Access management](../access-management/README.md) — the test caller gets real [roles](../../terms/role/README.md), and the real checks apply.
+- [Tools and data contexts](../tools-and-data-contexts/README.md) — a fake context goes through the real [operation](../../terms/operation/README.md) proxy.
+- [LLM provider](../llm-provider/README.md) — a scripted model takes the place of a [model adapter](../../terms/adapter/model-adapter/README.md).
+- [Model adapter conformance](../llm-provider/model-adapter-conformance/README.md) — the conformance suites also live in the testing module. The storage suite is in [Tools and data contexts](../tools-and-data-contexts/README.md). The example `examples/custom-adapter` runs all three suites against adapters that a user writes, and the site guide "Write an [adapter](../../terms/adapter/README.md)" shows it.
 - [Console](../console/README.md) — the browser test of the example console starts a test instance.
 - [Web server](../web-server/README.md) — the test instance serves the console and the API through it.
 - [Identity](../identity/README.md) — the test instance gives the OAuth server an in-process transport for Client ID Metadata Documents.
-- [Browser adapter](../browser-connections/browser-adapter/README.md) — the test instance runs a browser adapter on a local worker against a fake site.
+- [Browser adapter](../browser-connections/browser-adapter/README.md) — the test instance runs a [browser adapter](../../terms/adapter/database-adapter/browser-adapter/README.md) on a local worker against a fake site.
 
 ## Description
 
@@ -77,12 +77,12 @@ A decision record states that the durable engine does not run on the embedded da
 
 The testing module does these steps for each new module:
 
-1. It makes an application module from the workflows, tools, contexts and models of the test.
+1. It makes an application module from the workflows, [tools](../../terms/tool/README.md), contexts and models of the test.
 2. It makes one role for each declared permission. The answer permissions of each workflow are declared permissions too. If the test gives roles, the real startup checks run on those roles first.
 3. It creates a new embedded PostgreSQL, and applies every migration.
 4. It starts the application with the test clock, the in-memory engine and no console.
 
-The configuration of the test takes the place of the configuration file. The testing module sets the instance limit to 100 runs, and the logger writes each entry at once.
+The configuration of the test takes the place of the configuration file. The testing module sets the [instance](../../terms/instance/README.md) limit to 100 runs, and the logger writes each entry at once.
 
 The embedded PostgreSQL has one session, so an advisory lock does not block a second client. The PGlite connection gives each pool client its own session for `pg_try_advisory_lock` only. So the lock on the instance ID works in a test, and two applications on one database can show the refusal. A test can also end the session of a lock, as the database does after a network cut. The test then shows how the instance finds the loss. The check of the lock uses the system clock, not the test clock, because the drive of the runs must not wait for it.
 
@@ -100,7 +100,7 @@ flowchart TD
     q -- "no" --> r["Read each run record again"] --> e["Return to the test"]
 ```
 
-In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout, a run timeout or a wait timeout fires only when the test advances the clock. A run at a wait sets a timer of the test clock, not a sleep, so the drive does not move the clock past the wait. The jitter of each backoff is zero, so a test knows each delay.
+In milestone 1, each sleep inside a run is a retry backoff. So the drive moves the clock past the backoff without a request from the test. A step timeout, a run timeout or a [wait](../../terms/wait/README.md) timeout fires only when the test advances the clock. A run at a wait sets a timer of the test clock, not a sleep. So the drive does not move the clock past the wait. The jitter of each backoff is zero, so a test knows each delay.
 
 A step can wait on a promise outside Zelkova, for example a real network call. Such a step never sleeps and never ends, so the drive has a limit of real time with no progress. The default limit is two seconds, and the test can change it. Each start, attempt and end of a step is progress, and so is each change of an execution. When the limit passes, the action of the test fails. The error names each run that made no progress and its current step.
 
@@ -110,12 +110,12 @@ The engine abandons a run only at its next step. Workflow code that waits outsid
 
 ### Test callers
 
-A test caller becomes a real account. The account gets the roles of its permissions, so it holds exactly those permissions. The caller can arrive through a session, a client grant, a chat adapter or service credentials. A caller name that the test gives again acts as the same account.
+A test caller becomes a real [account](../../terms/account/README.md). The account gets the roles of its permissions, so it holds exactly those permissions. The caller can arrive through a session, a client grant, a chat adapter or service credentials. A caller name that the test gives again acts as the same account.
 
 ### Fakes and scripted models
 
 - A fake context has the name, the schemas, the permissions and the effects of the real context. Only the bodies come from the test. An operation without a body fails as internal, and the error names the operation.
-- A fake file context is a real file context with one route to an in-memory storage adapter. The key of the contexts option gives its name, and the adapter takes the name "fake-files-" plus that name. So the path checks, the permissions and the effects apply. The test reads and writes its files directly, with no check.
+- A fake [file context](../../terms/data-context/file-context/README.md) is a real file context with one route to an in-memory [storage adapter](../../terms/adapter/storage-adapter/README.md). The key of the contexts option gives its name, and the adapter takes the name "fake-files-" plus that name. So the path checks, the permissions and the effects apply. The test reads and writes its files directly, with no check.
 - A body that fails a given number of times throws a Zelkova error. So the retry rules of the error code apply.
 - A scripted model returns its turns in order, with zero tokens. A call after the last turn fails as internal, and the error names the step.
 - The testing module and the test instance allow each registered model, as `zelkova dev` does. The permission `model:<name>` still applies to the caller.
@@ -194,7 +194,7 @@ A different process can take the free port before step 4. Then the web server st
 
 The runs execute in the background on the in-memory engine, with the system clock. So a console sees each run as on a deployed instance. The environment of the instance holds only the variables that the test gives. The test invites the first person through the identity module of the started application.
 
-The master key is an `env` key with a new random value. A test can give a different key provider instead, for example the `gcp-kms` provider on a fake KMS. The milestone 5 scenario test of the example does that.
+The [master key](../../terms/master-key/README.md) is an `env` key with a new random value. A test can give a different key provider instead, for example the `gcp-kms` provider on a fake KMS. The milestone 5 scenario test of the example does that.
 
 ### OAuth clients of the test instance
 

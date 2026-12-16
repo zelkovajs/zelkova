@@ -39,13 +39,13 @@ flowchart LR
 
 ## Abstract
 
-The runtime runs the workflows of the application. The router admits each request and returns a run ID at once. A durable engine then executes the workflow as named steps, and it saves each step result. The run service lets the caller read the run and its result, answer the question of a waiting run, and cancel the run.
+The runtime runs the [workflows](../../terms/workflow/README.md) of the application. The router admits each request and returns a [run](../../terms/run/README.md) ID at once. A durable engine then executes the workflow as named [steps](../../terms/step/README.md), and it saves each step result. The run service lets the [caller](../../terms/caller/README.md) read the run and its result, answer the question of a waiting run, and cancel the run.
 
 ## Introduction
 
-An agent run can take minutes and many steps, and an instance can stop in the middle of one. So a run must continue after a restart, and a finished step must not run again. The runtime gives each workflow this durability through an engine, DBOS Transact. Each run has one record in the system store, and the record shows its status to each caller.
+An agent run can take minutes and many steps, and an [instance](../../terms/instance/README.md) can stop in the middle of one. So a run must continue after a restart, and a finished step must not run again. The runtime gives each workflow this durability through an engine, DBOS Transact. Each run has one record in the system store, and the record shows its status to each caller.
 
-A workflow is a class with a name, a description, a version, an input schema and the permissions that a caller needs to start it. It also lists its answer permissions: each permission that a wait names as the rule of who may answer. Its code calls named steps. A step can call a tool. The code can also open a wait: the run asks a person a question and continues with the answer.
+A workflow is a class with a name, a description, a version, an input schema and the [permissions](../../terms/permission/README.md) that a caller needs to start it. It also lists its answer permissions: each permission that a [wait](../../terms/wait/README.md) names as the rule of who may answer. Its code calls named steps. A step can call a [tool](../../terms/tool/README.md). The code can also open a wait: the run asks a person a question and continues with the answer.
 
 ## Related Work
 
@@ -72,7 +72,7 @@ The router admits a request in five checks.
 1. The workflow exists in the code of this instance.
 2. The caller holds the permissions of the workflow.
 3. The input is JSON, has 1 MiB or less by default, and matches the input schema.
-4. The account started fewer than 60 runs in the last minute on this instance, by default.
+4. The [account](../../terms/account/README.md) started fewer than 60 runs in the last minute on this instance, by default.
 5. If the request has an idempotency key, no other run of the account holds the key with a different workflow or input.
 
 If a check fails, the router refuses the request with the error code of that check. If all checks pass, the router writes the run record with the status "queued" and gives the run ID to the executor. The record keeps the parsed input, encrypted.
@@ -145,7 +145,7 @@ sequenceDiagram
 - **Non-retryable errors.** Workflow code can throw a non-retryable error to stop the retries of a step.
 - **Tools that must never repeat.** Before a `repeatSafe: false` tool runs, `RunHooks.markUnsafe` inserts a row for the run and the step into `run_unsafe_calls`. The row commits before the handler starts. A step that started such a tool does not retry, whatever its error, and the run fails with "non_retryable". If the row exists already, an earlier attempt started the tool. The tool does not run again, and the run fails with "non_retryable" and the step name.
 - **Metrics.** Each retry adds 1 to the step retry metric of the workflow. Each finished run adds 1 to the metric of its outcome. A replay does not count a retry again, because the count happens inside the saved attempt.
-- **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it. The step retries a step timeout. It does not retry a timeout from an adapter call, because that call already waited its full limit. An HTTP 408 reply is not a timeout. The server stopped the request early, so the HTTP API, Google Drive and model adapters map it to "source unavailable". The step retries it.
+- **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it. The step retries a step timeout. It does not retry a timeout from an [adapter](../../terms/adapter/README.md) call, because that call already waited its full limit. An HTTP 408 reply is not a timeout. The server stopped the request early, so the HTTP API, Google Drive and [model adapters](../../terms/adapter/model-adapter/README.md) map it to "source unavailable". The step retries it.
 - **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once, across all instances. On each instance, the queue of such a workflow takes the lower of the two limits. The engine refuses a limit per instance above the limit across instances (#678).
 - **Results.** A step result must be JSON and 4 MiB or less by default. The engine saves only ciphertext and safe metadata.
 
@@ -176,7 +176,7 @@ sequenceDiagram
     W->>C: the answer, parsed again with the zod schema
 ```
 
-- **Answer permission.** If a wait names a permission, the workflow must declare it as a start permission or as an answer permission. Otherwise the wait fails with "internal" and does not open. A role can grant only a declared permission, so the check keeps each wait answerable. The approval wait of a tool call does not have this check.
+- **Answer permission.** If a wait names a permission, the workflow must declare it as a start permission or as an answer permission. Otherwise the wait fails with "internal" and does not open. A [role](../../terms/role/README.md) can grant only a declared permission, so the check keeps each wait answerable. The approval wait of a tool call does not have this check.
 - **Place.** A waiting run stays `PENDING` in DBOS. It keeps its place in its queue and in the instance limit. So it counts toward `runtime.maxRunning` and toward the `concurrency` of its workflow.
 - **Message.** The message holds no answer. The run reads the answer from `run_waits.answer_enc`. A message that arrives before `recv` is not lost.
 - **Time.** One `recv` waits until the timeout of the wait. On DBOS, it waits one hour at most. Then the run reads its wait again.
@@ -191,7 +191,7 @@ sequenceDiagram
 
 ### Re-login waits
 
-A browser adapter fails its session check with "source_unavailable", the reason `credential_rejected` and the name of the connection. That failure does not use a retry of the step. The step loop opens a re-login wait outside the attempt, and runs the step again after the login.
+A [browser adapter](../../terms/adapter/database-adapter/browser-adapter/README.md) fails its session check with "source_unavailable", the reason `credential_rejected` and the name of the connection. That failure does not use a retry of the step. The step loop opens a re-login wait outside the attempt, and runs the step again after the login.
 
 ```mermaid
 sequenceDiagram
@@ -373,7 +373,7 @@ The run service gives these reads.
 | settle | the view after the run waits or finishes, or after a time limit. With a known status, the view after the status differs from it |
 | steps | the steps of the run, with their attempts, times and results |
 
-The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. If a lost data key encrypted the result or the error message, the view does not hold that value. The field `lost` names it, so one old run does not fail the run list (#683). A lost question of an open wait shows as an empty question, and `lost` names `wait.question`. The person can still answer the wait (#710). When a run ends, its record gets a purge time 30 days later by default.
+The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. If a lost [data key](../../terms/data-key/README.md) encrypted the result or the error message, the view does not hold that value. The field `lost` names it, so one old run does not fail the run list (#683). A lost question of an open wait shows as an empty question, and `lost` names `wait.question`. The person can still answer the wait (#710). When a run ends, its record gets a purge time 30 days later by default.
 
 **Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. A lost result does not fail the list: the step then has no result and has `lost: ['result']` (#710). It leaves out the steps of the wrapper, such as `$start`, `$finish` and the `$wait:` steps, and the engine's own sleeps and receives.
 

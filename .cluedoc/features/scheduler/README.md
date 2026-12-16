@@ -39,7 +39,7 @@ flowchart LR
 
 ## Abstract
 
-The scheduler starts workflows at set times. An administrator manages each schedule as a record through the web API. On each tick, every instance claims the due schedules and applies the policies for missed and overlapping runs. Then it submits one ordinary request to the router for each due time.
+The scheduler starts [workflows](../../terms/workflow/README.md) at set times. An administrator manages each schedule as a record through the web API. On each tick, every [instance](../../terms/instance/README.md) claims the due schedules and applies the policies for missed and overlapping runs. Then it submits one ordinary request to the router for each due time.
 
 ## Introduction
 
@@ -49,8 +49,8 @@ A project needs runs at fixed times, for example a report each night at 02:00 in
 
 - [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Workflow runs](../workflow-runs/README.md) — the router starts each scheduled run, with its checks.
-- [Identity](../identity/README.md) — the account of each run, and the event `account.suspended`.
-- [Access management](../access-management/README.md) — the permission checks of the administrator and of the account in `runAs`.
+- [Identity](../identity/README.md) — the [account](../../terms/account/README.md) of each [run](../../terms/run/README.md), and the event `account.suspended`.
+- [Access management](../access-management/README.md) — the [permission](../../terms/permission/README.md) checks of the administrator and of the account in `runAs`.
 - [System store](../system-store/README.md) — the encryption of the input, and the retention job.
 - [Web server](../web-server/README.md) — the routes of `/v1/admin/schedules`.
 - [Testing module](../testing-module/README.md) — `clock.advance` fires the ticks.
@@ -62,7 +62,7 @@ A project needs runs at fixed times, for example a report each night at 02:00 in
 
 A schedule names a workflow, its input, when it fires and the account in `runAs`. `when` is a cron expression of five fields in an IANA time zone, or one time `at`. A one-off schedule disables itself after its due time.
 
-The checks on save run in `check`. The workflow must exist, and the input must pass its schema. The cron expression and the time zone must parse. `runAs` must be an active account that may start the workflow now. A failed permission check gives `permission_denied`, and the message names the account. Each admin method needs `zelkova:schedules`. Each method that changes a schedule writes an `admin` log entry in its transaction. If a lost data key encrypted the input, the view of the schedule has no input, and the field `lost` names the input (#683). Then a change needs a new input, else it fails with `invalid_input`. The method `workflows` gives each workflow with its input schema for `GET /v1/admin/schedules/workflows`, also a workflow that the actor may not start.
+The checks on save run in `check`. The workflow must exist, and the input must pass its schema. The cron expression and the time zone must parse. `runAs` must be an active account that may start the workflow now. A failed permission check gives `permission_denied`, and the message names the account. Each admin method needs `zelkova:schedules`. Each method that changes a schedule writes an `admin` log entry in its transaction. If a lost [data key](../../terms/data-key/README.md) encrypted the input, the view of the schedule has no input, and the field `lost` names the input (#683). Then a change needs a new input, else it fails with `invalid_input`. The method `workflows` gives each workflow with its input schema for `GET /v1/admin/schedules/workflows`, also a workflow that the actor may not start.
 
 ### The tick
 
@@ -96,7 +96,7 @@ The previous run is `last_run_id`, read from the `runs` table in the claim trans
 
 ### Records of a module
 
-From milestone 7, a module can keep its own records through `ManagedSchedules`. The browser module keeps one record for the session check of each browser connection. The column `managed_by` names the module.
+From milestone 7, a module can keep its own records through `ManagedSchedules`. The browser module keeps one record for the session check of each [browser connection](../../terms/browser-connection/README.md). The column `managed_by` names the module.
 
 - `put` creates or replaces the record by its name, in the transaction of the module. It checks the timetable and the input, as `create` does. It skips the name rule and the permission check of `runAs`, and it writes no admin entry.
 - A `put` that keeps the timetable keeps `next_due_at`. A `put` for an account that is not active leaves the record disabled with `account-suspended`.

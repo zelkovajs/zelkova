@@ -48,7 +48,7 @@ flowchart TB
 
 ## Abstract
 
-The MCP server shows each workflow that a caller may start as an MCP tool. A tool call starts a run. A quick run returns its result in the call, and a longer run returns an MCP task. The client follows, answers and cancels the task with the three methods of the Tasks extension.
+The MCP server shows each [workflow](../../../terms/workflow/README.md) that a [caller](../../../terms/caller/README.md) may start as an MCP tool. A tool call starts a [run](../../../terms/run/README.md). A quick run returns its result in the call, and a longer run returns an MCP task. The client follows, answers and cancels the task with the three methods of the Tasks extension.
 
 ## Introduction
 
@@ -60,7 +60,7 @@ The MCP SDK v2 has no Tasks runtime for a server. So Zelkova builds the task res
 
 - [Web server](../README.md) — the parent paper. It mounts `/mcp` in its own scope, gives the request ID and writes the access log line.
 - [Identity](../../identity/README.md) — checks the access token, the audience `<publicUrl>/mcp` and the client grant, and serves the OAuth metadata that the 401 names.
-- [Access management](../../access-management/README.md) — opens the permission scope of each call. The grant scope limits the permissions of a client.
+- [Access management](../../access-management/README.md) — opens the [permission](../../../terms/permission/README.md) scope of each call. The grant scope limits the permissions of a client.
 - [Workflow runs](../../workflow-runs/README.md) — lists the startable workflows, admits each run, settles a quick run, and reads, answers and cancels the run of a task.
 - [Console](../../console/README.md) — the run page that the status message of a task links to.
 
@@ -133,7 +133,7 @@ The task has the base fields of the Tasks extension. The task ID is the run ID. 
 | failed | failed |
 | cancelled | cancelled |
 
-The manual run of decision 0003 found that the model of Claude Code does not see the forms and the links that the client shows to the person. So the status message stands alone. It names the run, the workflow and the state, the question of a wait, and the console link `<publicUrl>/runs/<id>`.
+The manual run of decision 0003 found that the model of Claude Code does not see the forms and the links of the client. So the status message stands alone. It names the run, the workflow and the state, the question of a [wait](../../../terms/wait/README.md), and the console link `<publicUrl>/runs/<id>`.
 
 A shutdown ends the wait of a quick run at once, and the call then returns the task.
 
@@ -153,7 +153,7 @@ The detailed task adds one field to the base fields for three states:
 | --- | --- |
 | input_required | `inputRequests`, under the key of the wait ID |
 | completed | `result`: a `CallToolResult` with `resultType: "complete"`. Its first text states the run and its outcome, and the second text holds the result as JSON |
-| failed | `error`: the JSON-RPC code `-32000` (`RUN_FAILED_CODE`), a message that names the run, the step and the error, and the error body in `data` |
+| failed | `error`: the JSON-RPC code `-32000` (`RUN_FAILED_CODE`), a message that names the run, the [step](../../../terms/step/README.md) and the error, and the error body in `data` |
 
 ```mermaid
 flowchart TB

@@ -35,7 +35,7 @@ flowchart LR
 
 ## Abstract
 
-The core contracts are the shared vocabulary of Zelkova. They define the IDs, the caller, the internal request, the permissions, the error codes, the log entry and the response types of the API. Each other part of the core uses these definitions, and the contracts use no other part.
+The core contracts are the shared vocabulary of Zelkova. They define the IDs, the [caller](../../terms/caller/README.md), the internal request, the [permissions](../../terms/permission/README.md), the error codes, the log entry and the response types of the API. Each other part of the core uses these definitions, and the contracts use no other part.
 
 ## Introduction
 
@@ -56,7 +56,7 @@ The contracts hold almost no behavior. They hold types, patterns and small helpe
 
 ### IDs
 
-Each ID has a short prefix, an underscore and a ULID. The prefix shows the kind of the thing, for example a run, an account or a log entry. The ULID gives a time order, so two IDs from the same millisecond still sort in the order of creation.
+Each ID has a short prefix, an underscore and a ULID. The prefix shows the kind of the thing, for example a [run](../../terms/run/README.md), an [account](../../terms/account/README.md) or a log entry. The ULID gives a time order, so two IDs from the same millisecond still sort in the order of creation.
 
 ```
  run_01JD3X8Q4V2N6M7K9P0R5S8T1W
@@ -70,7 +70,7 @@ One account ID is fixed: `MIGRATE_ACTOR`. `zelkova migrate` records it as the ac
 
 ### Names, durations and the clock
 
-- **Names.** A workflow, tool, context, adapter, model or role has a name of lowercase letters, digits, hyphens and underscores. The name starts with a letter and has 63 characters or fewer.
+- **Names.** A [workflow](../../terms/workflow/README.md), [tool](../../terms/tool/README.md), context, adapter, model or [role](../../terms/role/README.md) has a name of lowercase letters, digits, hyphens and underscores. The name starts with a letter and has 63 characters or fewer.
 - **Secret names.** A stored secret has a name of one or more such parts, with a dot between them, for example `connection.crm-db`. The configuration check uses `isSecretName` for these names.
 - **Durations.** The configuration writes each time span as a whole number and a unit, for example 30s, 10m or 3d. Startup parses each duration once and stops on a bad value. The logger, the runtime, the LLM provider and the web server share one check, `positiveDuration`. It refuses a duration of 0ms, and its error names the setting.
 - **Clock.** No part of the core reads the system time directly. Each part takes a clock, so a test can control the time.
@@ -107,9 +107,9 @@ A permission has two parts: a namespace and an action, for example "crm:read". T
 
 ### Error codes
 
-Each error in the core carries one code from a fixed list. The code alone decides two facts: whether a step retries the error, and which HTTP status a client gets.
+Each error in the core carries one code from a fixed list. The code alone decides two facts: whether a [step](../../terms/step/README.md) retries the error, and which HTTP status a client gets.
 
-The class `ZelkovaError` and the type `ErrorCode` come from `@zelkovajs/adapter-kit/contracts`, and `errors.ts` exports them again. So an error that an adapter throws is a `ZelkovaError` in the core too. The [adapter kit](../adapter-kit/README.md) also owns `parseDuration`. The table of rules stays in the core.
+The class `ZelkovaError` and the type `ErrorCode` come from `@zelkovajs/adapter-kit/contracts`, and `errors.ts` exports them again. So an error that an [adapter](../../terms/adapter/README.md) throws is a `ZelkovaError` in the core too. The [adapter kit](../adapter-kit/README.md) also owns `parseDuration`. The table of rules stays in the core.
 
 | Code | Retry | HTTP status |
 | --- | --- | --- |

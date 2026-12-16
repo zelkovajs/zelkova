@@ -62,24 +62,24 @@ flowchart LR
 
 ## Abstract
 
-The chat session manager turns a chat conversation into one workflow and its input. It shows the proposal to the person, and it starts the run only after the person says yes. Then it relays the questions and the result of the run to the thread through an outbox. It also passes answers from the thread to the run. It answers a chat account without a link with a link URL.
+The chat session manager turns a chat conversation into one [workflow](../../terms/workflow/README.md) and its input. It shows the proposal to the person, and it starts the [run](../../terms/run/README.md) only after the person says yes. Then it relays the questions and the result of the run to the thread through an outbox. It also passes answers from the thread to the run. It answers a chat account without a link with a link URL.
 
 ## Introduction
 
 A person in Slack does not know the names of workflows or their input schemas. A model can read free text and pick a workflow. But a model can also read injected text, so the manager limits what the model can do. The model sees only the workflows that the person may start. The manager checks each proposal, and the person sees each proposal before a run starts. The start itself needs no model.
 
-Issue #395 built the conversation flow and the confirm flow. Issue #396 added the answer flow, the outbox and the relays of questions and results. Issue #415 added the notices: a direct message to one linked person, outside a run thread, such as the re-login notice of a browser connection.
+Issue #395 built the conversation flow and the confirm flow. Issue #396 added the answer flow, the outbox and the relays of questions and results. Issue #415 added the notices: a direct message to one linked person, outside a run thread, such as the re-login notice of a [browser connection](../../terms/browser-connection/README.md).
 
 ## Related Work
 
 - [Zelkova](../../README.md) — the parent paper: the whole core.
-- [LLM provider](../llm-provider/README.md) — `forChat` runs the chat model call, with no run and no tools.
+- [LLM provider](../llm-provider/README.md) — `forChat` runs the chat model call, with no run and no [tools](../../terms/tool/README.md).
 - [Workflow runs](../workflow-runs/README.md) — the router lists the startable workflows and starts the run.
-- [Identity](../identity/README.md) — the adapter credential and the links of chat accounts.
+- [Identity](../identity/README.md) — the [adapter](../../terms/adapter/README.md) credential and the links of chat accounts.
 - [Web server](../web-server/README.md) — the chat endpoint calls the manager.
 - [System store](../system-store/README.md) — the encryption of the session columns, and the retention job.
 - [Core contracts](../core-contracts/README.md) — the wire types `IncomingMessage`, `Reply` and `ThreadRef`.
-- [Adapter kit](../adapter-kit/README.md) — the client of the chat endpoint and the outbox in a chat service adapter.
+- [Adapter kit](../adapter-kit/README.md) — the client of the chat endpoint and the outbox in a [chat service adapter](../../terms/adapter/chat-service-adapter/README.md).
 - [Browser connections](../browser-connections/README.md) — the browser module calls `notify` when a session expires.
 
 ## Description
@@ -88,7 +88,7 @@ Issue #395 built the conversation flow and the confirm flow. Issue #396 added th
 
 `POST /v1/threads/{thread}/messages` takes an `IncomingMessage` and returns a `Reply`. The thread holds at most 256 characters after the server decodes the URL. The web server raises the limit of a path parameter for this reason.
 
-A chat service adapter gets the thread key `<adapter id>:<thread>`. A session caller gets `web:<account id>:<thread>`, so a web thread belongs to one account. An OAuth client and a service credential get `permission_denied`.
+A chat service adapter gets the thread key `<adapter id>:<thread>`. A session [caller](../../terms/caller/README.md) gets `web:<account id>:<thread>`, so a web thread belongs to one [account](../../terms/account/README.md). An OAuth client and a service credential get `permission_denied`.
 
 If identity reports the platform user as `not_linked`, the authentication hook of the chat route does not fail. It reads the registration with `adapterOnly`, and the route calls `handleUnlinked`. Each other route still answers `401`.
 
@@ -136,7 +136,7 @@ A Start press or a word of `chat.yesWords` starts the run with `router.submit`. 
 
 A structured `answer` goes straight to `runs.answer`. The run service checks who may answer, also `humanOnly`. So an approver who presses a button of the adapter answers as their own account, and the run records that account.
 
-For a text, the manager reads the unfinished runs of the thread, the newest first. It takes the first run that waits on a wait that the caller may answer. If runs wait, but the caller may answer none of them, the reply says that the person cannot answer. One model call reads the text into `{ answer: <answer schema> }`. The session then holds the value in `input_enc` and the run and the wait in `run_id` and `wait_id`, with the state `confirming`. The `confirm` reply shows the value as lines. Only a yes calls `runs.answer`.
+For a text, the manager reads the unfinished runs of the thread, the newest first. It takes the first run that waits on a [wait](../../terms/wait/README.md) that the caller may answer. If runs wait, but the caller may answer none of them, the reply says that the person cannot answer. One model call reads the text into `{ answer: <answer schema> }`. The session then holds the value in `input_enc` and the run and the wait in `run_id` and `wait_id`, with the state `confirming`. The `confirm` reply shows the value as lines. Only a yes calls `runs.answer`.
 
 If the wait is a re-login wait, the reply points to the login link, with no model call. Only a login ends that wait.
 
@@ -154,9 +154,9 @@ The manager subscribes to `runs.onChange`. For each change of a run in `chat_run
 | `failed` | `failed` | `failed`, with the error code and the message. An `internal` error gets the general message |
 | `cancelled` | `cancelled` | `cancelled`, with the reason |
 
-If a lost data key encrypted the question, the result or the error message, the item states the loss in its text (#732). The item of a lost question keeps its answer form, because a person can still answer the wait. So the relay of the run does not fail at each sweep.
+If a lost [data key](../../terms/data-key/README.md) encrypted the question, the result or the error message, the item states the loss in its text (#732). The item of a lost question keeps its answer form, because a person can still answer the wait. So the relay of the run does not fail at each sweep.
 
-The insert uses `on conflict (run_id, event) do nothing`. It runs in a transaction that holds an advisory lock for the adapter. So the items of one adapter commit in `seq` order, and a cursor skips no item. Each instance sees each change, and the table keeps one item. A web thread has no adapter, so it gets no item. After the end of the run, `relay` sets `finished_at` and `purge_after` on the `chat_runs` row.
+The insert uses `on conflict (run_id, event) do nothing`. It runs in a transaction that holds an advisory lock for the adapter. So the items of one adapter commit in `seq` order, and a cursor skips no item. Each [instance](../../terms/instance/README.md) sees each change, and the table keeps one item. A web thread has no adapter, so it gets no item. After the end of the run, `relay` sets `finished_at` and `purge_after` on the `chat_runs` row.
 
 Three triggers run `relay` for a run:
 
@@ -195,7 +195,7 @@ An adapter gets the notice items only if it asks with `kinds=notice`. An older a
 
 ## Conclusion
 
-The chat session manager lets a model pick a workflow, but the model cannot start a run. The router, the permission check and the yes of the person stay between the model and the run.
+The chat session manager lets a model pick a workflow, but the model cannot start a run. The router, the [permission](../../terms/permission/README.md) check and the yes of the person stay between the model and the run.
 
 ## Reading Guide
 

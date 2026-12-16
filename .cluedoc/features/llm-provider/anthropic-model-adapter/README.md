@@ -28,11 +28,11 @@ flowchart LR
 
 ## Abstract
 
-The Anthropic model adapter connects the LLM provider to the Anthropic Messages API. It changes a model request of Zelkova into a vendor request, and the vendor reply into a model response. The request can offer tools, and the reply can hold tool calls. It also changes each vendor error into a Zelkova error code.
+The Anthropic [model adapter](../../../terms/adapter/model-adapter/README.md) connects the LLM provider to the Anthropic Messages API. It changes a model request of Zelkova into a vendor request, and the vendor reply into a model response. The request can offer [tools](../../../terms/tool/README.md), and the reply can hold tool calls. It also changes each vendor error into a Zelkova error code.
 
 ## Introduction
 
-The LLM provider does not know the format of a vendor. It sends one model request for each turn, and it expects one model response or one Zelkova error. Each vendor needs an adapter for this change. This adapter is for Anthropic. The adapter uses the official vendor SDK, so it does not build HTTP requests itself.
+The LLM provider does not know the format of a vendor. It sends one model request for each turn, and it expects one model response or one Zelkova error. Each vendor needs an [adapter](../../../terms/adapter/README.md) for this change. This adapter is for Anthropic. The adapter uses the official vendor SDK, so it does not build HTTP requests itself.
 
 The configuration has the model ID of the vendor, the name of the stored key, and the price per million tokens. A test or a proxy can also set the base URL of the API. Two optional fields change the request: the effort of the model and the fallback models for a refusal. Without them, the request does not change.
 

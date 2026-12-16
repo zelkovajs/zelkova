@@ -31,19 +31,19 @@ flowchart LR
 
 ## Abstract
 
-The database secret store is the default secret store adapter. It keeps each secret value in the database of the deployment, encrypted with the data keys. A small organization then needs no secret service outside Zelkova.
+The database secret store is the default [secret store](../../../terms/adapter/secret-store/README.md). It keeps each secret value in the database of the deployment, encrypted with the [data keys](../../../terms/data-key/README.md). A small organization then needs no secret service outside Zelkova.
 
 ## Introduction
 
-A secret store outside Zelkova, such as 1Password, gives a strong separation, but it is one more service to run and to pay for. Version 0.8 already kept each value encrypted in the database. This adapter brings that model back as a secret store adapter. So the watch of the secrets, the health check and the console work the same with each store.
+A secret store outside Zelkova, such as 1Password, gives a strong separation, but it is one more service to run and to pay for. Version 0.8 already kept each value encrypted in the database. This [adapter](../../../terms/adapter/README.md) brings that model back as a secret store. So the watch of the secrets, the health check and the console work the same with each store.
 
-Only an instance uses a secret store. The adapter needs the data keys, so the system store makes it after it unwraps them.
+Only an [instance](../../../terms/instance/README.md) uses a secret store. The adapter needs the data keys, so the system store makes it after it unwraps them.
 
 ## Related Work
 
 - [System store](../README.md) — the parent paper: the secret references, the watch of the secrets, the data keys and the upgrade from version 0.8.
 - [1Password secret store](../1password-secret-store/README.md) — the other production store. It only reads.
-- [Adapter kit](../../adapter-kit/README.md) — the contract of a secret store adapter. The kit does not export this adapter.
+- [Adapter kit](../../adapter-kit/README.md) — the contract of a secret store. The kit does not export this adapter.
 - [Web server](../../web-server/README.md) — serves the endpoint that takes a value.
 
 ## Description
@@ -90,7 +90,7 @@ sequenceDiagram
 
 ### The keys
 
-- A rewrap of the master key changes only the wrap of each data key. Each value stays readable, and no row changes.
+- A rewrap of the [master key](../../../terms/master-key/README.md) changes only the wrap of each data key. Each value stays readable, and no row changes.
 - After a reset of the keys, each value of a lost data key stays in its row and is not readable. A new put replaces it.
 
 ### Export, purge and the upgrade

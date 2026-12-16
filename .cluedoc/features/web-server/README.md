@@ -46,21 +46,21 @@ flowchart TB
 
 ## Abstract
 
-The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the sign-in paths and the OAuth paths of identity, the health checks and the files of the console. It turns each API call into a call to the core, inside one permission scope.
+The web server is the HTTP entry point of Zelkova. It serves the HTTP API, the sign-in paths and the OAuth paths of identity, the health checks and the files of the console. It turns each API call into a call to the core, inside one [permission](../../terms/permission/README.md) scope.
 
 ## Introduction
 
 A person or a web app reaches Zelkova over HTTP. The web server authenticates each API request, checks its input, and calls the part of the core that does the work. It gives each error one fixed body and the HTTP status of its error code.
 
-The first milestone serves the run endpoints, the account endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and roles, and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. It also accepts an OAuth access token for the HTTP API on each `/v1` request, and it publishes the OpenAPI description of the API. The third milestone also adds the MCP server at `/mcp`. The chat endpoint, service accounts and the other administration views arrive in later milestones.
+The first milestone serves the [run](../../terms/run/README.md) endpoints, the [account](../../terms/account/README.md) endpoint, the secret endpoints, the log endpoint, the sign-in paths and the health checks. The second milestone adds the administration of accounts and [roles](../../terms/role/README.md), and the answer and cancel endpoints of a run. The third milestone adds the OAuth paths of identity: the paths under `/auth/oauth2`, the signing keys and the OAuth metadata under `/.well-known`. It also accepts an OAuth access token for the HTTP API on each `/v1` request, and it publishes the OpenAPI description of the API. The third milestone also adds the MCP server at `/mcp`. The chat endpoint, service accounts and the other administration views arrive in later milestones.
 
-Each workflow is also an endpoint of `/v1`, so a program on a server can use the instance as its API server. Such a program sends an OAuth access token for the resource `<publicUrl>/v1`. It can also sign in with the session cookie of an account, and then it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
+Each [workflow](../../terms/workflow/README.md) is also an endpoint of `/v1`, so a program on a server can use the [instance](../../terms/instance/README.md) as its API server. Such a program sends an OAuth access token for the resource `<publicUrl>/v1`. It can also sign in with the session cookie of an account, and then it sends the `Origin` header with each write. The example `examples/api-client` shows this client, and the site page "Workflows as APIs" explains it.
 
 ## Related Work
 
 - [Zelkova](../../README.md) — the parent paper: the whole core.
 - [Core contracts](../core-contracts/README.md) — defines the HTTP status of each error code and the internal request.
-- [Identity](../identity/README.md) — serves the sign-in paths and the OAuth paths, finds the caller of each session cookie, and does each change of the account administration.
+- [Identity](../identity/README.md) — serves the sign-in paths and the OAuth paths, finds the [caller](../../terms/caller/README.md) of each session cookie, and does each change of the account administration.
 - [Access management](../access-management/README.md) — opens the permission scope, checks the permissions and explains them.
 - [Workflow runs](../workflow-runs/README.md) — admits each start request, and gives each run view.
 - [System store](../system-store/README.md) — keeps the secrets, and reports the health and the migrations for readiness.
@@ -93,7 +93,7 @@ sequenceDiagram
 ```
 
 - The server makes each request ID. It does not trust an ID from a client.
-- The server tries the `Authorization` header first. A bearer token goes to identity for the resource `api`, and the server does not read the cookie. A different scheme, or a chat service adapter credential, gets "unauthenticated" with the reason `unsupported_credential`.
+- The server tries the `Authorization` header first. A bearer token goes to identity for the resource `api`, and the server does not read the cookie. A different scheme, or a [chat service adapter](../../terms/adapter/chat-service-adapter/README.md) credential, gets "unauthenticated" with the reason `unsupported_credential`.
 - A bearer request needs no `Origin` check, because a browser does not send the header by itself.
 - A grant caller gets 403 with the reason `session_required` on each administration route and on the grant routes.
 - When identity extends the session, the server sends the new session cookie with the response. It sends the cookie also when a later step refuses the request.
@@ -112,7 +112,7 @@ sequenceDiagram
 | GET /v1/runs | list the runs of the caller, one page at a time. With `waiting=mine`, list the runs with an open wait that the caller may answer |
 | GET /v1/runs/{id} | read one run with its open wait and `mayAnswer`, with an optional wait of up to 30 seconds. Without `status`, the wait ends when the run starts to wait or finishes. With `status`, the wait ends when the status of the run differs from it |
 | GET /v1/runs/{id}/logs | the logger's query for one run, newest first, with `cursor` and `limit` |
-| GET /v1/runs/{id}/steps | the steps of one run from the run service, as `{ items }`. Only the starter and an administrator in a session get them |
+| GET /v1/runs/{id}/steps | the [steps](../../terms/step/README.md) of one run from the run service, as `{ items }`. Only the starter and an administrator in a session get them |
 | POST /v1/runs/{id}/answer | the run service's `runs.answer`, with the body `{ waitId, value }`. It answers with the run view |
 | POST /v1/runs/{id}/cancel | the run service's `runs.cancel`, with the body `{ reason? }`. It answers with the run view |
 | GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the landing page of the console |
@@ -121,7 +121,7 @@ sequenceDiagram
 | GET /v1/admin/secrets | list the secrets, without their values |
 | PUT /v1/admin/secrets/{name} | put a secret |
 | DELETE /v1/admin/secrets/{name} | delete a secret |
-| GET /v1/admin/system | `{ masterKeyProvider, lastMigration, stats }` from the system store's `info()` and `runs.stats()`. The provider is an ID, such as `env`. The body never holds a key, a key reference or a data key. Any administrator, as for `GET /v1/admin/contexts`. `stats` is `null` without `zelkova:runs-all`, with no `access.denied` entry. The attempt of the `access.denied` entry is `admin:system` |
+| GET /v1/admin/system | `{ masterKeyProvider, lastMigration, stats }` from the system store's `info()` and `runs.stats()`. The provider is an ID, such as `env`. The body never holds a key, a key reference or a [data key](../../terms/data-key/README.md). Any administrator, as for `GET /v1/admin/contexts`. `stats` is `null` without `zelkova:runs-all`, with no `access.denied` entry. The attempt of the `access.denied` entry is `admin:system` |
 | GET /v1/admin/logs | the logger's query, newest first, with the filters `kind`, `account`, `run`, `workflow`, `since`, `until`, `cursor` and `limit` |
 | GET /v1/admin/accounts | identity's `admin.listAccounts`, with the filters `status`, `kind`, `role`, `cursor` and `limit`. Each account also has `unknownRoles` |
 | POST /v1/admin/accounts | identity's `admin.invite`. It answers 201 with the account and the invitation URL |
@@ -140,7 +140,7 @@ sequenceDiagram
 | GET /v1/admin/link-blocks | identity's `links.listBlocks`, after a check of `zelkova:accounts`, with the query `cursor` and `limit`. It answers with a `LinkBlockPage`, the newest first |
 | DELETE /v1/admin/link-blocks | identity's `links.unblock`, with the query `provider`, `tenant` and `externalId`. It answers 204, also for a chat account without a block |
 | GET /v1/admin/roles | each role of the roles file in name order, with its description, its permissions and the accounts that hold it |
-| GET /v1/admin/contexts | the tools module's `describe()` as it is: each context with its restriction, adapters and operations, and each tool, in name order. Any administrator: the route needs a session and at least one `zelkova:` permission. Else `access.requireAdministrator` writes an `access.denied` entry and answers `permission_denied`. Without a tools module, both lists are empty |
+| GET /v1/admin/contexts | the tools module's `describe()` as it is: each context with its restriction, adapters and [operations](../../terms/operation/README.md), and each [tool](../../terms/tool/README.md), in name order. Any administrator: the route needs a session and at least one `zelkova:` permission. Else `access.requireAdministrator` writes an `access.denied` entry and answers `permission_denied`. Without a tools module, both lists are empty |
 | GET /v1/admin/models | the LLM provider's `models`, in name order, after a check of `zelkova:models`. An application without models gives an empty list |
 | PUT /v1/admin/models/{name} | the LLM provider's `admin.setAllowed`, with the body `{ allowed }`. It answers 204 |
 | GET /v1/admin/budgets; GET, PUT, DELETE /v1/admin/budgets/{scope}/{target} | after a check of the session and `zelkova:models`: the LLM provider's `admin.budgets` and `admin.setBudget`. The server decodes the path, so `%2A` becomes the target `*`. PUT takes `{ limitUsd }`. PUT and DELETE answer 204. An application without models gives an empty list |
@@ -149,7 +149,7 @@ sequenceDiagram
 | POST /v1/admin/adapters | identity's `admin.registerAdapter`, with the body `{ name, provider, tenant?, autoLinkByEmail? }`. It answers 201 with the registration and the credential |
 | POST /v1/admin/adapters/{id}/rotate | identity's `admin.rotateAdapterCredential`. It answers with the new credential. The old credential stops at once |
 | DELETE /v1/admin/adapters/{id} | identity's `admin.revokeAdapter`. It answers 204 |
-| GET /v1/admin/connections | after a check of the session and `zelkova:adapters`: in `items`, access management's `connections()`, each data and storage adapter with its secret name, its status and its last error. In `models`, the LLM provider's `models()`, each model with its status and its last error. An application without models gives an empty `models` |
+| GET /v1/admin/connections | after a check of the session and `zelkova:adapters`: in `items`, access management's `connections()`, each data and [storage adapter](../../terms/adapter/storage-adapter/README.md) with its secret name, its status and its last error. In `models`, the LLM provider's `models()`, each model with its status and its last error. An application without models gives an empty `models` |
 | /v1/admin/schedules | the scheduler's `SchedulerAdmin`: `GET` and `POST` on the collection, `GET /workflows`, `GET`, `PATCH` and `DELETE` on `/{id}`, `POST /{id}/fire` and `GET /{id}/firings`. Each route needs a session |
 | POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a chat service adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
 | GET /v1/adapter/outbox | the chat session manager's `outbox`, with `?after=<cursor>&wait=<seconds>`. The wait is at most 30 seconds, and a shutdown ends it at once. Only a chat service adapter credential without the platform user header passes |
@@ -166,9 +166,9 @@ The log endpoint needs a session. The [logger](../logger/README.md) applies the 
 
 The log endpoint of a run needs no session. The logger gives the entries to the starter of the run, and to an administrator with `zelkova:runs-all` in a session. Each other caller gets 404 "not found", the same answer as for a run that does not exist.
 
-The answer endpoint and the cancel endpoint need no session. The [run service](../workflow-runs/README.md) applies the rules. An answer to a wait that is not open gets 409 "conflict". A caller that the rule of the wait does not allow gets 403. A value that fails the answer schema gets 400 "invalid input". Only the starter and an administrator in a session may cancel. A caller who may answer the wait, but may not cancel, gets 403. Each other caller gets 404.
+The answer endpoint and the cancel endpoint need no session. The [run service](../workflow-runs/README.md) applies the rules. An answer to a [wait](../../terms/wait/README.md) that is not open gets 409 "conflict". A caller that the rule of the wait does not allow gets 403. A value that fails the answer schema gets 400 "invalid input". Only the starter and an administrator in a session may cancel. A caller who may answer the wait, but may not cancel, gets 403. Each other caller gets 404.
 
-The secret endpoints need a session and the secrets permission. A change takes a name, a kind and a reference. With the `database` secret store, a change takes the value in place of the reference. The server refuses a body with both or neither, and the store refuses the wrong one. The reload endpoint reads each reference again on each instance, and it answers the names whose value changed. The list also gives the status of the secret store adapter.
+The secret endpoints need a session and the secrets permission. A change takes a name, a kind and a reference. With the `database` [secret store](../../terms/adapter/secret-store/README.md), a change takes the value in place of the reference. The server refuses a body with both or neither, and the store refuses the wrong one. The reload endpoint reads each reference again on each instance, and it answers the names whose value changed. The list also gives the status of the secret store adapter.
 
 The account endpoints need a session. The server does not check the other permissions. Each admin method of [identity](../identity/README.md) checks them through access management, and writes its admin log entry in the transaction of the change.
 

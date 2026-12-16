@@ -31,7 +31,7 @@ flowchart LR
 
 ## Abstract
 
-The OpenAI-compatible model adapter connects the LLM provider to the Chat Completions API. One adapter serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. A self-hosted model keeps restricted data on the computers of the organization.
+The OpenAI-compatible [model adapter](../../../terms/adapter/model-adapter/README.md) connects the LLM provider to the Chat Completions API. One [adapter](../../../terms/adapter/README.md) serves the OpenAI API and the self-hosted runtimes that copy it, such as Ollama and vLLM. A self-hosted model keeps restricted data on the computers of the organization.
 
 ## Introduction
 
@@ -39,7 +39,7 @@ Many runtimes copy the API of OpenAI, but each runtime supports a different part
 
 The adapter sends HTTP requests itself, with the fetch function of the platform. It uses no vendor SDK. Thus the package has no run-time dependency other than the adapter kit.
 
-No runtime reports through this API which features a model supports. So the configuration of each model holds three capabilities: tool support, structured output and the context size. The configuration can also hold a base URL and the name of the field for the output limit.
+No runtime reports through this API which features a model supports. So the configuration of each model holds three capabilities: [tool](../../../terms/tool/README.md) support, structured output and the context size. The configuration can also hold a base URL and the name of the field for the output limit.
 
 ## Related Work
 

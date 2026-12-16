@@ -35,19 +35,19 @@ flowchart TB
 
 ## Abstract
 
-The Google Drive adapter is a storage adapter that keeps files in a Google shared drive or in the My Drive of a person. In a shared drive, it signs in as a service account. In My Drive, it signs in as the person, with the `authorized_user` JSON of OAuth. It is a separate package, because it brings the Google client libraries. The package also has a `login` command that makes the `authorized_user` JSON.
+The Google Drive adapter is a [storage adapter](../../../terms/adapter/storage-adapter/README.md) that keeps files in a Google shared drive or in the My Drive of a person. In a shared drive, it signs in as a service account. In My Drive, it signs in as the person, with the `authorized_user` JSON of OAuth. It is a separate package, because it brings the Google client libraries. The package also has a `login` command that makes the `authorized_user` JSON.
 
 ## Introduction
 
-Many organizations keep their reports in Google Drive. A workflow in the second milestone saves a report to a shared drive, where people read it. A shared drive belongs to the organization, not to a person. So a service account that is a member of the drive can write files there with no person signed in.
+Many organizations keep their reports in Google Drive. A [workflow](../../../terms/workflow/README.md) in the second milestone saves a report to a shared drive, where people read it. A shared drive belongs to the organization, not to a person. So a service account that is a member of the drive can write files there with no person signed in.
 
-Only Google Workspace has shared drives. A personal Google account has only My Drive, and a service account has no storage there. So for a personal account, the adapter signs in as the person.
+Only Google Workspace has shared drives. A personal Google account has only My Drive, and a service account has no storage there. So for a personal account, the [adapter](../../../terms/adapter/README.md) signs in as the person.
 
 Drive is not a file system. It finds items by name and parent, and it allows two items with one name in one folder. Google Docs, Sheets and Slides also have no bytes of their own. The adapter maps these differences to the storage contract.
 
 ## Related Work
 
-- [Tools and data contexts](../README.md) — the parent paper: the file contexts and the file clients that call this adapter.
+- [Tools and data contexts](../README.md) — the parent paper: the [file contexts](../../../terms/data-context/file-context/README.md) and the file clients that call this adapter.
 - [File system adapter](../file-system-adapter/README.md) — the sibling paper: the storage adapter that keeps files below a mount.
 - [PostgreSQL adapter](../postgresql-adapter/README.md) — the sibling paper: a separate adapter package with the same lifecycle.
 - [Access management](../../access-management/README.md) — opens the adapter with its stored credential, and holds the instance.
@@ -111,7 +111,7 @@ If a parent holds two folders or two files with one name, the call fails as conf
 
 `put` creates each missing folder, and then finds the file. If the folder has no such file, the adapter creates one. If it has one file, the adapter replaces the content of that file, so Drive keeps one file and increases its version. The adapter refuses to write a Google type or to replace a Google file.
 
-One adapter instance runs the puts and deletes of one path one after the other. It also creates one folder name at a time. So two calls in one instance make one file and one folder. Two instances can still make two files at the same moment. A later read then fails as conflict.
+One adapter instance runs the puts and deletes of one path one after the other. It also creates one folder name at a time. So two calls in one [instance](../../../terms/instance/README.md) make one file and one folder. Two instances can still make two files at the same moment. A later read then fails as conflict.
 
 ### list
 

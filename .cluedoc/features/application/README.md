@@ -28,11 +28,11 @@ flowchart TB
 
 ## Abstract
 
-The application module turns the project of a developer into a running Zelkova instance. It loads the configuration, reads one decorated module class that lists the workflows, tools, roles, contexts, adapters and models, and starts each part of the core in a fixed order. The `zelkova` command runs the instance and its upkeep.
+The application module turns the project of a developer into a running Zelkova instance. It loads the configuration and reads one decorated module class. That class lists the [workflows](../../terms/workflow/README.md), [tools](../../terms/tool/README.md), [roles](../../terms/role/README.md), contexts, adapters and models. Then the module starts each part of the core in a fixed order. The `zelkova` command runs the [instance](../../terms/instance/README.md) and its upkeep.
 
 ## Introduction
 
-Each part of the core has its own startup checks and its own settings. Without one place that wires them, each project would repeat the same startup code, and a mistake in the order would open an adapter before the store refuses an old database. The application module holds no rules of its own. It decides the order, it gives each part the registrations that the part needs, and it reports all problems of one startup together.
+Each part of the core has its own startup checks and its own settings. Without one place that wires them, each project would repeat the same startup code. Also, a mistake in the order would open an [adapter](../../terms/adapter/README.md) before the store refuses an old database. The application module holds no rules of its own. It decides the order, it gives each part the registrations that the part needs, and it reports all problems of one startup together.
 
 The same module class serves each environment. A value that changes between environments, such as the host of a database, comes from the configuration at startup.
 
@@ -46,7 +46,7 @@ The same module class serves each environment. A value that changes between envi
 - [Workflow runs](../workflow-runs/README.md) — the runtime and the executor of step 7.
 - [Scheduler](../scheduler/README.md) — the last part of step 7. It stops first after the web server.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the registries of step 2.
-- [LLM provider](../llm-provider/README.md) — the model adapters of step 6.
+- [LLM provider](../llm-provider/README.md) — the [model adapters](../../terms/adapter/model-adapter/README.md) of step 6.
 - [Web server](../web-server/README.md) — the entry point of step 8.
 - [Testing module](../testing-module/README.md) — starts the application inside a test, with configuration values in place of the file.
 - [Browser worker](browser-worker/README.md) — the child paper: the worker container, its settings and the local worker of the dev command.
@@ -73,11 +73,11 @@ Most settings hold a text, a number, a boolean or a list of texts. The console l
 
 The configuration never holds a secret. A key named password, secret, token or key must hold the name of a secret in the store, such as `connection.crm-db`. Any other value stops startup, and the error does not show the value.
 
-The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the runs of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. If the database ends the connection of the lock, the lock goes away. So every ten seconds, the instance checks the connection. After a loss, it takes the lock again. If a different instance took it first, this instance logs an error and stops with the exit code 1. The [workflow runs](../workflow-runs/README.md) paper states the reason. An instance with a different ID recovers the runs of a stopped or lost instance through the sweeper of the runtime.
+The instance ID also comes from the environment. If no variable sets it, the application module makes it from the host name and the project path. So it stays the same across restarts, and the runtime then recovers the [runs](../../terms/run/README.md) of the instance before a crash. Two instances must not use one ID at the same moment. So at step 4, the instance takes a database lock on its ID and holds it while it runs. A second instance with the same ID stops with the exit code 2, and the error names the ID and `ZELKOVA_INSTANCE_ID`. If the database ends the connection of the lock, the lock goes away. So every ten seconds, the instance checks the connection. After a loss, it takes the lock again. If a different instance took it first, this instance logs an error and stops with the exit code 1. The [workflow runs](../workflow-runs/README.md) paper states the reason. An instance with a different ID recovers the runs of a stopped or lost instance through the sweeper of the runtime.
 
 The telemetry section has two settings: the collector URL and the export interval. The interval must be a duration longer than 0ms. The URL must be an http or https URL.
 
-The database address and the master key are bootstrap values. They come only from the environment, because the store needs them before it can open. At step 1, the database address must be a `postgres:` or a `postgresql:` URL. A Unix socket goes in the `host` parameter of that URL. The URL must also hold a user name, a host name and a database name of 1 to 63 characters, because DBOS refuses a URL without them. Step 1 refuses such a URL, so the instance does not stop later when DBOS starts. The error names the variable, but it does not show the value, because the URL can hold a password.
+The database address and the [master key](../../terms/master-key/README.md) are bootstrap values. They come only from the environment, because the store needs them before it can open. At step 1, the database address must be a `postgres:` or a `postgresql:` URL. A Unix socket goes in the `host` parameter of that URL. The URL must also hold a user name, a host name and a database name of 1 to 63 characters. DBOS refuses a URL without them. Step 1 refuses such a URL, so the instance does not stop later when DBOS starts. The error names the variable, but it does not show the value, because the URL can hold a password.
 
 ### Settings in the application module
 
@@ -91,7 +91,7 @@ The container makes one instance of each workflow and each provider. It reads th
 | --- | --- |
 | Workflow | the LLM client, providers |
 | Provider | other providers |
-| Data context | adapter clients, through the data module |
+| [Data context](../../terms/data-context/README.md) | adapter clients, through the data module |
 
 At step 2, the container checks each class without an instance. A class that asks for a dependency outside its row stops startup, and the error names the class and the dependency. A class with constructor parameters but no metadata stops startup with the compiler settings to turn on. A circle of providers stops startup and shows the circle.
 
@@ -128,7 +128,7 @@ If the configuration sets a collector URL, the instance exports a fixed set of O
  web server         each answered request, in seconds   zelkova.http.requests (method, route, status)
 ```
 
-Each module records through a small interface of the core contracts. So only the application module depends on the OpenTelemetry SDK. A label holds a name of the application, a route pattern or a status. It never holds an account ID, a run ID or organization data. The instance ID and the version go into the resource of the export, not into a label. A failed export writes one warning, and the next export tries again.
+Each module records through a small interface of the core contracts. So only the application module depends on the OpenTelemetry SDK. A label holds a name of the application, a route pattern or a status. It never holds an [account](../../terms/account/README.md) ID, a run ID or organization data. The instance ID and the version go into the resource of the export, not into a label. A failed export writes one warning, and the next export tries again.
 
 The collector can ask for an auth header. The exporter reads the headers from `OTEL_EXPORTER_OTLP_HEADERS`, and from `OTEL_EXPORTER_OTLP_METRICS_HEADERS` for the metrics only. If both variables set one header, the metrics variable wins. No telemetry setting holds a header, because a header can hold a secret. The exporter reads the variables once, at startup. `zelkova config` prints `<secret>` in place of each value.
 
@@ -141,7 +141,7 @@ The collector can ask for an auth header. The exporter reads the headers from `O
 | check | Runs startup steps 1 to 3 and exits; it connects to no database, for CI |
 | config | Prints each configuration value in effect and its source; it prints a placeholder for each secret value |
 | migrate | Applies the migrations and the upgrade hooks; the status option only lists them |
-| keys rewrap | Wraps each data key with a new master key; no encrypted row changes |
+| keys rewrap | Wraps each [data key](../../terms/data-key/README.md) with a new master key; no encrypted row changes |
 | accounts create-owner | Creates the first owner, or a recovery owner, and prints the invitation URL; the role option gives the owner application roles |
 | accounts reset-factors | Issues a new invitation for an active person; its acceptance deletes the passkeys and the TOTP of the account |
 

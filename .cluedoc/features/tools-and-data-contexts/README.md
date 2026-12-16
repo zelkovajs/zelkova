@@ -48,13 +48,13 @@ flowchart TB
 
 ## Abstract
 
-Tools and data contexts are the only road from a run to organization data. A workflow calls a tool by name. A tool calls one operation of a data context, or a class tool calls operations from its own code. Database adapters and storage adapters reach the systems. Each layer checks the call before it gives the call to the layer below.
+[Tools](../../terms/tool/README.md) and [data contexts](../../terms/data-context/README.md) are the only road from a [run](../../terms/run/README.md) to organization data. A [workflow](../../terms/workflow/README.md) calls a tool by name. A tool calls one [operation](../../terms/operation/README.md) of a data context, or a class tool calls operations from its own code. [Database adapters](../../terms/adapter/database-adapter/README.md) and [storage adapters](../../terms/adapter/storage-adapter/README.md) reach the systems. Each layer checks the call before it gives the call to the layer below.
 
 ## Introduction
 
-A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An adapter reaches one system, and it runs only the operations that it lists.
+A workflow must not send arbitrary queries to a database, and it must not hold a connection credential. So Zelkova puts three layers between workflow code and data. The tool registry lists each tool that the runtime can call. A data context turns adapters into domain operations, such as "the customer of an email address". An [adapter](../../terms/adapter/README.md) reaches one system, and it runs only the operations that it lists.
 
-The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, file contexts and `@Tool` classes with their own logic. The third milestone adds the tool set that a model calls, and the tool loop of a model uses it. The fifth milestone adds restricted contexts. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
+The first milestone builds tools that only expose one operation each. The second milestone adds storage adapters, [file contexts](../../terms/data-context/file-context/README.md) and `@Tool` classes with their own logic. The third milestone adds the tool set that a model calls, and the tool loop of a model uses it. The fifth milestone adds restricted contexts. The core holds the file system adapter. The Google Drive adapter and the HTTP API adapter are separate packages. The other shipped storage adapters arrive in separate issues.
 
 ## Related Work
 
@@ -63,9 +63,9 @@ The first milestone builds tools that only expose one operation each. The second
 - [HTTP API adapter](http-api-adapter/README.md) — the child paper: the database adapter that sends named requests to a REST API.
 - [File system adapter](file-system-adapter/README.md) — the child paper: the storage adapter that keeps files below a mount.
 - [Google Drive adapter](google-drive-adapter/README.md) — the child paper: the storage adapter that keeps files in a Google shared drive or in My Drive.
-- [Access management](../access-management/README.md) — checks the permissions of each tool and each operation, and holds the adapter instances.
+- [Access management](../access-management/README.md) — checks the [permissions](../../terms/permission/README.md) of each tool and each operation, and holds the adapter instances.
 - [LLM provider](../llm-provider/README.md) — sends each turn of the tool loop to the model.
-- [Workflow runs](../workflow-runs/README.md) — gives each run its tool caller, and retries a step that fails with a transient error.
+- [Workflow runs](../workflow-runs/README.md) — gives each run its tool caller, and retries a [step](../../terms/step/README.md) that fails with a transient error.
 - [Logger](../logger/README.md) — records one tool call entry for each call.
 - [Core contracts](../core-contracts/README.md) — defines the permissions, the error codes and the log entry.
 
@@ -73,7 +73,7 @@ The first milestone builds tools that only expose one operation each. The second
 
 ### Startup
 
-The application builds the three layers in order. Each layer checks all its entries and reports every problem before the instance starts.
+The application builds the three layers in order. Each layer checks all its entries and reports every problem before the [instance](../../terms/instance/README.md) starts.
 
 | Layer | Checks |
 | --- | --- |
@@ -101,13 +101,13 @@ A workflow calls a tool only inside a step, because a tool call is a side effect
  6. write one tool call entry             7. check the output
 ```
 
-The tool call entry records the tool, the effect, the caller, the duration and the outcome. It records a refused call too. The input goes into the encrypted part of the entry.
+The tool call entry records the tool, the effect, the [caller](../../terms/caller/README.md), the duration and the outcome. It records a refused call too. The input goes into the encrypted part of the entry.
 
 ### Tool calls by a model
 
 `tools.forModel(names, options)` gives the tool loop a model tool set. The set holds the definition of each offered tool: the name, the description and the input schema as JSON Schema. A name that the registry does not have stops the call with "invalid_input".
 
-The tool loop is in `model-loop.ts`, in the runtime group. It sends each turn to the [LLM provider](../llm-provider/README.md). A wait cannot happen inside a step. So the loop handles a tool call of a model in three parts, and it puts `check` and `run` in sub-steps of their own.
+The tool loop is in `model-loop.ts`, in the runtime group. It sends each turn to the [LLM provider](../llm-provider/README.md). A [wait](../../terms/wait/README.md) cannot happen inside a step. So the loop handles a tool call of a model in three parts, and it puts `check` and `run` in sub-steps of their own.
 
 ```mermaid
 flowchart LR
@@ -125,7 +125,7 @@ flowchart LR
 
 For an action tool that is not in the `autoApprove` list of the workflow, `check` returns an approval. The question names the tool, quotes its description, and shows the input as indented JSON in a code block. If the JSON text is longer than `tools.approvalInputPreview` characters, the question shows only the start and states the cut. The question ends with `Do you approve this call?`, which the answer buttons of a chat answer. The rule is `options.approval.from` or the starter, and it always has `humanOnly: true`.
 
-`run` checks the permissions again, because roles can change during the wait. Then it does steps 4 to 6 of a tool call. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws. The sub-step then applies the retry rule of the error code. For example, it retries "source_unavailable", and it does not retry a "timeout" of an adapter call. The tool call entry has `meta.model` as true, and the approver when the loop gives one.
+`run` checks the permissions again, because [roles](../../terms/role/README.md) can change during the wait. Then it does steps 4 to 6 of a tool call. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws. The sub-step then applies the retry rule of the error code. For example, it retries "source_unavailable", and it does not retry a "timeout" of an adapter call. The tool call entry has `meta.model` as true, and the approver when the loop gives one.
 
 ### Restricted contexts
 
@@ -192,7 +192,7 @@ flowchart LR
     call -->|"other error"| error2["The operation fails"]
 ```
 
-The partial policy does not catch a failed session check of a browser adapter: "source_unavailable" with the reason `credential_rejected` and a connection. The operation fails, so the step can open a re-login wait, and the run gets the full data after the login.
+The partial policy does not catch a failed session check of a [browser adapter](../../terms/adapter/database-adapter/browser-adapter/README.md): "source_unavailable" with the reason `credential_rejected` and a connection. The operation fails, so the step can open a re-login wait, and the run gets the full data after the login.
 
 For a storage adapter, a failed get gives no file, and a failed list gives no items. A failed put or delete still fails the operation. A partial operation returns its value with two more fields: whether the result is incomplete, and which adapters were unavailable. If access management marked an adapter unavailable at startup, a partial operation still runs, and it treats each call to that adapter as a failed call.
 

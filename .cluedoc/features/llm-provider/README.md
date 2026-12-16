@@ -62,35 +62,35 @@ flowchart LR
 
 ## Abstract
 
-The LLM provider is the only path from a workflow or a chat to a model. A workflow asks it for text or for structured output. The provider saves each model turn in the run, so a run that resumes does not ask the model the same question again.
+The LLM provider is the only path from a [workflow](../../terms/workflow/README.md) or a chat to a model. A workflow asks it for text or for structured output. The provider saves each model turn in the [run](../../terms/run/README.md), so a run that resumes does not ask the model the same question again.
 
 ## Introduction
 
 A model call is slow, it costs money, and the result of each call is different. A durable run can restart at any point. If the run asked the model again after each restart, it would pay again and possibly get a different answer. The LLM provider keeps each model reply as a saved step of the run, so a restart replays the saved reply.
 
-A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer tools to the model. The runtime group then runs a tool loop around the turns of the provider, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the caller holds the model permission. Before each adapter call of a run, it also checks the restricted models of the run and the budgets. The provider also records the tokens and the cost of each call to the model vendor. An administrator reads these records in a usage report.
+A workflow sends instructions and an input, and it gets text, or output that a schema validates. A workflow can also offer [tools](../../terms/tool/README.md) to the model. The runtime group then runs a tool loop around the turns of the provider, and a person approves each call of an action tool. Before each turn, the provider checks that an administrator allowed the model and that the [caller](../../terms/caller/README.md) holds the model [permission](../../terms/permission/README.md). Before each [adapter](../../terms/adapter/README.md) call of a run, it also checks the restricted models of the run and the budgets. The provider also records the tokens and the cost of each call to the model vendor. An administrator reads these records in a usage report.
 
 ## Related Work
 
 - [Zelkova](../../README.md) — the parent paper: the whole core.
-- [Workflow runs](../workflow-runs/README.md) — the durable steps. The provider saves each turn as a sub-step of the run.
-- [System store](../system-store/README.md) — the system store reads the key of each model from the secret store, and the retention job deletes old usage records.
+- [Workflow runs](../workflow-runs/README.md) — the durable [steps](../../terms/step/README.md). The provider saves each turn as a sub-step of the run.
+- [System store](../system-store/README.md) — the system store reads the key of each model from the [secret store](../../terms/adapter/secret-store/README.md), and the retention job deletes old usage records.
 - [Logger](../logger/README.md) — the provider writes one model call entry for each adapter call, and one admin entry for each change of the allowed setting.
 - [Access management](../access-management/README.md) — the provider asks it whether the caller holds `model:<name>`.
 - [Web server](../web-server/README.md) — the routes `/v1/admin/models`, `/v1/admin/budgets` and `/v1/admin/usage` call the provider.
 - [Testing module](../testing-module/README.md) — the testing module allows each new model automatically. It records each tool call of a model, and a test approves or declines an action call. A test gives a model a price and sets a budget.
-- [Chat session manager](../chat-session-manager/README.md) — a spent account budget gives a chat reply that points to the console.
+- [Chat session manager](../chat-session-manager/README.md) — a spent [account](../../terms/account/README.md) budget gives a chat reply that points to the console.
 - [Core contracts](../core-contracts/README.md) — the error codes and their retry rules.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — the tool loop and the model tool set. The loop sends each turn to the provider, and the tool set checks and runs each tool call of the model.
 - [Anthropic model adapter](anthropic-model-adapter/README.md) — the child paper: the adapter for the Anthropic API, with tool calls.
 - [OpenAI-compatible model adapter](openai-model-adapter/README.md) — the child paper: the adapter for OpenAI and the self-hosted runtimes that copy its API.
-- [Model adapter conformance](model-adapter-conformance/README.md) — the child paper: the tests that each model adapter must pass.
+- [Model adapter conformance](model-adapter-conformance/README.md) — the child paper: the tests that each [model adapter](../../terms/adapter/model-adapter/README.md) must pass.
 
 ## Description
 
 ### Its place in the core
 
-The whitepaper puts the LLM provider in the outbound group of the core, beside the data contexts. The provider holds the key of each model, and it reaches the model vendors. Before each turn, it asks access management for the permission `model:<name>`.
+The whitepaper puts the LLM provider in the outbound group of the core, beside the [data contexts](../../terms/data-context/README.md). The provider holds the key of each model, and it reaches the model vendors. Before each turn, it asks access management for the permission `model:<name>`.
 
 The runtime group runs the tool loop. The file `packages/core/src/tools/model-loop.ts` holds it, beside the model tool set of the [tools](../tools-and-data-contexts/README.md). The provider sends one turn for each call of `turn(input)`. It does not import the run hooks of the [workflow runs](../workflow-runs/README.md) or the tools module. The loop gives it the caller and the run as input.
 
@@ -108,7 +108,7 @@ At startup, the provider checks the list of models:
 
 If a check fails, the provider does not start, and it lists each problem. Then the provider reads the key of each model from the secret store and opens the adapter with the key. If the secret store has no key, or the adapter does not open, the model becomes unavailable. The provider keeps the error code and its time for `models()`. The other models start as usual.
 
-Startup waits at most 5 seconds for the opens. A model host that gives no answer can hold an open for minutes, and the server starts only after the provider. A model whose open has not ended after 5 seconds is unavailable until the open ends, and the provider writes a warning line for it. Access management has the same limit for the data and storage adapters.
+Startup waits at most 5 seconds for the opens. A model host that gives no answer can hold an open for minutes, and the server starts only after the provider. A model whose open has not ended after 5 seconds is unavailable until the open ends, and the provider writes a warning line for it. Access management has the same limit for the data and [storage adapters](../../terms/adapter/storage-adapter/README.md).
 
 Each model adapter ends its open within 30 seconds. After an open fails, the provider tries the open again. It waits 1 second before the first retry, and it doubles the wait after each failed retry, up to 60 seconds. An open that succeeds, a key change and shutdown stop the retries. A missing key gets no retry, because the key change opens the adapter. Access management has no such retry.
 
@@ -170,7 +170,7 @@ The checks of the restricted models and of the budgets run only before an adapte
 
 ### The tool loop
 
-The tool loop handles each tool call of a turn, one at a time, in the order of the model. Each call has three parts. The first part and the last part are saved sub-steps, and the approval wait is between them. A wait cannot open inside a step, so the parts are separate.
+The tool loop handles each tool call of a turn, one at a time, in the order of the model. Each call has three parts. The first part and the last part are sub-steps with a saved result, and the approval wait is between them. A [wait](../../terms/wait/README.md) cannot open inside a step, so the parts are separate.
 
 ```mermaid
 flowchart TD
@@ -248,7 +248,7 @@ flowchart LR
 - The call row, the model call entry and the metrics then name the fallback model that answered.
 - A failed vendor call also gets a call row, with its error code. It has no tokens and no cost, so it adds nothing to the totals.
 - A replay of a saved turn calls no vendor, so it records nothing. Thus a tool loop records each turn once.
-- If the instance stops after the record and before the save, the turn runs again and records again. This is correct, because the vendor got two calls.
+- If the [instance](../../terms/instance/README.md) stops after the record and before the save, the turn runs again and records again. This is correct, because the vendor got two calls.
 
 The retention job deletes a call row 13 months after the call. It deletes a totals row 13 months after its last change. The budget check reads the totals.
 

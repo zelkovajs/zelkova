@@ -36,11 +36,11 @@ flowchart LR
 
 ## Abstract
 
-The browser worker is the container in which each browser adapter runs Chromium. One process in it runs a gate, Playwright `run-server` and a filter proxy. The core starts only when an application with a browser adapter has a worker URL. `zelkova dev` starts a local worker in Docker.
+The browser worker is the container in which each [browser adapter](../../../terms/adapter/database-adapter/browser-adapter/README.md) runs Chromium. One process in it runs a gate, Playwright `run-server` and a filter proxy. The core starts only when an application with a browser adapter has a worker URL. `zelkova dev` starts a local worker in Docker.
 
 ## Introduction
 
-A browser adapter must not run Chromium in the process of the instance. A crash of Chromium would then end the instance, and a page could reach the network of the instance. Decision record 0008 tried the parts of the worker on the official Playwright image. This paper states how the worker, its settings and the local worker of the dev command fit together.
+A browser adapter must not run Chromium in the process of the [instance](../../../terms/instance/README.md). A crash of Chromium would then end the instance, and a page could reach the network of the instance. Decision record 0008 tried the parts of the worker on the official Playwright image. This paper states how the worker, its settings and the local worker of the dev command fit together.
 
 ## Related Work
 
@@ -64,7 +64,7 @@ The gate sets the channel `chromium`. The full Chromium then reads the policy fi
 
 The image replaces the Chromium program with `chrome-wrapper.sh`, and it moves the real program to `<path>.real` (#751). The wrapper adds a last `--disable-features` switch with `AcceptCHFrame` and each feature that playwright-core turns off. Without it, each Google page times out: Google sends an ACCEPT_CH frame in the TLS handshake, and the restarted request never passes the proxy authentication. The gate cannot set the switch, because `run-server` without `--unsafe` drops `args`. Chromium uses only the last `--disable-features` switch, so the wrapper list holds the Playwright list too. Keep the wrapper when the base image or the launch path changes.
 
-The adapter sets the user agent of each context to the text of a normal Chrome, with the major version from `browser.version()` (#758). Headless Chromium sends `HeadlessChrome`, and YouTube Studio refuses it with an "unsupported browser" page.
+The [adapter](../../../terms/adapter/README.md) sets the user agent of each context to the text of a normal Chrome, with the major version from `browser.version()` (#758). Headless Chromium sends `HeadlessChrome`, and YouTube Studio refuses it with an "unsupported browser" page.
 
 The worker removes the secret from its environment before it starts `run-server`. At SIGTERM it closes the stdin of `run-server`, because `run-server` ignores SIGTERM after its first browser. The close of stdin closes each browser and ends the server.
 

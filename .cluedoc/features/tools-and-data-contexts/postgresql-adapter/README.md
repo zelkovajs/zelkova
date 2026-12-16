@@ -32,13 +32,13 @@ flowchart TB
 
 ## Abstract
 
-The PostgreSQL adapter is a database adapter that runs named, reviewed SQL statements on a PostgreSQL server. Each operation has one statement, an input schema and an effect. The adapter runs no other SQL, so a workflow or a model cannot send a query of its own.
+The PostgreSQL adapter is a [database adapter](../../../terms/adapter/database-adapter/README.md) that runs named, reviewed SQL statements on a PostgreSQL server. Each operation has one statement, an input schema and an effect. The [adapter](../../../terms/adapter/README.md) runs no other SQL, so a [workflow](../../../terms/workflow/README.md) or a model cannot send a query of its own.
 
 ## Introduction
 
-A data context needs rows from the database of the organization, but nobody may send arbitrary SQL to that database. So a developer writes each statement once, in the configuration of the adapter, and a reviewer reads it there. The adapter then refuses each operation that the configuration does not list.
+A [data context](../../../terms/data-context/README.md) needs rows from the database of the organization, but nobody may send arbitrary SQL to that database. So a developer writes each statement once, in the configuration of the adapter, and a reviewer reads it there. The adapter then refuses each operation that the configuration does not list.
 
-The adapter also turns each failure of the database into a contract error. The step of a run can then retry a transient failure and stop on a permanent one.
+The adapter also turns each failure of the database into a contract error. The [step](../../../terms/step/README.md) of a [run](../../../terms/run/README.md) can then retry a transient failure and stop on a permanent one.
 
 ## Related Work
 
@@ -55,7 +55,7 @@ The configuration names the server, the database, the user, the TLS settings, th
 
 ### Startup: the statement compiler
 
-The adapter compiles each statement when the instance starts. A parameter has the form of a colon and a name. The compiler gives each name a number, and it gives two uses of one name the same number.
+The adapter compiles each statement when the [instance](../../../terms/instance/README.md) starts. A parameter has the form of a colon and a name. The compiler gives each name a number, and it gives two uses of one name the same number.
 
 ```
  select id, name from customers where email = :email or backup = :email
