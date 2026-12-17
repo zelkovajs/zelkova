@@ -75,6 +75,12 @@ export interface BrowserAdapterSettings {
   workerIdleTimeoutMs?: number;
   /** `browser.workerConnectTimeout` in milliseconds: the longest connect to the worker. A core before 0.12 does not send it. */
   workerConnectTimeoutMs?: number;
+  /**
+   * `browser.workerMaxAge` in milliseconds. A new call after this age of the connection
+   * gets a new connection. Without it, the connection has no maximum age. A core before
+   * 0.12 does not send it.
+   */
+  workerMaxAgeMs?: number;
 }
 
 /** Each browser adapter instance is a DataAdapter with these additions. */

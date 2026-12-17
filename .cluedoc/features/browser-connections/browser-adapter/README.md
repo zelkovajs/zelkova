@@ -8,7 +8,8 @@ sources:
   - packages/adapter-browser/src/install-chromium.ts  # the install commands of the Chromium build
   - packages/adapter-browser/test/adapter.test.ts  # acceptance tests 14 to 23
   - packages/adapter-browser/test/login.test.ts  # acceptance tests 26 and 27
-  - packages/adapter-browser/test/worker-idle.test.ts  # the idle close of the worker connection (#806)
+  - packages/adapter-browser/test/worker-idle.test.ts  # the idle close and the maximum age of the worker connection (#806, #807)
+  - packages/adapter-browser/test/worker-reconnect.test.ts  # the one reconnect at newContext (#807)
   - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)
   - packages/adapter-browser/src/local-worker.ts  # the worker script on the local Chromium
   - packages/core/src/data/adapters.ts  # the bind hook of each binding
@@ -93,7 +94,11 @@ stateDiagram-v2
     Idle --> Open: a new call
     Idle --> Closed: the idle time ends
     Open --> Closed: a disconnect, or the last adapter closes
+    Open --> Old: a new call after browser.workerMaxAge
+    Old --> Closed: the last hold on it ends
 ```
+
+With `browser.workerMaxAge`, a new call after that age gets a new connection. Each hold keeps the connection that it got, so an open login view stays on the old connection. The old connection closes after its last hold. For a short time, two connections can be open, and `release` closes both. If `newContext` fails on a browser that lost its connection, the call connects again once. No work of the call started yet (#807).
 
 ### Errors
 

@@ -617,8 +617,13 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...clockOption,
           ...quiet,
         });
-        const { maxDownloadBytes, workerIdleTimeoutMs, workerConnectTimeoutMs } = resolveBrowserSettings(values.browser);
-        const adapterSettings = { maxDownloadBytes, workerConnectTimeoutMs, ...(workerIdleTimeoutMs !== undefined ? { workerIdleTimeoutMs } : {}) };
+        const { maxDownloadBytes, workerIdleTimeoutMs, workerConnectTimeoutMs, workerMaxAgeMs } = resolveBrowserSettings(values.browser);
+        const adapterSettings = {
+          maxDownloadBytes,
+          workerConnectTimeoutMs,
+          ...(workerIdleTimeoutMs !== undefined ? { workerIdleTimeoutMs } : {}),
+          ...(workerMaxAgeMs !== undefined ? { workerMaxAgeMs } : {}),
+        };
         const bindBrowser = (connection: string, instance: BrowserConnectionAdapter): void => {
           const url = values.browser.workerUrl;
           const secret = env[BROWSER_WORKER_SECRET];

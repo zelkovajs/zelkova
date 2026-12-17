@@ -514,7 +514,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     // The next operation connects again.
     expect(await call(made, 'orders', {})).toEqual({ rows: 1 });
     // A call of the keeper, which has no idle time, stops the idle timer before the next test.
-    keeper.hold()();
+    keeper.hold().end();
   });
 
   it('prints no secret', () => {

@@ -324,6 +324,10 @@ export const CONFIG_SCHEMA = z.strictObject({
       'The instance closes its connection to the browser worker after this time with no browser operation, no session check and no open login view. The next call connects again. Without it, the connection stays open.',
     ),
     workerConnectTimeout: optional(positive, 'The longest time of one connect to the browser worker. A connect that takes longer fails with `source_unavailable`, and the step retries.'),
+    workerMaxAge: optional(
+      positive,
+      'The maximum age of the connection to the browser worker. A new call after this age gets a new connection, and the old connection closes after its last call. Set it below the request timeout of the platform of the worker. Without it, the connection has no maximum age.',
+    ),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -465,6 +469,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['browser.maxDownloadBytes', 'number'],
   ['browser.workerIdleTimeout', 'string'],
   ['browser.workerConnectTimeout', 'string'],
+  ['browser.workerMaxAge', 'string'],
   ['app.shutdownTimeout', 'string'],
 ]);
 
