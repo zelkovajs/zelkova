@@ -259,7 +259,8 @@ export class PostgresAdapter implements DataAdapter {
       const onAbort = (): void => stop(cancelledError(operation));
       const timer = setTimeout(
         () => stop(new ZelkovaError('timeout', `The PostgreSQL operation "${operation}" stopped at the statement timeout.`, { operation })),
-        this.#statementTimeoutMs + CLIENT_GRACE_MS,
+        // Node.js runs a timer above 2^31 - 1 ms after 1 ms, so a longer timeout waits that long (#808).
+        Math.min(this.#statementTimeoutMs + CLIENT_GRACE_MS, 2 ** 31 - 1),
       );
       signal.addEventListener('abort', onAbort, { once: true });
       work().then(

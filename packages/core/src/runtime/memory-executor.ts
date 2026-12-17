@@ -1,4 +1,4 @@
-import { ZelkovaError, standardOutput, writeLine } from '../contracts/index.js';
+import { ZelkovaError, standardOutput, timerMs, writeLine } from '../contracts/index.js';
 import type { OutputLine, RunId } from '../contracts/index.js';
 
 import { createRunExecution, queueName } from './execution.js';
@@ -332,7 +332,7 @@ export function memoryExecutor(options: MemoryExecutorOptions = {}): MemoryExecu
         // A real timer, not the clock of the host: a test clock does not move during close.
         let timer: ReturnType<typeof setTimeout> | undefined;
         const limit = new Promise<'timeout'>((resolve) => {
-          timer = setTimeout(() => resolve('timeout'), options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS);
+          timer = setTimeout(() => resolve('timeout'), timerMs(options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS));
           timer.unref?.();
         });
         const result = await Promise.race([Promise.allSettled(waits), limit]);
