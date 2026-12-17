@@ -1066,6 +1066,10 @@ connection without an owner cannot get a check setting. If an administrator remo
 or suspends the owner, the check setting stays. The page then shows that the check
 does not run.
 
+The session is the login of its owner. So a save of a different owner, or of no owner,
+deletes the session. The status becomes **Needs login**, and the new owner logs in. A
+save of the same owner keeps the session.
+
 The Adapters page links each browser adapter to the page of its connection.
 
 The page reads `GET /v1/browser-connections` and `GET /v1/browser-connections/<name>`.

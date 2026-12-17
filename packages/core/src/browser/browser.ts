@@ -528,8 +528,29 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
             throw new ZelkovaError('invalid_input', 'The owner of a browser connection must be an active person.', { field: 'owner' });
           }
         }
-        await tx.updateTable('browser_connections').set({ owner_id: owner, updated_at: now }).where('name', '=', name).execute();
-        await audit(tx, caller.accountId, 'browser.set-owner', name, { owner: owner ?? 'none' });
+        // The session is the login of the old owner, so a different owner does not get it (#817).
+        const sessionDeleted = owner !== current.owner_id && current.has_session;
+        await tx
+          .updateTable('browser_connections')
+          .set({
+            owner_id: owner,
+            updated_at: now,
+            ...(sessionDeleted
+              ? {
+                  session_enc: null,
+                  session_version: sql<number>`session_version + 1` as unknown as number,
+                  status: 'needs-login' as const,
+                  expired_at: null,
+                  session_updated_at: now,
+                  session_updated_by: caller.accountId,
+                  session_login_by: null,
+                  session_login_version: null,
+                }
+              : {}),
+          })
+          .where('name', '=', name)
+          .execute();
+        await audit(tx, caller.accountId, 'browser.set-owner', name, { owner: owner ?? 'none', sessionDeleted });
       }
       if (changes.check !== undefined) {
         const check = changes.check;

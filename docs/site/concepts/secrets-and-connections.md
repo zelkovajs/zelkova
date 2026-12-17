@@ -153,7 +153,9 @@ browser opens.
 ### The owner and the API
 
 An administrator sets the owner of each connection. The owner must be an active
-person. The owner and each person with `zelkova:adapters` manage the connection
+person. The session is the login of its owner. So a change to a different owner, or to
+no owner, deletes the session, and the status becomes `needs-login`. The new owner
+then logs in. The owner and each person with `zelkova:adapters` manage the connection
 through the API:
 
 | Request | What it does |

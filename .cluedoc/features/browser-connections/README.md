@@ -214,7 +214,7 @@ sequenceDiagram
 
 ### The session check on a schedule
 
-The check setting of a connection is a cron expression and a time zone. For a connection with a check setting, an owner and `in_use`, the module keeps one record `browser:<connection>` through the [scheduler](../scheduler/README.md). The record runs the built-in [workflow](../../terms/workflow/README.md) `zelkova.browser.check-session` as the owner, with `missed: 'skip'` and `overlap: 'skip'`. `setCheck` and `setOwner` change the record in their transaction. At startup step 7, `useSchedules` makes each record agree with its row.
+The check setting of a connection is a cron expression and a time zone. For a connection with a check setting, an owner and `in_use`, the module keeps one record `browser:<connection>` through the [scheduler](../scheduler/README.md). The record runs the built-in [workflow](../../terms/workflow/README.md) `zelkova.browser.check-session` as the owner, with `missed: 'skip'` and `overlap: 'skip'`. `setCheck` and `setOwner` change the record in their transaction. `setOwner` with a different owner also deletes the session, as a log out does, because the session is the login of the old owner (#817). At startup step 7, `useSchedules` makes each record agree with its row.
 
 A suspension of the owner pauses the record, and a reactivation does not turn it on again. The view of the connection then shows `check.paused: true`. The module reads it from the `schedules` row of the record, so the view needs no column of its own (#607). A save of the check setting or of the owner, or a start, turns the record on again while the owner is active.
 
