@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import { standardOutput } from '../contracts/index.js';
+import { standardOutput, timerMs } from '../contracts/index.js';
 import type { OutputLine, RunId } from '../contracts/index.js';
 import type { RetentionTarget, StoreContribution } from '../store/index.js';
 
@@ -257,7 +257,7 @@ function createDrain(): Drain {
           resolve();
         };
         waiters.push(end);
-        timer = setTimeout(end, ms);
+        timer = setTimeout(end, timerMs(ms));
       });
       clearTimeout(timer);
     },
