@@ -13,7 +13,7 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playw
 
 import { abortError, connectionFailed, credentialRejected, scriptError } from './errors.js';
 import { WORKER_PROXY_SERVER, useWorker, workerProxy } from './worker.js';
-import type { WorkerUse } from './worker.js';
+import type { WorkerHold, WorkerUse } from './worker.js';
 
 // The browser adapter of SPECS.md, section "Browser connections". `@BrowserAdapter`
 // turns a class with `isLoggedIn(page)` and `@BrowserOperation` methods into a data
@@ -245,7 +245,7 @@ async function withContext<T>(
   fn: (context: BrowserContext, page: Page, browser: Browser) => Promise<T>,
 ): Promise<T> {
   const { connection } = view;
-  let browser: Browser | null = null;
+  let browser = null as Browser | null;
   let context: BrowserContext | null = null;
   // A second `close` of Playwright does not wait for the first one. So each close here
   // waits for the same promise, and the call ends only after the context closed.
@@ -253,22 +253,39 @@ async function withContext<T>(
   const close = (): Promise<void> | undefined => (context === null ? undefined : (closing ??= context.close().catch(() => {})));
   const onAbort = (): void => void close();
   signal?.addEventListener('abort', onAbort, { once: true });
-  const end = bound.worker.hold();
+  const call = bound.worker.hold();
   try {
-    browser = await untilAbort(bound.worker.browser(), signal);
-    context = await newContext(browser, view, bound, state, viewport);
+    context = await openContext(call, signal, (opened) => {
+      browser = opened;
+      return newContext(opened, view, bound, state, viewport);
+    });
     if (signal?.aborted) throw abortError(signal, connection);
     // Playwright does not end a `newPage` when the context closes during it. So the work
     // also ends at the abort, and the `finally` below waits for the close.
     const page = await untilAbort(context.newPage(), signal);
-    return await untilAbort(fn(context, page, browser), signal);
+    return await untilAbort(fn(context, page, browser!), signal);
   } catch (error) {
     if (signal?.aborted) throw abortError(signal, connection);
     throw scriptError(error, connection, browser?.isConnected() ?? false);
   } finally {
     signal?.removeEventListener('abort', onAbort);
     await close();
-    end();
+    call.end();
+  }
+}
+
+/**
+ * Opens a context on the browser of the call. If `open` fails and the browser lost its
+ * connection, the call connects again once and opens the context on the new browser.
+ * No work of the call started yet, so this is safe (#807).
+ */
+async function openContext(call: WorkerHold, signal: AbortSignal | null, open: (browser: Browser) => Promise<BrowserContext>): Promise<BrowserContext> {
+  const browser = await untilAbort(call.browser(), signal);
+  try {
+    return await open(browser);
+  } catch (error) {
+    if (browser.isConnected()) throw error;
+    return open(await untilAbort(call.reconnect(), signal));
   }
 }
 
@@ -429,12 +446,14 @@ function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): Browse
 
     async openLoginView(state, viewport) {
       // An open login view keeps the connection open until its close.
-      const end = bound.worker.hold();
-      let browser: Browser | null = null;
+      const call = bound.worker.hold();
+      let browser = null as Browser | null;
       let opened: BrowserContext | null = null;
       try {
-        browser = await bound.worker.browser();
-        const context = await newContext(browser, view, bound, state, viewport);
+        const context = await openContext(call, null, (current) => {
+          browser = current;
+          return newContext(current, view, bound, state, viewport);
+        });
         opened = context;
         const page = await context.newPage();
         const cdp = await context.newCDPSession(page);
@@ -454,11 +473,11 @@ function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): Browse
               await second.close().catch(() => {});
             }
           },
-          close: () => context.close().catch(() => {}).finally(end),
+          close: () => context.close().catch(() => {}).finally(call.end),
         };
       } catch (error) {
         await opened?.close().catch(() => {});
-        end();
+        call.end();
         throw scriptError(error, view.connection, browser?.isConnected() ?? false);
       }
     },

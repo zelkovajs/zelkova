@@ -3775,8 +3775,8 @@ export interface LoginViewPage {
 
 /** browser.workerUrl and the worker secret. proxy is for a local test worker; the default is the proxy in the worker container. */
 export interface BrowserWorker { url: string; secret: string; proxy?: string }
-/** workerIdleTimeoutMs and workerConnectTimeoutMs are optional, so the adapter works with a core before 0.12 (#806). */
-export interface BrowserAdapterSettings { maxDownloadBytes: number; workerIdleTimeoutMs?: number; workerConnectTimeoutMs?: number }
+/** The worker times are optional, so the adapter works with a core before 0.12 (#806, #807). */
+export interface BrowserAdapterSettings { maxDownloadBytes: number; workerIdleTimeoutMs?: number; workerConnectTimeoutMs?: number; workerMaxAgeMs?: number }
 
 /** Each browser adapter instance is a DataAdapter with these additions. */
 export interface BrowserConnectionAdapter extends DataAdapter {
@@ -3993,6 +3993,8 @@ The holder renews `expires_at` every `browser.leaseTtl` divided by 3. `release` 
 - The connection opens at the first call. A call is a browser operation, a session check or an open login view. The lease of a context is not a call (#806).
 - Without `browser.workerIdleTimeout`, the connection stays open until the instance stops. With it, the adapter closes the connection after that time with no call. The next call opens a new connection. A call that starts during the close gets the new connection, not the closed one (#806).
 - Each connect waits up to `browser.workerConnectTimeout`. An older core sends no value, and the adapter then waits 30 s (#806).
+- With `browser.workerMaxAge`, a new call after that age of the connection gets a new connection. The age starts at the connect. Each call keeps the connection that it got until its end. The old connection closes after its last call, so for a short time two connections can be open. `release` at the shutdown closes all of them. Without the setting, the connection has no maximum age (#807).
+- If `newContext` fails and the browser is no longer connected, the call connects again once and opens the context on the new connection. No work of the call started yet. A second failure is the error of the call (#807).
 
 - A gate in the worker container passes on only a WebSocket upgrade with the right secret. `run-server` listens on `127.0.0.1` of the container, without `--unsafe` and behind the gate. The worker is on a private network with the core, with no published port.
 - The gate sets the browser and the launch options of each connection itself: Chromium with the channel `chromium`. That build reads the policy file with the WebRTC policy. The headless shell does not read it (#411). The image starts Chromium through `chrome-wrapper.sh`, which adds a last `--disable-features` switch with `AcceptCHFrame` and the features that playwright-core turns off (#751).
@@ -4133,6 +4135,7 @@ The login view is a path out of the core that does not go through the outbound g
 | `browser.maxDownloadBytes` | integer | 100 MiB | Config file |
 | `browser.workerIdleTimeout` | duration | none: the connection to the worker stays open | Config file |
 | `browser.workerConnectTimeout` | duration | `30s` | Config file |
+| `browser.workerMaxAge` | duration | none: the connection to the worker has no maximum age | Config file |
 | `maxContexts` | integer, at least 1, for each connection | 1 | The code: `configure({ maxContexts })` |
 
 The worker secret is a bootstrap secret, as `OP_SERVICE_ACCOUNT_TOKEN` is. The worker container needs the same value before it starts, so the platform's secret manager gives it to both containers. The secret store adapter only reads, and an administrator sets each reference through a running instance. So the secret store cannot give the worker container its value. `zelkova config` prints `<secret>` in place of the value. `zelkova dev` writes a new secret into `.zelkova/` for its local worker.

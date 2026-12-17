@@ -387,6 +387,12 @@ describe('the session at rest and the port', () => {
     expect(() => resolveBrowserSettings({ workerIdleTimeout: '0s' })).toThrow(/browser.workerIdleTimeout/);
   });
 
+  it('browser.workerMaxAge has no default (#807)', () => {
+    expect(resolveBrowserSettings()).toMatchObject({ workerMaxAgeMs: undefined });
+    expect(resolveBrowserSettings({ workerMaxAge: '50m' })).toMatchObject({ workerMaxAgeMs: 3_000_000 });
+    expect(() => resolveBrowserSettings({ workerMaxAge: '0s' })).toThrow(/browser.workerMaxAge/);
+  });
+
   it('a lease outside an operation is an internal error', async () => {
     await expect(browser.sessions.lease('portal', new AbortController().signal)).rejects.toMatchObject({ code: 'internal' });
   });

@@ -547,6 +547,12 @@ the instance share it. The first browser call opens the connection.
 - With `browser.workerIdleTimeout`, the instance closes the connection after that time
   with no call. A call is a browser operation, a session check or an open login view.
   The next call opens a new connection.
+- With `browser.workerMaxAge`, a new call after that age of the connection opens a new
+  connection. The old connection stays open for the calls and the login views that
+  use it, and it closes after the last of them. Without the setting, the connection
+  has no maximum age.
+- If the connection closes just before a call opens its browser context, the call
+  connects again once. No work of the call started, so the call does not fail.
 - `browser.workerConnectTimeout` limits each connect. The default is `30s`. A connect
   that takes longer fails with `source_unavailable`, and the step tries again.
 
@@ -562,6 +568,9 @@ in progress. Read these points before you put the worker on such a platform.
 - Cloud Run ends a request after 60 minutes at most. It then closes the connection.
   A browser operation in progress fails with `source_unavailable`, and its step tries
   again.
+- Set `browser.workerMaxAge` below the request timeout of the platform. Keep a margin
+  for the longest browser operation and the longest login view. For example, with a
+  timeout of 60 minutes and a `browser.loginViewTimeout` of `10m`, set `45m`.
 - After a scale to zero, the next connect waits for the start of the worker.
   Chromium can need more than `30s` to start. If the first connect fails, set a longer
   `browser.workerConnectTimeout`.
