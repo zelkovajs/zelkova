@@ -715,15 +715,15 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         await entry({ event: 'start' });
         // Only the person of the last login gets the stored session. Each other person
         // starts with an empty context, so the view never shows the account of a different person (#816).
-        // The read comes first. A login or a write after it changes the login version, and the view then starts empty.
-        const stored = await sessions.read(name);
-        const login = await store.db
+        const stored = await store.db
           .selectFrom('browser_connections')
-          .select(['session_login_by', 'session_login_version'])
+          .select('session_enc')
           .where('name', '=', name)
+          .where('session_login_by', '=', actor)
+          .whereRef('session_login_version', '=', 'session_version')
           .executeTakeFirst();
-        const own = login?.session_login_by === actor && Number(login.session_login_version) === stored.version;
-        const page = await driver.openLoginView(own ? stored.state : null, size);
+        const state = stored?.session_enc == null ? null : await store.crypto.decrypt<StorageState>(stored.session_enc, encContext(name));
+        const page = await driver.openLoginView(state, size);
         view = await startLoginView({
           page,
           viewport: size,

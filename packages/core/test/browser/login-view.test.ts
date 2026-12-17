@@ -316,6 +316,27 @@ describe('the login view WebSocket', () => {
     expect(opened).toEqual([null]);
   });
 
+  it('gives the login person only to a row that a person saved, at the migration', async () => {
+    const second = (browserMigrations as SqlMigration[])[1]!;
+    await h.pg.query('alter table browser_connections drop column session_login_by, drop column session_login_version');
+    await h.pg.query(
+      `insert into browser_connections (name, adapter, origins, login_url, status, session_enc, session_version, session_updated_by)
+       values ('by-person', 'a', '{}', 'https://a.test/', 'active', decode('00', 'hex'), 3, $1), ('by-run', 'a', '{}', 'https://a.test/', 'active', decode('00', 'hex'), 5, null),
+              ('logged-out', 'a', '{}', 'https://a.test/', 'needs-login', null, 2, $1)`,
+      [h.bob.id],
+    );
+    for (const statement of second.sql) await h.pg.query(statement);
+    const rows = await h.pg.query<{ name: string; session_login_by: string | null; session_login_version: string | null }>(
+      `select name, session_login_by, session_login_version::text from browser_connections where name <> 'portal' order by name`,
+      [],
+    );
+    expect(rows.rows).toEqual([
+      { name: 'by-person', session_login_by: h.bob.id, session_login_version: '3' },
+      { name: 'by-run', session_login_by: null, session_login_version: null },
+      { name: 'logged-out', session_login_by: null, session_login_version: null },
+    ]);
+  });
+
   it('gives no stored session after a log out', async () => {
     await setOwner(h.bob.id);
     await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
