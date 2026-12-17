@@ -20,6 +20,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
     'The unique index covers only rows with no run_id. An older instance always writes a run_id, so the index does not refuse its rows.',
   '202612100700_scheduler_managed-by':
     'The check is on a new column that allows null and has no default. An older instance does not write the column, and the check allows null.',
+  '202612170100_browser_session-login-by':
+    'The foreign key is on a new column that allows null. An older instance does not write the column, and no code deletes an account. The login view gives a session only while session_login_version equals session_version, and each session write of an older instance makes them differ.',
 };
 
 const NAME = String.raw`(?:"[^"]+"|[a-z_][a-z0-9_$]*)`;

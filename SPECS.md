@@ -3894,6 +3894,8 @@ create table browser_connections (
   session_version     bigint not null default 0,    -- +1 for each write and each log out
   session_updated_at  timestamptz,
   session_updated_by  text references accounts(id), -- null for the write-back of a run
+  session_login_by    text references accounts(id), -- the person of the last login; the write-back of a run keeps it
+  session_login_version bigint,                     -- the session_version that still holds that login
   updated_at          timestamptz not null default now(),
   check ((check_cron is null) = (check_timezone is null))
 );
@@ -4061,7 +4063,7 @@ The server then does these steps:
 1. It marks the code used before anything else.
 2. It takes a context lease with the purpose `check`, and calls `BrowserDriver.check(state)` on the worker.
 3. If the check fails, it stores nothing, and answers `400 invalid_input`. If it gets no lease or no worker, it marks the code unused again, and answers `503 source_unavailable` with `context_limit` or `connection_failed`. An open login view that holds the last free context gives `context_limit` at once.
-4. If the check passes, it saves the filtered state as the new session and adds 1 to the version. The status becomes `active`, and `session_updated_by` is the account of the person.
+4. If the check passes, it saves the filtered state as the new session and adds 1 to the version. The status becomes `active`, and `session_updated_by` and `session_login_by` are the account of the person.
 5. In the same transaction, it answers each open re-login wait of the connection and writes a `browser.session-saved` admin entry with `via: 'cli'`.
 
 The command keeps no copy of the session in a file. No error and no output line holds a cookie, a storage value or the code. A save from a person has no version check, because a login replaces each older session. It still adds 1 to the version, so the write-back of a run that read the old version loses.
@@ -4078,13 +4080,15 @@ The command keeps no copy of the session in a file. No error and no output line 
 
 1. The page `/connections/<name>/login` opens a WebSocket to `GET /v1/browser-connections/{name}/login-view`. The upgrade route checks the session and the `Origin` header, as `server/authenticate.ts` does for a `POST`. It also checks that the person is the owner or holds `zelkova:adapters`.
 2. The module takes a context lease with the purpose `login-view` and the account of the person. If a different person has the login view open, the server sends `{ "type": "busy", "by": <display name> }` and closes the WebSocket. A new view of the same person on the same instance replaces the old view. So a reload of the page works.
-3. It calls `BrowserDriver.openLoginView` with the stored session or `null`, and a viewport of at most 1280 × 720. The context uses the filter proxy of the allowed origins.
+3. It calls `BrowserDriver.openLoginView` with the stored session of the person or `null`, and a viewport of at most 1280 × 720. The paragraph 'The session of a login view' below states the rule. The context uses the filter proxy of the allowed origins.
 4. It calls `Page.startScreencast` with JPEG, quality 70. It sends `{ "type": "ready", "width", "height" }` with the viewport. It acknowledges each frame with `Page.screencastFrameAck`, and sends each frame as one binary WebSocket message.
 5. It sends each input event of the view to the page with the `Input` domain of CDP. Decision 0008, check 6, gives the table of the events.
 6. After each navigation of the page, and at most once every 5 seconds, it calls `loggedIn()`. When the check passes, it saves the session as the CLI login does, with `via: 'login-view'`. It then sends `{ "type": "saved" }`, closes the context and releases the lease.
 7. After `browser.loginViewTimeout`, or when the WebSocket closes, it closes the context and saves nothing. It sends `{ "type": "closed", "reason" }` with `cancelled`, `timeout` or `error` before it closes the WebSocket.
 
 The view draws each frame on a canvas with `createImageBitmap`, and takes the keys in a hidden `textarea`. During an input method composition, the view sends no key. At `compositionend` and at a paste, it sends the text with `Input.insertText`. So the view needs no change of the Content-Security-Policy of the console. The login view works only with Chromium, because the screencast is a Chromium feature.
+
+**The session of a login view (#816).** The view gets the stored session only when `session_login_by` is the account of the person and `session_login_version` equals `session_version`. Each other person gets `null`, so the view never shows the account of a different person. A login sets both columns. The write-back of a run moves `session_login_version` with `session_version`. An instance of an older release writes neither column, so its write makes the versions differ.
 
 The login view is a path out of the core that does not go through the outbound group ([The four groups of the core](docs/site/overview/architecture.md#the-four-groups-of-the-core)). Only the owner and administrators can open it. Each start and each end writes a `browser.login-view` admin entry with the result: `saved`, `cancelled`, `timeout` or `error`. No entry holds a frame, a key or the session.
 

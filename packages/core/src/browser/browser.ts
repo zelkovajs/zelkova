@@ -462,6 +462,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           expired_at: null,
           session_updated_at: now,
           session_updated_by: actor,
+          session_login_by: actor,
+          session_login_version: sql<number>`session_version + 1` as unknown as number,
           updated_at: now,
         })
         .where('name', '=', name)
@@ -601,6 +603,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
             expired_at: null,
             session_updated_at: now,
             session_updated_by: caller.accountId,
+            session_login_by: null,
+            session_login_version: null,
             updated_at: now,
           })
           .where('name', '=', name)
@@ -709,7 +713,17 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         })());
       try {
         await entry({ event: 'start' });
-        const page = await driver.openLoginView((await sessions.read(name)).state, size);
+        // Only the person of the last login gets the stored session. Each other person
+        // starts with an empty context, so the view never shows the account of a different person (#816).
+        const stored = await store.db
+          .selectFrom('browser_connections')
+          .select('session_enc')
+          .where('name', '=', name)
+          .where('session_login_by', '=', actor)
+          .whereRef('session_login_version', '=', 'session_version')
+          .executeTakeFirst();
+        const state = stored?.session_enc == null ? null : await store.crypto.decrypt<StorageState>(stored.session_enc, encContext(name));
+        const page = await driver.openLoginView(state, size);
         view = await startLoginView({
           page,
           viewport: size,
@@ -760,6 +774,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           session_version: sql<number>`session_version + 1` as unknown as number,
           session_updated_at: clock.now(),
           session_updated_by: null,
+          // The write-back keeps the person of the login. After a write of an older release, the versions differ and stay different.
+          session_login_version: sql<number>`case when session_login_version = session_version then session_version + 1 else session_login_version end` as unknown as number,
           updated_at: clock.now(),
         })
         .where('name', '=', name)

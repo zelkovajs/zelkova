@@ -21,6 +21,13 @@ export interface BrowserConnectionsTable {
   session_version: ColumnType<string, number | undefined, number>;
   session_updated_at: Date | null;
   session_updated_by: string | null;
+  /** The person of the last login. The write-back of a run keeps it. */
+  session_login_by: string | null;
+  /**
+   * The `session_version` that still holds the login of `session_login_by`. An instance
+   * of an older release does not write it, so its write makes the two versions differ.
+   */
+  session_login_version: ColumnType<string | null, number | null | undefined, number | null>;
   updated_at: ColumnType<Date, Date | undefined, Date>;
 }
 
@@ -101,6 +108,16 @@ export const browserMigrations: Migration[] = [
         purge_after  timestamptz not null
       )`,
       `create index browser_upload_codes_by_purge on browser_upload_codes (purge_after)`,
+    ],
+  },
+  {
+    // The migration only adds columns, so an older instance runs on the new schema.
+    // A session that a run wrote back has no known person. Its login view starts empty.
+    id: '202612170100_browser_session-login-by',
+    sql: [
+      `alter table browser_connections add column session_login_by text references accounts(id), add column session_login_version bigint`,
+      `update browser_connections set session_login_by = session_updated_by, session_login_version = session_version
+         where session_enc is not null and session_updated_by is not null`,
     ],
   },
 ];

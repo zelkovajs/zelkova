@@ -1031,6 +1031,10 @@ Zelkova saves the session. Each run that waits for the login then continues. The
 console then opens the page of the connection, and the page says that the login is
 complete.
 
+The view starts with the stored session only for the person of the last login. That
+person can, for example, skip a device check of the site. Each other person starts
+with an empty browser, and never sees the account of a different person.
+
 The view shows the size of the screen, at most 1280 × 720. The site can open only the
 allowed origins of the connection. A link to a different origin shows an error page.
 
