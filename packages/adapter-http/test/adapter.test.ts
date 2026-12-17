@@ -306,6 +306,12 @@ describe('HttpApiAdapter', () => {
       expect(Date.now() - started).toBeLessThan(2_000);
     });
 
+    it('keeps a timeout above the timer limit of Node.js, so the request does not stop at once (#808)', async () => {
+      const long = new HttpApiAdapter(config({ timeout: '30d' }));
+      await long.open(FAKE_TOKEN);
+      await expect(long.execute('customerById', { id: 'c1' }, context())).resolves.toBeDefined();
+    });
+
     it('maps a reply that does not match the output schema to internal', async () => {
       const error = await failure(adapter.execute('wrongOutput', {}, context()));
       expect(error.code).toBe('internal');

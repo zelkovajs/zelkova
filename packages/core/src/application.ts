@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
+import { ZelkovaError, parseDuration, standardOutput, systemClock, timerMs, writeLine } from './contracts/index.js';
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
@@ -873,7 +873,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
       stopping = (async () => {
         let timer: NodeJS.Timeout | undefined;
         const timeout = new Promise<'timeout'>((resolve) => {
-          timer = setTimeout(() => resolve('timeout'), shutdownTimeoutMs);
+          timer = setTimeout(() => resolve('timeout'), timerMs(shutdownTimeoutMs));
           timer.unref();
         });
         const result = await Promise.race([stopModules().then(() => 'done' as const), timeout]);

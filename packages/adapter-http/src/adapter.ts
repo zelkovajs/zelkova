@@ -293,10 +293,11 @@ export class HttpApiAdapter implements DataAdapter {
   ): Promise<{ status: number; replyHeaders: Headers; text: string }> {
     const controller = new AbortController();
     let timedOut = false;
+    // Node.js runs a timer above 2^31 - 1 ms after 1 ms, so a longer timeout waits that long (#808).
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, this.#timeoutMs);
+    }, Math.min(this.#timeoutMs, 2 ** 31 - 1));
     const onAbort = (): void => controller.abort();
     signal.addEventListener('abort', onAbort, { once: true });
     try {
