@@ -126,7 +126,15 @@ describe('the connection to the browser worker', () => {
     expect(connects[0]!.timeout).toBe(30_000);
   });
 
-  it('connects with browser.workerConnectTimeout', async () => {
+  it('keeps the connection open for an idle time above the limit of a Node.js timer', async () => {
+    const worker = use({ workerIdleTimeoutMs: 30 * 24 * 60 * 60 * 1_000 });
+    worker.hold()();
+    await worker.browser();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(connects[0]!.browser.closed).toBe(false);
+  });
+
+    it('connects with browser.workerConnectTimeout', async () => {
     const worker = use({ workerConnectTimeoutMs: 90_000 });
     await worker.browser();
     expect(connects[0]!.timeout).toBe(90_000);

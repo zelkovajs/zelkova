@@ -107,10 +107,14 @@ export function useWorker(worker: BrowserWorker, settings: Partial<BrowserAdapte
         entry.calls -= 1;
         const idleMs = settings.workerIdleTimeoutMs;
         if (entry.calls > 0 || idleMs === undefined || entry.browser === null) return;
-        entry.idle = setTimeout(() => {
-          entry.idle = null;
-          void disconnect(entry);
-        }, idleMs);
+        // A Node.js timer fires at once above 2^31 - 1 ms, so a longer idle time waits that long.
+        entry.idle = setTimeout(
+          () => {
+            entry.idle = null;
+            void disconnect(entry);
+          },
+          Math.min(idleMs, 2 ** 31 - 1),
+        );
         // The timer does not keep the process alive.
         entry.idle.unref();
       };
