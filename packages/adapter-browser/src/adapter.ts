@@ -97,7 +97,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
 
       bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver {
         void this.#bound?.worker.release();
-        this.#bound = { sessions, worker: useWorker(worker), secret: worker.secret, proxy: worker.proxy ?? WORKER_PROXY_SERVER, settings };
+        this.#bound = { sessions, worker: useWorker(worker, settings), secret: worker.secret, proxy: worker.proxy ?? WORKER_PROXY_SERVER, settings };
         return driverOf(this.browser, this.#site, this.#bound);
       }
 
@@ -253,6 +253,7 @@ async function withContext<T>(
   const close = (): Promise<void> | undefined => (context === null ? undefined : (closing ??= context.close().catch(() => {})));
   const onAbort = (): void => void close();
   signal?.addEventListener('abort', onAbort, { once: true });
+  const end = bound.worker.hold();
   try {
     browser = await untilAbort(bound.worker.browser(), signal);
     context = await newContext(browser, view, bound, state, viewport);
@@ -267,6 +268,7 @@ async function withContext<T>(
   } finally {
     signal?.removeEventListener('abort', onAbort);
     await close();
+    end();
   }
 }
 
@@ -426,9 +428,12 @@ function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): Browse
       ),
 
     async openLoginView(state, viewport) {
-      const browser = await bound.worker.browser();
+      // An open login view keeps the connection open until its close.
+      const end = bound.worker.hold();
+      let browser: Browser | null = null;
       let opened: BrowserContext | null = null;
       try {
+        browser = await bound.worker.browser();
         const context = await newContext(browser, view, bound, state, viewport);
         opened = context;
         const page = await context.newPage();
@@ -449,11 +454,12 @@ function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): Browse
               await second.close().catch(() => {});
             }
           },
-          close: () => context.close().catch(() => {}),
+          close: () => context.close().catch(() => {}).finally(end),
         };
       } catch (error) {
         await opened?.close().catch(() => {});
-        throw scriptError(error, view.connection, browser.isConnected());
+        end();
+        throw scriptError(error, view.connection, browser?.isConnected() ?? false);
       }
     },
   };

@@ -617,14 +617,15 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...clockOption,
           ...quiet,
         });
-        const { maxDownloadBytes } = resolveBrowserSettings(values.browser);
+        const { maxDownloadBytes, workerIdleTimeoutMs, workerConnectTimeoutMs } = resolveBrowserSettings(values.browser);
+        const adapterSettings = { maxDownloadBytes, workerConnectTimeoutMs, ...(workerIdleTimeoutMs !== undefined ? { workerIdleTimeoutMs } : {}) };
         const bindBrowser = (connection: string, instance: BrowserConnectionAdapter): void => {
           const url = values.browser.workerUrl;
           const secret = env[BROWSER_WORKER_SECRET];
           // Startup steps 1 and 2 refuse a browser adapter without them, so this is a defect.
           if (url === undefined || secret === undefined) throw new ZelkovaError('internal', 'The browser worker has no URL or no secret.');
           const proxy = options.browserWorkerProxy;
-          const driver = instance.bind(browser.sessions, { url, secret, ...(proxy !== undefined ? { proxy } : {}) }, { maxDownloadBytes });
+          const driver = instance.bind(browser.sessions, { url, secret, ...(proxy !== undefined ? { proxy } : {}) }, adapterSettings);
           browser.drivers.set(connection, driver);
         };
         const accessModule = await createAccess({

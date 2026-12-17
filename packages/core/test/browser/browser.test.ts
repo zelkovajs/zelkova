@@ -381,6 +381,12 @@ describe('the session at rest and the port', () => {
     expect(() => resolveBrowserSettings({ maxDownloadBytes: 0 })).toThrow(/browser.maxDownloadBytes/);
   });
 
+  it('browser.workerIdleTimeout has no default, and browser.workerConnectTimeout is 30s by default (#806)', () => {
+    expect(resolveBrowserSettings()).toMatchObject({ workerIdleTimeoutMs: undefined, workerConnectTimeoutMs: 30_000 });
+    expect(resolveBrowserSettings({ workerIdleTimeout: '5m', workerConnectTimeout: '2m' })).toMatchObject({ workerIdleTimeoutMs: 300_000, workerConnectTimeoutMs: 120_000 });
+    expect(() => resolveBrowserSettings({ workerIdleTimeout: '0s' })).toThrow(/browser.workerIdleTimeout/);
+  });
+
   it('a lease outside an operation is an internal error', async () => {
     await expect(browser.sessions.lease('portal', new AbortController().signal)).rejects.toMatchObject({ code: 'internal' });
   });

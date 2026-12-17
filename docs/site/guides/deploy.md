@@ -537,6 +537,38 @@ with `source_unavailable`, and its step tries again. The instance continues, and
 connects again at the next operation. So restart the worker at any time, for example
 with a restart policy of your platform.
 
+### The connection to the worker
+
+Each instance keeps one WebSocket connection to the worker. All browser adapters of
+the instance share it. The first browser call opens the connection.
+
+- Without `browser.workerIdleTimeout`, the connection stays open until the instance
+  stops.
+- With `browser.workerIdleTimeout`, the instance closes the connection after that time
+  with no call. A call is a browser operation, a session check or an open login view.
+  The next call opens a new connection.
+- `browser.workerConnectTimeout` limits each connect. The default is `30s`. A connect
+  that takes longer fails with `source_unavailable`, and the step tries again.
+
+### A worker on a serverless platform
+
+A serverless platform, for example Cloud Run, counts the open WebSocket as one request
+in progress. Read these points before you put the worker on such a platform.
+
+- The platform does not stop the worker while the connection is open. So the worker
+  scales to zero only with `browser.workerIdleTimeout`.
+- One instance sends all its browser work through one connection. The platform then
+  starts no second worker for one instance.
+- Cloud Run ends a request after 60 minutes at most. It then closes the connection.
+  A browser operation in progress fails with `source_unavailable`, and its step tries
+  again.
+- After a scale to zero, the next connect waits for the start of the worker.
+  Chromium can need more than `30s` to start. If the first connect fails, set a longer
+  `browser.workerConnectTimeout`.
+- Each scheduled session check of a browser connection opens the connection. So the
+  check schedules wake the worker, and they set the lowest cost of a worker that
+  scales to zero.
+
 ### The local worker of `zelkova dev`
 
 `zelkova dev` starts a local worker in Docker when three conditions are true. The
