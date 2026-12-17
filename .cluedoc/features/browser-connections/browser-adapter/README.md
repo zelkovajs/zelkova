@@ -8,6 +8,7 @@ sources:
   - packages/adapter-browser/src/install-chromium.ts  # the install commands of the Chromium build
   - packages/adapter-browser/test/adapter.test.ts  # acceptance tests 14 to 23
   - packages/adapter-browser/test/login.test.ts  # acceptance tests 26 and 27
+  - packages/adapter-browser/test/worker-idle.test.ts  # the idle close of the worker connection (#806)
   - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)
   - packages/adapter-browser/src/local-worker.ts  # the worker script on the local Chromium
   - packages/core/src/data/adapters.ts  # the bind hook of each binding
@@ -81,6 +82,18 @@ The port must exist before access management opens the adapters. Access manageme
 ### The worker connection
 
 All adapters of one process share one connection for each worker address and secret. At a disconnect, the adapter drops the browser, and the next call connects again. The last adapter that closes also closes the connection. A refused connection names the status 401 or 428, never the secret.
+
+Each adapter operation, each session check and each open login view holds the connection. With `browser.workerIdleTimeout`, the connection closes after that time with no hold. The close drops the browser first, so a new call opens a new connection. Without the setting, the connection stays open, and a serverless worker never scales to zero. `browser.workerConnectTimeout` limits each connect. A core before 0.12 sends neither value, and the adapter then waits 30 s for a connect (#806).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: the first call connects
+    Open --> Idle: the last hold ends, with browser.workerIdleTimeout
+    Idle --> Open: a new call
+    Idle --> Closed: the idle time ends
+    Open --> Closed: a disconnect, or the last adapter closes
+```
 
 ### Errors
 

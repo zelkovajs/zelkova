@@ -19,7 +19,7 @@ const ids = createIdGenerator(systemClock);
 let db: Database;
 let project: Project;
 // FakeBrowser is a browser adapter, so step 2 needs browser.workerUrl, and step 1 then needs the secret (#411).
-const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/', maxDownloadBytes: 2048 } };
+const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/', maxDownloadBytes: 2048, workerIdleTimeout: '5m', workerConnectTimeout: '45s' } };
 const WORKER_ENV = { ZELKOVA_BROWSER_WORKER_SECRET: 'a'.repeat(64) };
 const apps: StartedApplication[] = [];
 
@@ -91,13 +91,13 @@ describe('the browser module in an instance', () => {
     expect((failure as StartupError).problems.join('\n')).toContain('No role grants "connections:portal"');
   });
 
-  it('binds each browser adapter at step 6, before its open, and gives its driver to the browser module (#410)', async () => {
+  it('binds each browser adapter at step 6, before its open, with its settings, and gives its driver to the browser module (#410, #806)', async () => {
     binds.length = 0;
     const app = await started(TwoConnections);
     const modules = app.modules()!;
     expect(binds.map(({ connection, worker, settings, opened }) => ({ connection, worker, settings, opened })).sort((a, b) => a.connection.localeCompare(b.connection))).toEqual([
-      { connection: 'crm-web', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048 }, opened: false },
-      { connection: 'portal', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048 }, opened: false },
+      { connection: 'crm-web', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048, workerIdleTimeoutMs: 300_000, workerConnectTimeoutMs: 45_000 }, opened: false },
+      { connection: 'portal', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048, workerIdleTimeoutMs: 300_000, workerConnectTimeoutMs: 45_000 }, opened: false },
     ]);
     for (const bind of binds) expect(bind.sessions).toBe(modules.browser.sessions);
     expect(modules.browser.drivers.get('portal')).toBe(binds.find((bind) => bind.connection === 'portal')!.driver);

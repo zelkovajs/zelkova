@@ -491,6 +491,32 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(await openContexts()).toBe(0);
   });
 
+  it('closes the idle worker connection after an operation, and an open login view keeps it open (#806)', async () => {
+    const made = new Portal(config());
+    const driver = made.bind(memoryPort(site.login()), worker.settings, { maxDownloadBytes: MAX_DOWNLOAD, workerIdleTimeoutMs: 300 });
+    adapters.push(made);
+    const shared = (): Promise<unknown> => keeper.browser();
+    await call(made, 'orders', {});
+    const first = await shared();
+    await new Promise((done) => setTimeout(done, 600));
+    expect(await shared()).not.toBe(first);
+    const view = await driver.openLoginView(null, { width: 640, height: 480 });
+    const second = await shared();
+    try {
+      await new Promise((done) => setTimeout(done, 600));
+      expect(await shared()).toBe(second);
+      expect(await view.loggedIn()).toBeNull();
+    } finally {
+      await view.close();
+    }
+    await new Promise((done) => setTimeout(done, 600));
+    expect(await shared()).not.toBe(second);
+    // The next operation connects again.
+    expect(await call(made, 'orders', {})).toEqual({ rows: 1 });
+    // A call of the keeper, which has no idle time, stops the idle timer before the next test.
+    keeper.hold()();
+  });
+
   it('prints no secret', () => {
     expect(worker.output()).not.toContain(worker.settings.secret);
   });

@@ -67,6 +67,14 @@ export interface BrowserWorker {
 export interface BrowserAdapterSettings {
   /** `browser.maxDownloadBytes`: the largest download of one operation. */
   maxDownloadBytes: number;
+  /**
+   * `browser.workerIdleTimeout` in milliseconds. The adapter closes the connection to the
+   * worker after this time with no call. Without it, the connection stays open. A core
+   * before 0.12 does not send it.
+   */
+  workerIdleTimeoutMs?: number;
+  /** `browser.workerConnectTimeout` in milliseconds: the longest connect to the worker. A core before 0.12 does not send it. */
+  workerConnectTimeoutMs?: number;
 }
 
 /** Each browser adapter instance is a DataAdapter with these additions. */

@@ -319,6 +319,11 @@ export const CONFIG_SCHEMA = z.strictObject({
       'The URL of the browser worker, for example `ws://browser-worker:3000/`. An application with a browser adapter needs it. `zelkova dev` starts a local worker when it is not set.',
     ),
     maxDownloadBytes: optional(count, 'The largest file that one browser operation downloads, in bytes. A larger download fails with `invalid_input`.'),
+    workerIdleTimeout: optional(
+      positive,
+      'The instance closes its connection to the browser worker after this time with no browser operation, no session check and no open login view. The next call connects again. Without it, the connection stays open.',
+    ),
+    workerConnectTimeout: optional(positive, 'The longest time of one connect to the browser worker. A connect that takes longer fails with `source_unavailable`, and the step retries.'),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -458,6 +463,8 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['telemetry.interval', 'string'],
   ['browser.workerUrl', 'string'],
   ['browser.maxDownloadBytes', 'number'],
+  ['browser.workerIdleTimeout', 'string'],
+  ['browser.workerConnectTimeout', 'string'],
   ['app.shutdownTimeout', 'string'],
 ]);
 
