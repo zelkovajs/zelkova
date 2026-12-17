@@ -5,7 +5,7 @@ import { sql } from 'kysely';
 
 import { METADATA_SETTINGS, StartupError, Zelkova, ZelkovaModule, migrateApplication, moduleContributions } from '../index.js';
 import type { ExecutorDeps, RunningModules, StartedApplication } from '../index.js';
-import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, toZelkovaError } from '../contracts/index.js';
+import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, timerMs, toZelkovaError } from '../contracts/index.js';
 import type { AccountId, BudgetScope, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, Schedule, ScheduleInput, WaitId } from '../contracts/index.js';
 import type { RoleDefinition } from '../access/index.js';
 import { contextOf, operationsOf } from '../data/index.js';
@@ -678,7 +678,7 @@ class Changes {
       const timer = setTimeout(() => {
         this.#waiters.delete(waiter);
         resolve(false);
-      }, ms);
+      }, timerMs(ms));
       this.#waiters.add(waiter);
     });
   }

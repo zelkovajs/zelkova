@@ -88,7 +88,8 @@ export class OAuthTokenSource {
   async #refresh(): Promise<CachedToken> {
     const client = this.#client;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
+    // Node.js runs a timer above 2^31 - 1 ms after 1 ms, so a longer timeout waits that long (#808).
+    const timer = setTimeout(() => controller.abort(), Math.min(this.#timeoutMs, 2 ** 31 - 1));
     let status: number;
     let headers: Headers;
     let text: string;
