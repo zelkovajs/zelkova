@@ -173,7 +173,10 @@ describe('the routes of /v1/browser-connections', () => {
 
   it('deletes the session at a change of the owner to a different value, and only then (#817)', async () => {
     const view = () => browser.connections.get(session(h.alice.id), 'portal');
+    // A connection with no session stays as it is.
+    const empty = await browser.sessions.read('portal');
     await setOwner(h.bob.id);
+    expect(await browser.sessions.read('portal')).toEqual(empty);
     await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
     const { version } = await browser.sessions.read('portal');
 

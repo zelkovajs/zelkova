@@ -449,8 +449,18 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
    * connection. After the commit, the runtime wakes their runs.
    */
   const saveFromPerson = async (name: string, state: StorageState, actor: AccountId, via: 'cli' | 'login-view' | 'test'): Promise<ConnectionRow> => {
+    // Access management reads outside the transaction, so this read comes before it.
+    const admin = via !== 'test' && (await holdsAdapters({ accountId: actor, accountKind: 'person', via: { kind: 'session' } }));
     const saved = await store.transaction(async (tx) => {
       const row = await rowOf(name, tx);
+      // The right can go between the start of a login and its save, for example at a change
+      // of the owner during an open login view. The lock on the row makes the owner check exact (#817).
+      if (via !== 'test' && row.owner_id !== actor && !admin) {
+        throw new ZelkovaError('permission_denied', 'Only the owner of the browser connection or an administrator can save its session.', {
+          connection: name,
+          reason: 'not_owner',
+        });
+      }
       const filtered = filterStorageState(state, row.origins);
       const now = clock.now();
       await tx

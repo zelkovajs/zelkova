@@ -348,6 +348,20 @@ describe('the login view WebSocket', () => {
     expect(opened).toEqual([null]);
   });
 
+  it('saves no session of a person who lost the owner role during the view (#817)', async () => {
+    await setOwner(h.bob.id);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    await setOwner(h.alice.id);
+    const page = pages[0]!;
+    page.state = sessionWith('login-of-bob');
+    page.navigate();
+    await client.closed;
+    expect(client.messages.at(-1)).toEqual({ type: 'closed', reason: 'error' });
+    expect(await browser.sessions.read('portal')).toMatchObject({ state: null });
+    expect(await browser.connections.get(session(h.alice.id), 'portal')).toMatchObject({ status: 'needs-login', session: null });
+  });
+
   it('ends at browser.loginViewTimeout and saves nothing', async () => {
     await startBrowser({ loginViewTimeout: '1s' });
     const client = await open(h.alice.cookie);
