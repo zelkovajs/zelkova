@@ -34,6 +34,8 @@ interface FakePage extends LoginViewPage {
 }
 
 let pages: FakePage[];
+/** The state that each `openLoginView` call got. */
+let opened: Array<StorageState | null>;
 
 function fakePage(): FakePage {
   let onFrame: (frame: { data: string; sessionId: number }) => void = () => {};
@@ -66,7 +68,8 @@ function fakePage(): FakePage {
 
 const driver: BrowserDriver = {
   check: async () => null,
-  openLoginView: async () => {
+  openLoginView: async (state) => {
+    opened.push(state);
     const page = fakePage();
     pages.push(page);
     return page;
@@ -75,7 +78,7 @@ const driver: BrowserDriver = {
 
 beforeAll(async () => {
   h = await newServerHarness();
-  for (const statement of (browserMigrations[0] as SqlMigration).sql) await h.pg.query(statement);
+  for (const migration of browserMigrations as SqlMigration[]) for (const statement of migration.sql) await h.pg.query(statement);
 });
 
 afterAll(async () => {
@@ -106,6 +109,7 @@ async function startBrowser(settings: BrowserSettingsInput = {}): Promise<void> 
 beforeEach(async () => {
   await browser?.close();
   pages = [];
+  opened = [];
   await h.pg.query('delete from browser_leases');
   await h.pg.query('delete from browser_connections');
   await h.pg.query("delete from logs where kind = 'admin'");
@@ -274,6 +278,53 @@ describe('the login view WebSocket', () => {
     const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
     expect(logs.items.find((item) => item.meta?.['action'] === 'browser.session-saved')?.meta).toMatchObject({ via: 'login-view' });
     expect((await viewEntries()).map((meta) => meta['result'] ?? meta['event'])).toEqual(['start', 'saved']);
+  });
+
+  it('gives the stored session only to the person of the last login (#816)', async () => {
+    await setOwner(h.bob.id);
+    await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
+    // The write-back of a run keeps the person of the login.
+    const { version } = await browser.sessions.read('portal');
+    await browser.sessions.write('portal', sessionWith('after-a-run'), version);
+
+    // alice holds zelkova:adapters, but the login is not hers.
+    const admin = await open(h.alice.cookie);
+    await expect.poll(() => admin.messages[0]?.type).toBe('ready');
+    admin.ws.close();
+    await admin.closed;
+    await expect.poll(liveLeases).toBe(0);
+    const owner = await open(h.bob.cookie);
+    await expect.poll(() => owner.messages[0]?.type).toBe('ready');
+    owner.ws.close();
+    await owner.closed;
+
+    expect(opened[0]).toBeNull();
+    expect(JSON.stringify(opened[1])).toContain('after-a-run');
+  });
+
+  it('gives no stored session after a session write of an older release', async () => {
+    await setOwner(h.bob.id);
+    await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
+    // An older instance saves a login of a different person, and writes neither login column.
+    await h.pg.query(`update browser_connections set session_version = session_version + 1, session_updated_by = $1`, [h.alice.id]);
+    const { version } = await browser.sessions.read('portal');
+    await browser.sessions.write('portal', sessionWith('after-a-run'), version);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    client.ws.close();
+    await client.closed;
+    expect(opened).toEqual([null]);
+  });
+
+  it('gives no stored session after a log out', async () => {
+    await setOwner(h.bob.id);
+    await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
+    await browser.connections.logOut(session(h.bob.id), 'portal');
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    client.ws.close();
+    await client.closed;
+    expect(opened).toEqual([null]);
   });
 
   it('ends at browser.loginViewTimeout and saves nothing', async () => {

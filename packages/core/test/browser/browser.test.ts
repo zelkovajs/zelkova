@@ -39,7 +39,7 @@ const DECLARATIONS = [
 
 beforeAll(async () => {
   h = await newServerHarness();
-  for (const statement of (browserMigrations[0] as SqlMigration).sql) await h.pg.query(statement);
+  for (const migration of browserMigrations as SqlMigration[]) for (const statement of migration.sql) await h.pg.query(statement);
   carol = ids('acc');
   service = ids('acc');
   await h.pg.query(

@@ -182,7 +182,7 @@ A failed `notify` writes a `warn` line, and the operation goes on. A suspended o
 
 ### The login view
 
-`login-view.ts` runs one login view (#417). The server route opens it for the owner or `zelkova:adapters`, in a session, from an allowed origin.
+`login-view.ts` runs one login view (#417). The server route opens it for the owner or `zelkova:adapters`, in a session, from an allowed origin. The view gets the stored session only for the person of the last login, in the column `session_login_by`. Each other person starts with an empty context, so the view never shows the account of a different person (#816).
 
 ```mermaid
 sequenceDiagram
@@ -191,7 +191,7 @@ sequenceDiagram
     participant D as Driver of the adapter
     C->>M: openLoginView(viewport)
     M->>M: lease "login-view", start entry
-    M->>D: openLoginView(session, viewport)
+    M->>D: openLoginView(session of this person or null, viewport)
     M->>D: Page.startScreencast
     loop each frame
         D-->>M: frame
