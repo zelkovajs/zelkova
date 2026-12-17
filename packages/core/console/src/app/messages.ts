@@ -863,6 +863,7 @@ export const en = {
   'connections.owner': 'New owner',
   'connections.ownerId': 'Account ID',
   'connections.saveOwner': 'Save the owner',
+  'connections.ownerHelp': 'A different owner deletes the session of the connection. The new owner then logs in.',
   'connections.checkTitle': 'Check setting',
   'connections.cron': 'Cron expression',
   'connections.timezone': 'Time zone',

@@ -4034,6 +4034,7 @@ A browser operation has no flag of its own for an unsafe write. The tool that ca
 **The session check on a schedule.** The check setting is a cron expression and a time zone, such as `0 7 * * *` in `Asia/Seoul`. For each connection with a check setting and an owner, the module keeps one schedule record through `scheduler.managed` (section Scheduled tasks):
 
 - The record has the name `browser:<connection>`, the workflow `zelkova.browser.check-session` and the input `{ connection }`. It runs as the owner, with `missed: 'skip'` and `overlap: 'skip'`.
+- The session is the login of its owner. So `setOwner` with a different value deletes the session in its transaction, as `logOut` does. Each save of a session from a person checks again that the person is the owner or holds `zelkova:adapters`. The owner check runs in the transaction of the save, on the locked row. So a login view that the old owner still has open saves nothing: it ends with `error` (#817).
 - `setCheck` and `setOwner` create, change or remove the record in their transaction. A connection with no owner has no record, because a schedule runs as an account.
 - `setCheck` refuses a check setting on a connection with no owner with `invalid_input`. `setOwner(null)` keeps the check setting and removes the record. The connection page then shows that the check does not run.
 - A suspension of the owner pauses the record. A reactivation does not turn it on again, as for each other schedule (section Scheduled tasks). While the record stays paused, `check.paused` is `true`, and the connection page shows that the check does not run. A save of the check setting or of the owner turns the record on again while the owner is active (#607).
@@ -4121,6 +4122,7 @@ The login view is a path out of the core that does not go through the outbound g
 | An upload code that is used, expired, for a different connection, or of a creator that lost the right | `401 unauthenticated` |
 | A suspended owner | The owner has no permissions, so the owner cannot log in. The scheduler pauses the check record, and the runtime cancels the check runs of the owner. New re-login waits go to `zelkova:adapters`. The Inbox of an administrator lists the `expired` connection, so a login can also end the old waits. The connection page shows that the check does not run |
 | The owner changes while a re-login wait is open | The wait keeps the old owner as its rule. A login of any person answers it |
+| `setOwner` with a different owner, or with `null` | The session goes, as at a log out: the version grows by 1, and the status becomes `needs-login`. The `browser.set-owner` entry holds `sessionDeleted: true`. The same owner keeps the session (#817) |
 | A second login view for one connection | The server sends `busy` with the name of the person, and closes the WebSocket |
 | A request to an origin that is not on the list | The proxy answers `403`; the page gets no reply from that origin; the script fails at its next step |
 | A download over `browser.maxDownloadBytes` | `invalid_input` with `download_too_large`; the worker keeps no copy |

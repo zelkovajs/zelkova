@@ -171,6 +171,36 @@ describe('the routes of /v1/browser-connections', () => {
     expect(rows.every((row) => (row['code_hash'] as Uint8Array).length === 32)).toBe(true);
   });
 
+  it('deletes the session at a change of the owner to a different value, and only then (#817)', async () => {
+    const view = () => browser.connections.get(session(h.alice.id), 'portal');
+    // A connection with no session stays as it is.
+    const empty = await browser.sessions.read('portal');
+    await setOwner(h.bob.id);
+    expect(await browser.sessions.read('portal')).toEqual(empty);
+    await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
+    const { version } = await browser.sessions.read('portal');
+
+    // The same owner, and a PATCH with only the check setting, keep the session.
+    await setOwner(h.bob.id);
+    await browser.connections.setCheck(session(h.alice.id), 'portal', { cron: '0 7 * * *' });
+    expect(await browser.sessions.read('portal')).toMatchObject({ version });
+    expect(await view()).toMatchObject({ status: 'active', owner: h.bob.id });
+
+    await setOwner(h.alice.id);
+    expect(await browser.sessions.read('portal')).toEqual({ state: null, version: version + 1 });
+    expect(await view()).toMatchObject({ status: 'needs-login', owner: h.alice.id, session: null });
+
+    await browser.saveSession('portal', sessionWith('login-of-alice'), h.alice.id);
+    await setOwner(null);
+    expect((await browser.sessions.read('portal')).state).toBeNull();
+    expect(await view()).toMatchObject({ status: 'needs-login', owner: null });
+
+    const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
+    const entries = logs.items.filter((item) => item.meta?.['action'] === 'browser.set-owner').map((item) => item.meta?.['sessionDeleted']);
+    expect(entries.filter((deleted) => deleted === true)).toHaveLength(2);
+    expect(entries).toContain(false);
+  });
+
   it('acceptance 9: a code of a creator that lost the right gets 401', async () => {
     await setOwner(h.bob.id);
     const response = await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie });
