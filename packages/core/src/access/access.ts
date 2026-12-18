@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { AdapterLifecycle } from '@zelkovajs/adapter-kit/contracts';
 
 import { ZelkovaError, isAdministrator, positiveDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, Duration, ErrorCode, OutputLine, Permission, Timestamp } from '../contracts/index.js';
@@ -449,7 +450,12 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
 
     pendingMigrations() {
       return [...adapters.values()]
-        .filter((state) => state.swap?.available !== true && state.lastErrorReason === 'pending_migrations')
+        .filter((state) => {
+          const instance = state.swap?.current()?.value as Partial<AdapterLifecycle> | undefined;
+          // An open adapter reports the missing migrations that a call found.
+          if (instance !== undefined) return (instance.pendingMigrations?.().length ?? 0) > 0;
+          return state.lastErrorReason === 'pending_migrations';
+        })
         .map((state) => state.binding.adapter);
     },
 

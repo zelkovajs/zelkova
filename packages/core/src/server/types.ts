@@ -60,8 +60,8 @@ export interface ServerOptions extends ServerModules {
    */
   contributions?: readonly StoreContribution[];
   /**
-   * The names of the adapters that did not open because their database lacks a
-   * migration. `/readyz` answers 503 while one exists.
+   * The names of the adapters whose database lacks a migration, at the open or at a
+   * call. `/readyz` answers 503 while one exists.
    */
   pendingAdapterMigrations?: () => readonly string[];
   /**

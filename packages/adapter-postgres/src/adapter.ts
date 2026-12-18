@@ -119,6 +119,8 @@ export class PostgresAdapter implements DataAdapter {
   #pool: PostgresPool | null = null;
   /** True after a check found each migration in the database, or for an adapter without migrations. */
   #migrated = false;
+  /** The migrations that the last check found missing. */
+  #pending: readonly string[] = [];
 
   constructor(config: PostgresConfig, options: PostgresAdapterOptions = {}) {
     const problems: string[] = [];
@@ -221,6 +223,7 @@ export class PostgresAdapter implements DataAdapter {
       applied = new Set();
     }
     const missing = (this.#config.migrations ?? []).map((m) => m.id).filter((id) => !applied.has(id));
+    this.#pending = missing;
     if (missing.length > 0) {
       throw new ZelkovaError(
         'conflict',
@@ -229,6 +232,10 @@ export class PostgresAdapter implements DataAdapter {
       );
     }
     this.#migrated = true;
+  }
+
+  pendingMigrations(): readonly string[] {
+    return this.#pending;
   }
 
   async close(): Promise<void> {

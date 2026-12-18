@@ -55,7 +55,7 @@ The configuration names the server, the database, the user, the TLS settings, th
 
 ### Migrations of the database
 
-The configuration can also hold `migrations`: an ID and a list of SQL statements for each one (#800). `zelkova migrate` applies them with a separate migration URL, as the [system store](../../system-store/README.md) paper states. The open reads `schema_migrations` with the role of the adapter. If the database lacks a migration, the open fails with `conflict` and the reason `pending_migrations`, so the adapter is unavailable. If the server is not reachable at the open, the first call does the check.
+The configuration can also hold `migrations`: an ID and a list of SQL statements for each one (#800). `zelkova migrate` applies them with a separate migration URL, as the [system store](../../system-store/README.md) paper states. The open reads `schema_migrations` with the role of the adapter. If the database lacks a migration, the open fails with `conflict` and the reason `pending_migrations`, so the adapter is unavailable. If the server is not reachable at the open, the first call does the check. Each call then does the check again until it finds each migration. Until then, `pendingMigrations()` gives the missing IDs, and `/readyz` reports them (#837).
 
 ### Startup: the statement compiler
 
