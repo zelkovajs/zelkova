@@ -39,9 +39,18 @@ export interface BrowserAdapterConfig {
   maxContexts?: number;
 }
 
-/** What a class of `@BrowserAdapter` has: the session check. */
+/** What a class of `@BrowserAdapter` has: the session check, and optionally the sign-in pages of the site. */
 export interface BrowserSite {
   isLoggedIn(page: Page): Promise<boolean>;
+  /**
+   * The URLs of the sign-in pages of the site, for example
+   * `'https://accounts.google.com/v3/signin/'`. When `isLoggedIn` or an operation fails
+   * on the page of such a URL, the session is logged out (#835). A page URL matches when
+   * its origin is the origin of the pattern and its path starts with the path of the
+   * pattern. The query and the fragment do not count. So a pattern in the query of a
+   * different site does not match. Each pattern is code of the adapter.
+   */
+  readonly signInUrls?: readonly string[];
 }
 
 const OPERATIONS = new WeakMap<object, Map<string, AdapterOperation>>();
@@ -81,6 +90,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
     const adapter = class implements BrowserConnectionAdapter {
       readonly browser: BrowserConnectionAdapter['browser'];
       readonly #site: BrowserSite;
+      readonly #signIn: readonly URL[];
       #bound: Bound | null = null;
 
       constructor(config: BrowserAdapterConfig) {
@@ -89,6 +99,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
         if (typeof this.#site.isLoggedIn !== 'function') {
           throw new ZelkovaError('invalid_input', `The browser adapter "${options.kind}" has no method isLoggedIn(page).`, { kind: options.kind });
         }
+        this.#signIn = readSignIn(this.#site.signInUrls, options.kind);
       }
 
       operations(): Readonly<Record<string, AdapterOperation>> {
@@ -98,7 +109,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
       bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver {
         void this.#bound?.worker.release();
         this.#bound = { sessions, worker: useWorker(worker, settings), secret: worker.secret, proxy: worker.proxy ?? WORKER_PROXY_SERVER, settings };
-        return driverOf(this.browser, this.#site, this.#bound);
+        return driverOf(this.browser, this.#site, this.#signIn, this.#bound);
       }
 
       /** A browser adapter has no credential. The session comes from the port at each call. */
@@ -140,7 +151,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
             if (ctx.signal.aborted) throw abortError(ctx.signal, connection);
           };
           const result = await withContext(this.browser, bound, state, ctx.signal, null, async (context, page, browser) => {
-            const valid = await checkSession(this.#site, page, browser, connection);
+            const valid = await checkSession(this.#site, this.#signIn, page, browser, connection);
             stopIfAborted();
             if (!valid) {
               await bound.sessions.markExpired(connection, version);
@@ -153,18 +164,22 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
               idempotencyKey: ctx.idempotencyKey,
               download: (action) => download(page, context, action, bound.settings.maxDownloadBytes, connection),
             };
+            const atSignIn = watchSignIn(page, this.#signIn);
             let value: unknown;
             try {
               value = await run.call(this.#site, page, parsed.data, opContext);
             } catch (error) {
               if (ctx.signal.aborted) throw abortError(ctx.signal, connection);
-              // The script can fail because the site ended the session. A second check on a
-              // new page of the same context tells this case from the other errors.
+              // The script can fail because the site ended the session. A sign-in page, or a
+              // second check on a new page of the same context, tells this case from the
+              // other errors.
               if (browser.isConnected()) {
-                const again = await context.newPage().then(
-                  (second) => this.#site.isLoggedIn(second),
-                  () => null,
-                ).catch(() => null);
+                const again = atSignIn()
+                  ? false
+                  : await context.newPage().then(
+                      (second) => checkSession(this.#site, this.#signIn, second, browser, connection),
+                      () => null,
+                    ).catch(() => null);
                 stopIfAborted();
                 if (again === false && browser.isConnected()) {
                   await bound.sessions.markExpired(connection, version);
@@ -316,12 +331,52 @@ function newContext(
   });
 }
 
+/** The sign-in URLs of the site, parsed once. Each one must be an `http:` or `https:` URL. */
+function readSignIn(urls: readonly string[] | undefined, kind: string): readonly URL[] {
+  if (urls === undefined) return [];
+  const parsed = Array.isArray(urls) ? urls.map((url: unknown) => (typeof url === 'string' ? URL.parse(url) : null)) : [null];
+  if (parsed.some((url) => url === null || (url.protocol !== 'http:' && url.protocol !== 'https:'))) {
+    throw new ZelkovaError('invalid_input', `Each signInUrls entry of the browser adapter "${kind}" must be an http: or https: URL.`, { kind });
+  }
+  return Object.freeze(parsed as URL[]);
+}
+
 /**
- * Runs the session check. It is false only when `isLoggedIn` returns false on a
- * browser that is still connected. A lost browser is `connection_failed`.
+ * Watches the main frame of the page. The function that it gives is true when the page
+ * URL, or the URL of the last navigation request, matches a sign-in URL. The request
+ * counts also when the filter proxy refuses it.
  */
-async function checkSession(site: BrowserSite, page: Page, browser: Browser, connection: string): Promise<boolean> {
-  const result = await site.isLoggedIn(page);
+function watchSignIn(page: Page, signIn: readonly URL[]): () => boolean {
+  if (signIn.length === 0) return () => false;
+  let requested: string | null = null;
+  page.on('request', (request) => {
+    try {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) requested = request.url();
+    } catch {
+      // A request of a service worker has no frame.
+    }
+  });
+  const matches = (raw: string | null): boolean => {
+    const url = raw === null ? null : URL.parse(raw);
+    return url !== null && signIn.some((pattern) => url.origin === pattern.origin && url.pathname.startsWith(pattern.pathname));
+  };
+  return () => matches(page.url()) || matches(requested);
+}
+
+/**
+ * Runs the session check. It is false when `isLoggedIn` returns false on a browser that
+ * is still connected. It is also false when `isLoggedIn` fails on a sign-in page of the
+ * site (#835). A lost browser is `connection_failed`.
+ */
+async function checkSession(site: BrowserSite, signIn: readonly URL[], page: Page, browser: Browser, connection: string): Promise<boolean> {
+  const atSignIn = watchSignIn(page, signIn);
+  let result: boolean;
+  try {
+    result = await site.isLoggedIn(page);
+  } catch (error) {
+    if (browser.isConnected() && atSignIn()) return false;
+    throw error;
+  }
   if (result === false && !browser.isConnected()) throw connectionFailed(connection, 'lost its browser');
   return result !== false;
 }
@@ -435,13 +490,13 @@ async function download(
 }
 
 /** The driver of one connection, for the session check, the upload check and the login view of the core. */
-function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): BrowserDriver {
+function driverOf(view: ConnectionView, site: BrowserSite, signIn: readonly URL[], bound: Bound): BrowserDriver {
   const filtered = async (context: BrowserContext): Promise<StorageState> =>
     filterStorageState(await context.storageState({ indexedDB: true }), view.origins);
   return {
     check: (state) =>
       withContext(view, bound, state, null, null, async (context, page, browser) =>
-        (await checkSession(site, page, browser, view.connection)) ? filtered(context) : null,
+        (await checkSession(site, signIn, page, browser, view.connection)) ? filtered(context) : null,
       ),
 
     async openLoginView(state, viewport) {

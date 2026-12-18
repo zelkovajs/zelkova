@@ -110,12 +110,17 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
       return;
     }
     if (url.pathname === '/go') {
-      res.writeHead(302, { location: `${other}/landing` }).end();
+      res.writeHead(302, { location: url.searchParams.get('to') ?? `${other}/landing` }).end();
       return;
     }
     if (url.pathname === '/mixed') {
       const ws = other.replace(/^http/, 'ws');
       res.writeHead(200, headers).end(page(`<img src="${other}/image.png"><script>try { new WebSocket('${ws}/socket'); } catch (e) {}</script>`));
+      return;
+    }
+    // A logged-out visitor of `/studio` goes to the sign-in page, as on a real site (#835).
+    if (url.pathname === '/studio' && !loggedIn) {
+      res.writeHead(302, { location: '/v3/signin/chooser' }).end();
       return;
     }
     if (!loggedIn) {

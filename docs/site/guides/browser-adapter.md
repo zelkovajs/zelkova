@@ -62,6 +62,26 @@ Give the class the decorator `@BrowserAdapter({ kind })`, and two kinds of metho
   The method name is the operation name. The method gets the page, the input and a
   context. `output` is optional.
 
+The class can also have the field `signInUrls`: the URLs of the sign-in pages of the
+site. Use it when the site sends a logged-out visitor to a sign-in page. For example,
+a Google site sends the visitor to `https://accounts.google.com/v3/signin/...`. Set
+`signInUrls` to `['https://accounts.google.com/v3/signin/']` for that site.
+
+If `isLoggedIn` or an operation fails on a sign-in page, the adapter reports a logged-out session.
+The result is then `credential_rejected`, not an error of the script. Without the field,
+an `isLoggedIn` that waits for the page fails with `timeout`, and the status does not
+change.
+
+A page matches a sign-in URL when two rules are true:
+
+- The page has the same origin: the scheme, the host and the port.
+- The path of the page starts with the path of the sign-in URL.
+
+The query and the fragment do not count. So a sign-in URL in the query of a different
+page does not match. A redirect to a sign-in page on an origin that is not on the list
+also matches, although the filter proxy refuses the page. Each entry must be an
+`http:` or `https:` URL. The field is code of the adapter, as `isLoggedIn` is.
+
 The adapter of the supplier portal has one operation. It downloads the report of a
 month:
 
@@ -181,7 +201,9 @@ the tool again:
 | Situation | Code | `details.reason` |
 | --- | --- | --- |
 | `isLoggedIn` returns `false`, or the connection has no session | `source_unavailable` | `credential_rejected` |
+| `isLoggedIn` fails on a page of `signInUrls` | `source_unavailable` | `credential_rejected` |
 | The script fails, and a second `isLoggedIn` returns `false` | `source_unavailable` | `credential_rejected` |
+| The script fails on a page of `signInUrls` | `source_unavailable` | `credential_rejected` |
 | The worker is down, or it stops during the call | `source_unavailable` | `connection_failed` |
 | The page cannot reach the site (`net::ERR_...`) | `source_unavailable` | `connection_failed` |
 | A wrong worker secret, or a different Playwright version | `source_unavailable` | `connection_failed`, with `details.status` `401` or `428` |
@@ -193,7 +215,7 @@ the tool again:
 After `credential_rejected`, an `active` connection becomes `expired`. A connection
 with no session stays `needs-login`. If the first `isLoggedIn` fails, the operation
 script does not start. If the second check fails, the script ran already. An error of
-`isLoggedIn` itself does not change the status. A step retries `source_unavailable` with `connection_failed`.
+`isLoggedIn` itself does not change the status, except on a page of `signInUrls`. A step retries `source_unavailable` with `connection_failed`.
 
 No error and no log entry holds a cookie, a storage value or the text of the page. So
 the message of an `internal` error names only the kind of the error.

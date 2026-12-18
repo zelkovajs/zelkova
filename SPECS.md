@@ -3804,6 +3804,8 @@ The adapter package gives the developer these parts. [Write the adapter](docs/si
 import type { Page } from 'playwright-core';
 
 export function BrowserAdapter(options: { kind: string }): ClassDecorator;   // the class also has isLoggedIn(page): Promise<boolean>
+// The class can also have `readonly signInUrls?: readonly string[]`: the http: or https: URLs of the
+// sign-in pages of the site (#835). The session check below states the rule.
 // The decorator gives back a data adapter class. Each adapter instance makes one instance of the
 // decorated class with no constructor argument, and calls isLoggedIn and the operation methods on it.
 export function BrowserOperation(options: { input: z.ZodTypeAny; output?: z.ZodTypeAny; effect: 'read' | 'write' }): MethodDecorator;
@@ -3971,7 +3973,9 @@ At the start of step 7, before the executor and the scheduler start, the module 
 8. After a script that succeeds, it reads `storageState({ indexedDB: true })` and keeps only the allowed origins. If the state differs from the session that it read, it writes the state back with the version that it read.
 9. It closes the context and releases the lease. It does this also after an error and after an abort of the signal.
 
-The session check fails only when `isLoggedIn` returns false. If `isLoggedIn` throws, the adapter maps the error as a script error below, and the status does not change. After a script error, the adapter runs the session check again on a new page of the same context. If that check returns false, the error is `credential_rejected`, as in step 6. Otherwise the adapter maps the script error:
+The session check fails when `isLoggedIn` returns false. If `isLoggedIn` throws, the adapter maps the error as a script error below, and the status does not change. After a script error, the adapter runs the session check again on a new page of the same context. If that check returns false, the error is `credential_rejected`, as in step 6.
+
+**Sign-in pages (#835).** The class can give `signInUrls`. The session check also fails when `isLoggedIn` throws on a sign-in page. A script error on a sign-in page is `credential_rejected` with no second check. The adapter reads the URL of the page and the URL of the last navigation request of the main frame. So a redirect that the filter proxy refuses also counts. A URL matches a sign-in URL when it has the same origin and its path starts with the path of the sign-in URL. The query and the fragment do not count. A browser that lost its connection is still `connection_failed`. The setting is code of the adapter. No API sets it. Otherwise the adapter maps the script error:
 
 - A Playwright `TimeoutError` is `timeout`.
 - A network error of the page, with a message that starts with `net::ERR_`, is `source_unavailable` with `connection_failed`. So a site that is down gives a retry, not a re-login wait.
