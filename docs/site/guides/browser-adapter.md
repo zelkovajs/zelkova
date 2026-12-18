@@ -260,6 +260,29 @@ you to press Enter to send again.
 The command keeps no copy of the session in a file. [The zelkova-browser
 command](../reference/zelkova-browser.md) states its options and its exit codes.
 
+### An instance behind an identity proxy
+
+An identity proxy, for example Google Cloud IAP, can protect the instance. The proxy
+refuses a request that has no sign-in of the proxy. Then add `--identity-proxy` to the
+command:
+
+```sh
+npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com --identity-proxy
+```
+
+The command then opens the instance URL in Chromium before the login to the site. Sign
+in to the proxy in that window, and press Enter in the terminal. Then do steps 4 and 5
+above in the second window.
+
+- The command sends the proxy cookies only to the origin of the instance URL.
+- The command keeps the proxy cookies only in memory. No file, no error and no output
+  line holds them.
+- The proxy sign-in uses a separate browser context. So the session of the site does
+  not hold the proxy cookies.
+
+A redirect, `401` or `403` that is not an error of Zelkova possibly comes from a proxy.
+For such a reply, the error of the command names `--identity-proxy`.
+
 ## Log in in the console
 
 The login view shows the screen of the site in the console. The site runs in a browser

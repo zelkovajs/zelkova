@@ -3,7 +3,7 @@ import type { Interface } from 'node:readline';
 
 import { filterStorageState } from '@zelkovajs/adapter-kit/contracts';
 import { chromium } from 'playwright-core';
-import type { Browser } from 'playwright-core';
+import type { Browser, BrowserContext } from 'playwright-core';
 
 import { INSTALL_CHROMIUM } from './install-chromium.js';
 
@@ -29,7 +29,7 @@ export interface LoginOptions {
   fetch?: typeof fetch;
 }
 
-export const LOGIN_USAGE = 'Usage: zelkova-browser login <connection> --url <instance URL>\n';
+export const LOGIN_USAGE = 'Usage: zelkova-browser login <connection> --url <instance URL> [--identity-proxy]\n';
 
 /** The text after an error of a used code. */
 const NEW_CODE = 'Create a new upload code on the Connections page, and run the command again.';
@@ -37,14 +37,20 @@ const NEW_CODE = 'Create a new upload code on the Connections page, and run the 
 /** The header of the upload code. */
 const CODE_HEADER = 'Zelkova-Upload-Code';
 
+/** The flag for an instance behind an identity proxy. */
+const PROXY_FLAG = '--identity-proxy';
+
 /** An error with a message that the command prints as it is. */
 class LoginError extends Error {}
 
-function readArgs(args: readonly string[]): { connection: string; url: string } | undefined {
+function readArgs(args: readonly string[]): { connection: string; url: string; proxy: boolean } | undefined {
   const [command, connection, ...rest] = args;
   if (command !== 'login' || connection === undefined || connection.startsWith('-')) return undefined;
-  if (rest.length !== 2 || rest[0] !== '--url' || rest[1] === undefined) return undefined;
-  return { connection, url: rest[1] };
+  const proxy = rest.includes(PROXY_FLAG);
+  const options = rest.filter((arg) => arg !== PROXY_FLAG);
+  if (rest.length - options.length > 1) return undefined;
+  if (options.length !== 2 || options[0] !== '--url' || options[1] === undefined) return undefined;
+  return { connection, url: options[1], proxy };
 }
 
 /**
@@ -131,17 +137,27 @@ interface Connection {
  */
 async function apiError(response: Response, used = false): Promise<string> {
   const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
-  // The command sends only the upload code, so 401 means that the code is not valid. The
+  // A reply with no API error comes from a server in front of the instance, for example an
+  // identity proxy. That server did not use the code.
+  if (body?.error === undefined) {
+    const status = `The instance answered with the status ${response.status}.`;
+    const refused = response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400);
+    return refused ? `${status} If an identity proxy protects the instance, run the command with ${PROXY_FLAG}, and sign in to the proxy.` : status;
+  }
+  // The API takes only the upload code, so its 401 means that the code is not valid. The
   // message of the server also asks for a new code, so the command uses its own text.
   if (response.status === 401) return `The upload code is not valid. ${NEW_CODE}`;
-  const message = body?.error?.message ?? `The instance answered with the status ${response.status}.`;
+  const message = body.error.message ?? `The instance answered with the status ${response.status}.`;
   return used ? `${message} ${NEW_CODE}` : message;
 }
 
 /**
  * The command `zelkova-browser`. The subcommand `login` asks for the upload code, opens
  * Chromium at the `loginUrl` of the connection, and waits for Enter. It then sends the
- * session of the allowed origins, and prints the new status.
+ * session of the allowed origins, and prints the new status. With `--identity-proxy`, it
+ * first opens the instance URL in a separate context of the same Chromium. The person
+ * signs in to the proxy there, and each request to the instance carries the cookies of
+ * that context for the instance URL.
  * @returns the exit code: 0 for a saved session, 1 for an error, 2 for a usage error.
  */
 export async function main(args: readonly string[], streams: LoginStreams, options: LoginOptions = {}): Promise<number> {
@@ -154,21 +170,50 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
   const request = options.fetch ?? fetch;
   const launch = options.launch ?? (() => chromium.launch({ headless: false }));
   const input = terminal(streams.in);
-  let browser: Browser | null = null;
+  // `start` sets it in a closure, so the type stays wide.
+  let browser = null as Browser | null;
   try {
     const base = instanceUrl(parsed.url);
     const target = new URL(`v1/browser-connections/${encodeURIComponent(name)}`, base);
     streams.err('Paste the upload code from the Connections page, and press Enter: ');
     const code = (await input.hidden()).trim();
     if (streams.in.isTTY === true) streams.err('\n');
-    const call = (method: 'GET' | 'PUT', url: URL, body?: unknown): Promise<Response> =>
-      request(url, {
+    const start = async (): Promise<Browser> =>
+      (browser ??= await launch().catch(() => {
+        throw new LoginError(`The command cannot start Chromium. ${INSTALL_CHROMIUM} Then run the command again.`);
+      }));
+
+    // The proxy sign-in has its own context, so the session of the site never holds the
+    // proxy cookies, and the proxy never gets the cookies of the site.
+    let proxy: BrowserContext | null = null;
+    if (parsed.proxy) {
+      proxy = await (await start()).newContext();
+      const page = await proxy.newPage();
+      await page.goto(base.href).catch(() => {
+        throw new LoginError(`The browser cannot open ${base.href}.`);
+      });
+      streams.err('Sign in to the identity proxy in the browser window. Then press Enter here: ');
+      await input.line();
+      await page.close();
+    }
+
+    const call = async (method: 'GET' | 'PUT', url: URL, body?: unknown): Promise<Response> => {
+      // Only the cookies that the browser itself sends to this URL of the instance.
+      const cookies = proxy === null ? [] : await proxy.cookies(url.href);
+      return request(url, {
         method,
-        headers: { [CODE_HEADER]: code, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+        headers: {
+          [CODE_HEADER]: code,
+          ...(cookies.length > 0 ? { cookie: cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ') } : {}),
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        // A redirect can lead to a different origin, and the code and the cookies go only to the instance.
+        redirect: 'manual',
       }).catch(() => {
         throw new LoginError(`The command cannot reach the instance at ${base.origin}.`);
       });
+    };
 
     const read = await call('GET', target);
     if (!read.ok) throw new LoginError(await apiError(read));
@@ -176,10 +221,7 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     // The server refuses such an upload, so the person does not log in for nothing.
     if (connection.inUse === false) throw new LoginError(`The code of the application no longer declares the connection ${name}.`);
 
-    browser = await launch().catch(() => {
-      throw new LoginError(`The command cannot start Chromium. ${INSTALL_CHROMIUM} Then run the command again.`);
-    });
-    const context = await browser.newContext();
+    const context = await (await start()).newContext();
     const page = await context.newPage();
     await page.goto(connection.loginUrl).catch(() => {
       throw new LoginError(`The browser cannot open ${connection.loginUrl}.`);
