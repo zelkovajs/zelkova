@@ -90,6 +90,20 @@ The code declares the allowed origins, so a change to them goes through a review
 a deploy. If a site logs in through a second origin, such as a single sign-on page,
 list both origins.
 
+Use an `https:` origin where the site has TLS. With an `http:` origin, the session
+cookies go from the worker to the site in clear text. A host on the same network
+can then read them. An `http:` origin is safe in two cases:
+
+- The site is at a loopback host, such as `localhost` or `127.0.0.1`.
+- The site and the worker are on a private network that no other host and no other
+  tenant shares.
+
+At startup, the instance writes one warning to its log for each `http:` origin of
+each connection. An origin of a loopback host gives no warning. The warning names
+the connection and the origin. The instance still starts, because a site on a private
+network can have no TLS. No setting hides the warning, so read it against the two
+cases above.
+
 The instance declares the permission `connections:<name>` for each connection. A role
 must grant it to each person whose runs use the connection. The example adds the role
 `supplier-reader` with `supplier:read` and `connections:supplier-portal`.
