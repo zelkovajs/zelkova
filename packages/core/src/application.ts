@@ -30,11 +30,12 @@ import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
 import { BROWSER_WORKER_SECRET, browserAdapterProblems, browserWorkerProblems, browserWorkerWarning } from './browser-worker.js';
 import { checkStoreEnvironment, readsBootstrapVariables, openSystemStore, readSecretStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { SecretStoreChoice } from './store/index.js';
-import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
+import type { HeldLock, MasterKeyProvider, OpenSystemStore, SqlMigration, StoreConnection, StoreContribution } from './store/index.js';
 import { chatClient, createTools, defineTools, mergeDeclared, modelClient, runtimeTools } from './tools/index.js';
 import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
+import { appContributions, appMigrationsOf } from './app-migrations.js';
 import { moduleContributions, storeAccess } from './bootstrap.js';
 import type { CustomExecutorRetention } from './bootstrap.js';
 import type { StoreAccess } from './bootstrap.js';
@@ -179,6 +180,8 @@ interface Registries {
   /** The browser connections of the browser adapters. */
   browser: BrowserDeclaration[];
   container: Container;
+  /** The application migrations for the system store. */
+  migrations: SqlMigration[];
 }
 
 export const Zelkova = {
@@ -354,6 +357,7 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
   };
   const adapters = attempt(() => defineAdapters(adapterInput));
   const browser = attempt(() => defineBrowserConnections(adapterInput));
+  const appMigrations = attempt(() => appMigrationsOf(options.migrations ?? [], adapterInput));
   const contexts = adapters === null ? null : attempt(() =>
     defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers, ...toolClasses], models: Object.keys(models) }),
   );
@@ -391,7 +395,17 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     problems.push(...checkRoles(roles, declared).problems);
   }
   if (problems.length > 0) throw new StartupError(2, problems);
-  return { adapters: adapters!, contexts: contexts!, tools: tools!, workflows: workflows!, models, roles, browser: browser!, container };
+  return {
+    adapters: adapters!,
+    contexts: contexts!,
+    tools: tools!,
+    workflows: workflows!,
+    models,
+    roles,
+    browser: browser!,
+    container,
+    migrations: appMigrations!.store,
+  };
 }
 
 /** Each data and storage adapter of access management, and each model of the LLM provider. */
@@ -484,13 +498,16 @@ function createApplication(parts: ApplicationParts): StartedApplication {
   // its `runs` target must not call DBOS.
   const customExecutor: CustomExecutorRetention | undefined =
     options.executor === undefined ? undefined : { beforeDeleteRuns: options.beforeDeleteRuns };
-  const contributions: StoreContribution[] = moduleContributions({
-    databaseUrl: access.databaseUrl,
-    ...(customExecutor !== undefined ? { customExecutor } : {}),
-    bindings: registries.adapters.bindings(),
-    models: registries.models,
-    linkProviders: values.identity.linkProviders ?? [],
-  });
+  const contributions: StoreContribution[] = [
+    ...moduleContributions({
+      databaseUrl: access.databaseUrl,
+      ...(customExecutor !== undefined ? { customExecutor } : {}),
+      bindings: registries.adapters.bindings(),
+      models: registries.models,
+      linkProviders: values.identity.linkProviders ?? [],
+    }),
+    ...appContributions(registries.migrations),
+  ];
 
   /** Stops each started module in reverse order. A failure of one module does not stop the others. */
   const stopModules = async (): Promise<void> => {
@@ -844,6 +861,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           mcp: values.mcp,
           version: parts.version,
           contributions,
+          pendingAdapterMigrations: () => accessModule.pendingMigrations(),
           metrics,
           ...(consoleRoot !== null ? { consoleRoot, builtInConsole: resolve(consoleRoot) === resolve(CONSOLE_ROOT) } : {}),
           ...(options.host !== undefined ? { host: options.host } : {}),

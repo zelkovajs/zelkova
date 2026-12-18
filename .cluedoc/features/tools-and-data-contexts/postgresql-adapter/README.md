@@ -53,6 +53,10 @@ The adapter also turns each failure of the database into a contract error. The [
 
 The configuration names the server, the database, the user, the TLS settings, the credential name, the pool size, the statement timeout and the adapter operations. The pool size has the default 5, and the statement timeout has the default 30 seconds. The password is not in the configuration. Access management reads it from the stored secret "connection." plus the credential name, and gives it to the adapter when it opens the adapter.
 
+### Migrations of the database
+
+The configuration can also hold `migrations`: an ID and a list of SQL statements for each one (#800). `zelkova migrate` applies them with a separate migration URL, as the [system store](../../system-store/README.md) paper states. The open reads `schema_migrations` with the role of the adapter. If the database lacks a migration, the open fails with `conflict` and the reason `pending_migrations`, so the adapter is unavailable. If the server is not reachable at the open, the first call does the check.
+
 ### Startup: the statement compiler
 
 The adapter compiles each statement when the [instance](../../../terms/instance/README.md) starts. A parameter has the form of a colon and a name. The compiler gives each name a number, and it gives two uses of one name the same number.

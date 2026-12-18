@@ -26,6 +26,7 @@ the connection values from `zelkova.config.ts` through `setting`:
 | `poolMax` | Optional. The largest number of connections in the pool. The default is `5` |
 | `statementTimeout` | Optional. The longest time of one statement, for example `10s`. The default is `30s` |
 | `operations` | The named SQL statements. The next part states them |
+| `migrations` | Optional. The schema changes of the database. `zelkova migrate` applies them. [Migrate an application database](./app-migrations.md) states them |
 
 If a value is not valid, the adapter does not start. The error lists each problem.
 
@@ -124,6 +125,9 @@ open makes the pool and tries one connection.
   `source_unavailable`, reason `open_failed`.
 - If the server is not reachable, the open does not fail. Each call then fails with
   `source_unavailable` until the server comes back.
+- With `migrations`, the open reads `schema_migrations`. If the database lacks a
+  migration, the open fails with `conflict`, reason `pending_migrations`. If the
+  server was not reachable at the open, the first call does this check.
 
 The instance waits at most 5 seconds for the open at startup. Then it starts without
 the adapter, and it prints a warning line. The adapter is unavailable until the open

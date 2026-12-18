@@ -129,6 +129,8 @@ interface AdapterState {
   swap: CredentialSwap<BoundInstance> | undefined;
   lastErrorCode: ErrorCode | null;
   lastErrorAt: Timestamp | null;
+  /** The `details.reason` of the last error, if it is a string. */
+  lastErrorReason: string | null;
 }
 
 /**
@@ -176,14 +178,16 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     options.settings?.credentialDrainTimeout ?? ACCESS_SETTING_DEFAULTS.credentialDrainTimeout,
   );
   const failure = (state: AdapterState) => (stage: CredentialFailureStage, error: unknown, replacing: boolean): void => {
-    // The message of the error can hold the credential, so the line holds the code only.
-    const code = toZelkovaError(error).code;
-    const fields = { adapter: state.binding.adapter, secret: state.binding.secret, errorCode: code };
+    // The message of the error can hold the credential, so the line holds the code and the reason only.
+    const { code, details } = toZelkovaError(error);
+    const reason = typeof details?.reason === 'string' ? details.reason : null;
+    const fields = { adapter: state.binding.adapter, secret: state.binding.secret, errorCode: code, ...(reason !== null ? { reason } : {}) };
     if (stage === 'close') {
       writeLine(out, 'access', 'error', 'An adapter did not close.', fields);
       return;
     }
     state.lastErrorCode = code;
+    state.lastErrorReason = reason;
     state.lastErrorAt = clock.now().toISOString();
     const keeps = replacing && state.swap?.available === true;
     const message =
@@ -208,7 +212,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
   });
   await Promise.all(
     bindings.map(async (binding) => {
-      const state: AdapterState = { binding, swap: undefined, lastErrorCode: null, lastErrorAt: null };
+      const state: AdapterState = { binding, swap: undefined, lastErrorCode: null, lastErrorAt: null, lastErrorReason: null };
       adapters.set(binding.adapter, state);
       state.swap = await openCredentialSwap<BoundInstance>({
         secret: binding.secret ?? undefined,
@@ -442,6 +446,12 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     },
 
     store: contribution,
+
+    pendingMigrations() {
+      return [...adapters.values()]
+        .filter((state) => state.swap?.available !== true && state.lastErrorReason === 'pending_migrations')
+        .map((state) => state.binding.adapter);
+    },
 
     async close() {
       unsubscribe?.();

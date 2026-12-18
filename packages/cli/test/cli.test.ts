@@ -361,6 +361,58 @@ describe('zelkova migrate', () => {
   });
 });
 
+describe('zelkova migrate with application migrations (#800)', () => {
+  let crm: PGlite;
+
+  beforeEach(async () => {
+    crm = await newPglite();
+    const fixture = pathToFileURL(join(import.meta.dirname, 'fixtures', 'migrations-app.ts')).href;
+    await writeFile(
+      join(dir, 'main.js'),
+      `import { Zelkova } from '@zelkovajs/core';\nimport { MigrationsModule } from '${fixture}';\nawait (await Zelkova.create(MigrationsModule)).start();\n`,
+    );
+  }, HOOK_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await crm.close();
+  }, HOOK_TIMEOUT_MS);
+
+  const withCrm = (key: Partial<CliContext>): CliContext => context({ ...key, migrateConnection: () => pgliteConnection(crm) });
+  const ids = async (db: PGlite, module: string): Promise<string[]> =>
+    (await db.query<{ id: string }>('select id from schema_migrations where module = $1 order by id', [module])).rows.map((r) => r.id);
+
+  it('applies the migrations of the system store and of the adapter, and --status lists both', async () => {
+    const key = withKey();
+    expect(await main(['migrate', '--entry', 'main.js'], withCrm(key)), errors.join('\n')).toBe(0);
+    expect(await ids(pg, 'app')).toEqual(['202701010000_app_audit']);
+    expect(await ids(crm, 'app')).toEqual(['202701010100_crm_notes', '202701010200_crm_tags']);
+    expect(printed).toContain('The database of the adapter "crm-db": applied 2 migration(s):');
+
+    printed = [];
+    expect(await main(['migrate', '--entry', 'main.js', '--status'], withCrm(key))).toBe(0);
+    expect(printed).toContain('The database of the adapter "crm-db":');
+    expect(printed.filter((line) => line === 'Pending migrations: 0')).toHaveLength(2);
+  });
+
+  it('needs ZELKOVA_MIGRATE_URL__CRM_DB, and changes no database without it', async () => {
+    expect(await main(['migrate', '--entry', 'main.js'], context(withKey()))).toBe(2);
+    expect(errors.join('\n')).toContain('Set ZELKOVA_MIGRATE_URL__CRM_DB');
+    expect((await pg.query<{ t: string | null }>(`select to_regclass('schema_migrations') as t`)).rows[0]?.t).toBeNull();
+  });
+
+  it('--baseline records the migrations up to the ID in the target that holds it, and runs none', async () => {
+    const key = withKey();
+    expect(await main(['migrate', '--entry', 'main.js', '--baseline', '202701010100_crm_notes'], withCrm(key)), errors.join('\n')).toBe(0);
+    expect(printed).toEqual(['Recorded 1 migration(s) as applied in the database of the adapter "crm-db", without a run:', '  202701010100_crm_notes']);
+    expect(await ids(crm, 'app')).toEqual(['202701010100_crm_notes']);
+    expect((await crm.query<{ t: string | null }>(`select to_regclass('notes') as t`)).rows[0]?.t).toBeNull();
+
+    expect(await main(['migrate', '--entry', 'main.js', '--baseline', '202601010000_app_none'], withCrm(key))).toBe(2);
+    expect(errors.join('\n')).toContain('The application has no migration "202601010000_app_none"');
+    expect(await main(['migrate', '--status', '--baseline', 'x'], withCrm(key))).toBe(2);
+  });
+});
+
 describe('zelkova accounts create-owner', () => {
   it('creates the first owner and prints the invitation URL', async () => {
     const key = withKey();

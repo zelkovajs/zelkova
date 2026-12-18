@@ -112,6 +112,8 @@ export interface MigrateOptions extends StoreOptions {
   logger?: AdminLogWriter;
   /** Runs once if a different session holds the lock `zelkova.migrate`, before the command waits for it. */
   onLockWait?: () => void;
+  /** Records the application migrations up to this ID as applied, as `applyMigrations` states. No upgrade hook runs. */
+  baseline?: string;
 }
 
 /**
@@ -138,7 +140,7 @@ export async function migrate(options: MigrateOptions): Promise<ApplyResult> {
       for (const contribution of hooks) {
         await contribution.upgrade?.(store);
       }
-    }, options.onLockWait);
+    }, options.onLockWait, options.baseline !== undefined ? { baseline: options.baseline } : {});
   } finally {
     await db.destroy();
   }
