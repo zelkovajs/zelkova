@@ -395,7 +395,8 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     const options = { env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret } };
     const plain = `${name}-plain`;
     // `docker run` without `-d` returns the exit code and the output of the worker.
-    const stopped = async (args: string[]) => run('docker', ['run', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', ...args, image], options).catch((error: unknown) => error as { code: number; stdout: string; stderr: string });
+    const stopped = async (args: string[]): Promise<{ code?: number; stdout: string; stderr: string }> => run('docker', ['run', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', ...args, image], options)
+        .catch((error: unknown) => error as { code: number; stdout: string; stderr: string });
     const profile = ['--security-opt', `seccomp=${WORKER_DIR}seccomp.json`];
     const allow = ['-e', 'ZELKOVA_WORKER_ALLOW_NO_SANDBOX=1'];
     try {
