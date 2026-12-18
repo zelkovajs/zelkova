@@ -16,7 +16,10 @@ export interface StorageState {
 
 export type BrowserStatus = 'needs-login' | 'active' | 'expired';
 
-/** The port that the core gives each browser adapter (#409). */
+/**
+ * The port that the core gives each browser adapter (#409). Each function accepts only the
+ * connection name of that adapter. A different name fails with `internal` (#824).
+ */
 export interface BrowserSessions {
   /** Checks connections:<name> for the caller of the current operation, then waits for a free context. */
   lease(name: string, signal: AbortSignal): Promise<BrowserLease>;

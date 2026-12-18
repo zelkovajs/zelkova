@@ -99,7 +99,18 @@ describe('the browser module in an instance', () => {
       { connection: 'crm-web', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048, workerIdleTimeoutMs: 300_000, workerConnectTimeoutMs: 45_000, workerMaxAgeMs: 3_000_000 }, opened: false },
       { connection: 'portal', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048, workerIdleTimeoutMs: 300_000, workerConnectTimeoutMs: 45_000, workerMaxAgeMs: 3_000_000 }, opened: false },
     ]);
-    for (const bind of binds) expect(bind.sessions).toBe(modules.browser.sessions);
+    // Each adapter gets a port for its own connection only (#824).
+    const signal = new AbortController().signal;
+    const own = binds.find((bind) => bind.connection === 'portal')!.sessions;
+    const before = await modules.browser.sessions.read('crm-web');
+    const refused = { code: 'internal', message: 'A browser adapter can use only its own connection.' };
+    await expect(own.lease('crm-web', signal)).rejects.toMatchObject(refused);
+    await expect(own.read('crm-web')).rejects.toMatchObject(refused);
+    await expect(own.write('crm-web', sessionWith('other', 'crm.example.test'), before.version)).rejects.toMatchObject(refused);
+    await expect(own.markExpired('crm-web', before.version)).rejects.toMatchObject(refused);
+    await expect(own.markActive('crm-web', before.version)).rejects.toMatchObject(refused);
+    expect(await modules.browser.sessions.read('crm-web')).toEqual(before);
+    expect(await own.read('portal')).toEqual(await modules.browser.sessions.read('portal'));
     expect(modules.browser.drivers.get('portal')).toBe(binds.find((bind) => bind.connection === 'portal')!.driver);
     // The adapter of `crm-web` has the name `crm`: the key is the connection name.
     expect(modules.browser.drivers.get('crm-web')).toBe(binds.find((bind) => bind.connection === 'crm-web')!.driver);
