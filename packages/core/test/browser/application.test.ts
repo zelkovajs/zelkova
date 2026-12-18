@@ -106,6 +106,31 @@ describe('the browser module in an instance', () => {
     expect(modules.browser.drivers.has('crm')).toBe(false);
   });
 
+  it.each([
+    ['ws://browser-worker:3000/', true],
+    ['ws://10.0.0.5:3000/', true],
+    ['ws://127.0.0.1:3000/', false],
+    ['ws://127.1.2.3:3000/', false],
+    ['ws://localhost:3000/', false],
+    ['ws://worker.localhost:3000/', false],
+    ['ws://[::1]:3000/', false],
+    ['wss://browser-worker.example.com/', false],
+  ])('writes one warning at the start for a ws: URL of a host that is not a loopback host: %s (#821)', async (workerUrl, warns) => {
+    const other = await newProject({ 'zelkova.config.ts': configFile({ ...BASE_CONFIG, browser: { workerUrl } }) });
+    try {
+      const lines: Array<{ level: string; module: string; msg: string }> = [];
+      const options = { ...testOptions(db, other.dir, WORKER_ENV), out: (line: string) => lines.push(JSON.parse(line)) };
+      await Zelkova.create(OneConnection, options);
+      const warnings = lines.filter((line) => line.level === 'warn' && line.module === 'browser');
+      expect(warnings).toHaveLength(warns ? 1 : 0);
+      if (warns) expect(warnings[0]!.msg).toMatch(/browser\.workerUrl.*worker secret and each session.*clear text/);
+      // The secret is not in the output.
+      expect(lines.map((line) => JSON.stringify(line)).join('')).not.toContain(WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET);
+    } finally {
+      await other.remove();
+    }
+  });
+
   it('refuses a bad connection at step 2 and lists each problem', async () => {
     const bad = (connection: string, origins: string[], loginUrl: string) => configureAdapter(FakeBrowser, { connection, origins, loginUrl });
     @ZelkovaModule({

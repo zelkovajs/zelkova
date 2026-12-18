@@ -4135,7 +4135,7 @@ The login view is a path out of the core that does not go through the outbound g
 
 | Setting | Type | Default | Source |
 | --- | --- | --- | --- |
-| `browser.workerUrl` | `ws` or `wss` URL of the browser worker | required when the application has a browser adapter | Config file |
+| `browser.workerUrl` | `ws` or `wss` URL of the browser worker. A `ws` URL of a host that is not a loopback host gives a warning at startup (#821) | required when the application has a browser adapter | Config file |
 | `ZELKOVA_BROWSER_WORKER_SECRET` | 32 random bytes as hex; a bootstrap secret | required with `browser.workerUrl` | Environment |
 | `browser.queueTimeout` | duration | `2m` | Config file |
 | `browser.leaseTtl` | duration, at least `15s` | `60s` | Config file |
@@ -4543,6 +4543,7 @@ From milestone 7, `ZELKOVA_SECRET_STORE` and the variables of the secret store p
 
 From milestone 7, `ZELKOVA_BROWSER_WORKER_SECRET` is a bootstrap secret too. Section Browser connections, part 6, states the reason. `zelkova config` prints `<secret>` in place of its value.
 Step 1 refuses a `browser.workerUrl` with no `ZELKOVA_BROWSER_WORKER_SECRET`. `zelkova check` applies this rule only when it reads the bootstrap variables. So CI needs no worker secret.
+The gate of the worker has no TLS. So step 1 of an instance writes one warning for a `ws:` URL of a host that is not a loopback host (#821). The warning states that the worker secret and each session go in clear text. The instance still starts. A loopback host is `localhost`, a name that ends in `.localhost`, an address in `127.0.0.0/8` or `::1`. `zelkova check` writes no such warning.
 
 **Dependency injection.** The container creates one instance of each class and fills each constructor parameter by its type, which it reads from TypeScript's decorator metadata. An application therefore compiles with the TypeScript settings experimentalDecorators and emitDecoratorMetadata turned on, using tsc or SWC, and every dependency it injects by type is a class: an interface leaves no type behind at runtime, which is why LlmClient is an abstract class. A class may receive only what its kind allows, and anything else stops startup:
 

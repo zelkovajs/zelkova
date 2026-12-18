@@ -26,6 +26,22 @@ export function browserWorkerProblems(config: Configuration, env: Environment): 
 }
 
 /**
+ * The gate of the browser worker has no TLS. So a `ws:` URL sends the worker secret
+ * and each session in clear text. A loopback host keeps them on one computer.
+ * @returns the warning of startup step 1, or `undefined` for a URL that needs none.
+ */
+export function browserWorkerWarning(config: Configuration): string | undefined {
+  const workerUrl = config.values.browser.workerUrl;
+  if (workerUrl === undefined) return undefined;
+  const url = new URL(workerUrl);
+  const host = url.hostname;
+  // `URL` writes each IPv4 form as four decimal numbers, and each name in lower case.
+  const loopback = host === '[::1]' || host === 'localhost' || host.endsWith('.localhost') || /^127(\.\d+){3}$/.test(host);
+  if (url.protocol !== 'ws:' || loopback) return undefined;
+  return 'The setting browser.workerUrl is a ws: URL, so the worker secret and each session go to the browser worker in clear text. This is safe only on a private network that no other host or tenant shares, for example the container network of one host. On each other network, use a wss: URL through a proxy that ends TLS in front of the worker.';
+}
+
+/**
  * The check of startup step 2: an application with a browser adapter needs
  * `browser.workerUrl`. `zelkova dev` sets it for its local worker.
  * @returns each problem, or an empty list.
