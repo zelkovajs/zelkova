@@ -104,7 +104,7 @@ With `browser.workerMaxAge`, a new call after that age gets a new connection. Ea
 
 ### Errors
 
-A failed session check marks the connection expired and gives `credential_rejected`, with the version that the adapter read. After a script error, a second check on a new page tells an ended session from the other errors. A network error or a lost browser is `connection_failed`, so a [step](../../../terms/step/README.md) retries. No error holds the text of a Playwright error, because that text can quote the page.
+A failed session check marks the connection expired and gives `credential_rejected`, with the version that the adapter read. After a script error, a second check on a new page tells an ended session from the other errors. The class can give `signInUrls`, the sign-in pages of its site. An error of `isLoggedIn` or of the script on such a page is also a failed check. So the result is "logged out", not an outage (#835). A page matches when its origin is the same and its path starts with the path of the sign-in URL. The query does not count, so a crafted query cannot fake a match. A network error or a lost browser is `connection_failed`, so a [step](../../../terms/step/README.md) retries. No error holds the text of a Playwright error, because that text can quote the page.
 
 ### Test helpers
 

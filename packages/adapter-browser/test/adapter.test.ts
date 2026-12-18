@@ -120,9 +120,38 @@ class MoreAdapter {
   }
 }
 
+/** The page that the session check of SignInAdapter opens, and its sign-in URLs. */
+let checkPath = '/studio';
+let signInPatterns: string[] = [];
+
+/** A site that sends a logged-out visitor to its sign-in page (#835). */
+@BrowserAdapter({ kind: 'test-portal-sign-in' })
+class SignInAdapter {
+  get signInUrls(): string[] {
+    return signInPatterns;
+  }
+
+  // The session check waits for the page, so it fails with an error on each other page.
+  async isLoggedIn(page: Page): Promise<boolean> {
+    await page.goto(`${portal}${checkPath}`);
+    await page.locator('#logout').waitFor({ timeout: 1_000 });
+    return true;
+  }
+
+  @BrowserOperation({ input: z.object({}), effect: 'read' })
+  async studio(page: Page) {
+    started += 1;
+    await page.goto(`${portal}/orders`);
+    await page.goto(`${portal}/studio`);
+    await page.locator('#logout').waitFor({ timeout: 1_000 });
+    return {};
+  }
+}
+
 type AdapterType = new (config: BrowserAdapterConfig) => BrowserConnectionAdapter;
 const Portal = PortalAdapter as unknown as AdapterType;
 const More = MoreAdapter as unknown as AdapterType;
+const SignIn = SignInAdapter as unknown as AdapterType;
 
 const MAX_DOWNLOAD = 1024 * 1024;
 
@@ -189,6 +218,8 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     portal = site.origin;
     started = 0;
     slowCheck = false;
+    checkPath = '/studio';
+    signInPatterns = [];
     site.refresh = false;
     site.endOnOrders = false;
     for (const made of adapters.splice(0)) await made.close();
@@ -515,6 +546,84 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(await call(made, 'orders', {})).toEqual({ rows: 1 });
     // A call of the keeper, which has no idle time, stops the idle timer before the next test.
     keeper.hold().end();
+  });
+
+  describe('a redirect to a sign-in page (#835)', () => {
+    const driverOf = async (): Promise<ReturnType<BrowserConnectionAdapter['bind']>> => {
+      const made = await adapter(memoryPort(null), { origins: [site.origin, counter.origin] }, SignIn);
+      return made.bind(memoryPort(null), worker.settings, { maxDownloadBytes: MAX_DOWNLOAD });
+    };
+
+    it('the check reports logged out, not an error, at a sign-in URL', async () => {
+      signInPatterns = [`${site.origin}/v3/signin/`];
+      const driver = await driverOf();
+      const good = site.login();
+      expect(await driver.check(good)).not.toBeNull();
+      site.endSessions();
+      expect(await driver.check(good)).toBeNull();
+      expect(await openContexts()).toBe(0);
+    });
+
+    it('a check without sign-in URLs fails with the error of the script, as before', async () => {
+      const driver = await driverOf();
+      const good = site.login();
+      site.endSessions();
+      await expect(driver.check(good)).rejects.toMatchObject({ code: 'timeout' });
+    });
+
+    it('a sign-in URL counts also when the filter proxy refuses it', async () => {
+      const made = await adapter(memoryPort(null), {}, SignIn);
+      const refused = made.bind(memoryPort(null), worker.settings, { maxDownloadBytes: MAX_DOWNLOAD });
+      checkPath = '/go';
+      await expect(refused.check(site.login())).rejects.toMatchObject({ code: 'timeout' });
+      signInPatterns = [`${counter.origin}/landing`];
+      const matched = await adapter(memoryPort(null), {}, SignIn);
+      expect(await matched.bind(memoryPort(null), worker.settings, { maxDownloadBytes: MAX_DOWNLOAD }).check(site.login())).toBeNull();
+      // The proxy refuses the tunnel to an https: origin that is not on the list, and the page shows an error.
+      const secure = `https://127.0.0.1:${await freePort()}`;
+      checkPath = `/go?to=${secure}/v3/signin/`;
+      signInPatterns = [`${secure}/v3/signin/`];
+      const tunnel = await adapter(memoryPort(null), {}, SignIn);
+      expect(await tunnel.bind(memoryPort(null), worker.settings, { maxDownloadBytes: MAX_DOWNLOAD }).check(site.login())).toBeNull();
+    });
+
+    it('a sign-in URL in the query or the path of a different page does not match', async () => {
+      signInPatterns = ['https://accounts.example/v3/signin/', `${site.origin}/v3/signin/`];
+      checkPath = '/account?next=https://accounts.example/v3/signin/&path=/v3/signin/';
+      const driver = await driverOf();
+      const good = site.login();
+      site.endSessions();
+      await expect(driver.check(good)).rejects.toMatchObject({ code: 'timeout' });
+    });
+
+    it('an operation gives credential_rejected, the script never starts, and the status is expired', async () => {
+      signInPatterns = [`${site.origin}/v3/signin/`];
+      const port = memoryPort(site.login());
+      const made = await adapter(port, {}, SignIn);
+      site.endSessions();
+      const error = await failure(call(made, 'studio', {}));
+      expect(error.details).toMatchObject({ reason: 'credential_rejected', connection: 'portal' });
+      expect(started).toBe(0);
+      expect(port.status).toBe('expired');
+    });
+
+    it('an operation that reaches a sign-in URL gives credential_rejected', async () => {
+      signInPatterns = [`${site.origin}/v3/signin/`];
+      const port = memoryPort(site.login());
+      const made = await adapter(port, {}, SignIn);
+      site.endOnOrders = true;
+      const error = await failure(call(made, 'studio', {}));
+      expect(error.details).toMatchObject({ reason: 'credential_rejected', connection: 'portal' });
+      expect(started).toBe(1);
+      expect(port.status).toBe('expired');
+    });
+
+    it('refuses a sign-in URL that is not an http: or https: URL', () => {
+      signInPatterns = ['accounts.example/v3/signin/'];
+      expect(() => new SignIn(config())).toThrow(expect.objectContaining({ code: 'invalid_input' }));
+      signInPatterns = ['javascript:alert(1)'];
+      expect(() => new SignIn(config())).toThrow(expect.objectContaining({ code: 'invalid_input' }));
+    });
   });
 
   it('prints no secret', () => {
