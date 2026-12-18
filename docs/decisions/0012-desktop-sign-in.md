@@ -40,7 +40,7 @@ real site or a real account.
 | 4. Trust model | **A list of trusted instances in the app.** The person adds an instance only by hand in the app. The app refuses a link to an unknown instance. A confirmation before each sign-in shows the instance, the connection and each cookie origin. |
 | 5. Signature and builds | **macOS, Windows and Linux on x64 and arm64.** A Developer ID with notarization for macOS. An Authenticode signature for Windows. The owner of each certificate is a decision for the user. |
 | 6. Update path | **electron-updater.** It checks the Authenticode publisher on Windows and the code signature on macOS. On Linux, it checks a signed update manifest. |
-| 7. Upload code | **Keep the one-time code in the link,** with its 10-minute limit and its binding to one connection. The trust list of question 4 limits the use of a stolen code. |
+| 7. Upload code | **Keep the one-time code in the link,** with its 10-minute limit and its binding to one connection. A stolen code gives one upload or one read on one connection, for 10 minutes. |
 | The manual check | **Not done.** The tables in the part "The manual check" are empty. |
 
 ## Versions
@@ -144,7 +144,8 @@ native dialog and a documented update path on each operating system.
 - The app is large: about 120 to 160 MB before the browser of question 2.
 - The app must follow the Electron releases. Three majors of about eight weeks
   each give each major a support period of about 24 weeks. So the project must
-  release the app at least two times each year, only for Electron.
+  release the app at least once every 24 weeks, about three times each year, only
+  for Electron.
 - #815 sets these Electron fuses. `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`
   and `EnableNodeCliInspectArguments` are off. `EnableEmbeddedAsarIntegrityValidation`
   and `OnlyLoadAppFromAsar` are on. `GrantFileProtocolExtraPrivileges` is off.
@@ -398,8 +399,14 @@ sends the code only in the header `Zelkova-Upload-Code` to a trusted instance.
 
 The link goes through the operating system. A log or a program of the same user can
 possibly see it. A program of the same user can also read the temporary profile,
-so the code adds little risk. With the trust list of question 4, a stolen code can
-go only to an instance that the person trusts.
+so the code adds little risk.
+
+The trust list does not protect a stolen code. A program that reads the link can
+send the code to the real instance itself, before the app. It can then read the
+connection, or store a session of its own choice in it, one time. The upload of
+the person then fails, because the server used the code. The person then sees the
+failure and creates a new code. The record proposes that this risk is acceptable,
+because the attacker must already run a program as the person.
 
 **Rejected.**
 
@@ -407,7 +414,9 @@ go only to an instance that the person trusts.
   types again, and #811 asks for no typing.
 - **A pairing with a key of the app,** in the manner of PKCE. The app sends a key
   to the instance, and the console confirms it. That needs a new API and a second
-  step in the console. With the trust list, it removes only a small risk.
+  step in the console. It removes the risk of a stolen code above. An attacker
+  with a program of the same user can still read the temporary profile, so the
+  gain is small. The user can choose this option at the acceptance.
 
 ## The manual check
 
@@ -442,7 +451,7 @@ trial issue, adds the script.
    exactly.
 6. Open the promotions page of YouTube Studio in the sign-in browser. Write if it
    opens.
-7. Send the session. Write the status that the command prints.
+7. Send the session. Write the status that the command or the trial script prints.
 8. Run an operation of the test application that opens the promotions page on the
    worker. Do this at once, after one hour and after 24 hours. Write each result.
 
