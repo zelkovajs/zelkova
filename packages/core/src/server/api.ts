@@ -72,7 +72,7 @@ import type { LoginView, UploadCode } from '../browser/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
 
-import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireOrigin, requireSession } from './authenticate.js';
+import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireOrigin, requireSession, webHeaders } from './authenticate.js';
 import { createOpenApiCache, routesFor } from './openapi.js';
 import type { OpenApiDocument } from './openapi.js';
 import {
@@ -1002,9 +1002,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       };
       const left = new AbortController();
       socket.once('close', () => left.abort());
+      // The session can end while the view is open (#822). This read sends no new cookie.
+      const headers = webHeaders(request);
+      const signedIn = async (): Promise<boolean> => (await identity.authenticate.session(headers))?.accountId === caller.accountId;
       let view: LoginView;
       try {
-        view = await access.scope(() => browserOf().openLoginView(caller, name, viewport, left.signal));
+        view = await access.scope(() => browserOf().openLoginView(caller, name, viewport, left.signal, signedIn));
       } catch (error) {
         const busy = error instanceof ZelkovaError && error.details?.['reason'] === 'busy';
         send(busy ? { type: 'busy', by: String(error.details?.['by']) } : { type: 'closed', reason: 'error' });

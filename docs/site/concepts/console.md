@@ -1047,6 +1047,9 @@ The view closes, and Zelkova saves nothing, in these cases:
 - You click **Cancel**.
 - You leave the page or close the tab.
 - The time `browser.loginViewTimeout` passes. The default is 10 minutes.
+- You can no longer use the view. Zelkova checks this every 5 seconds. The check fails
+  when your session ends, or when an administrator suspends your account. It also
+  fails when you are no longer the owner and do not hold `zelkova:adapters`.
 
 The view works only with a Chromium browser on the worker. The page opens the WebSocket
 `GET /v1/browser-connections/<name>/login-view`. The route accepts only a request from

@@ -34,11 +34,13 @@ export interface BrowserConnections {
   upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
   /**
    * The login view (#417): the owner or zelkova:adapters, in a session. The viewport is at
-   * most 1280 x 720. An abort of the signal stops the wait for a context.
+   * most 1280 x 720. An abort of the signal stops the wait for a context. The view calls
+   * `signedIn` at an interval. When it resolves false or throws, the view ends with `error`.
+   * The view ends in the same way when the account is not active or the person lost the right.
    * @throws {ZelkovaError} `conflict` with `details.reason = 'busy'` and `details.by`, the
    *   display name of the person, when a login view of the connection is open.
    */
-  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal): Promise<LoginView>;
+  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal, signedIn?: () => Promise<boolean>): Promise<LoginView>;
 }
 export type UploadCode = { uploadCode: string };
 

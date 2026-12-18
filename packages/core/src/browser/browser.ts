@@ -694,7 +694,7 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       return viewOf(await saveFromPerson(name, checked, actor, 'cli'));
     },
 
-    async openLoginView(caller, name, viewport, signal = new AbortController().signal) {
+    async openLoginView(caller, name, viewport, signal = new AbortController().signal, signedIn = async () => true) {
       if (caller.via.kind !== 'session') sessionRequired();
       await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
       const driver = drivers.get(name);
@@ -759,6 +759,14 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           page,
           viewport: size,
           timeoutMs: settings.loginViewTimeoutMs,
+          // The right can go while the view is open (#822). A suspended owner keeps the owner
+          // column, so the account status has its own check.
+          allowed: async () => {
+            if (!(await signedIn())) return false;
+            const account = await store.db.selectFrom('accounts').select('status').where('id', '=', actor).executeTakeFirst();
+            if (account?.status !== 'active') return false;
+            return (await rowOf(name)).owner_id === actor || holdsAdapters(caller);
+          },
           save: async (state) => {
             await saveFromPerson(name, state, actor, 'login-view');
           },

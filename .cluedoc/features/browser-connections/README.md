@@ -184,6 +184,8 @@ A failed `notify` writes a `warn` line, and the operation goes on. A suspended o
 
 `login-view.ts` runs one login view (#417). The server route opens it for the owner or `zelkova:adapters`, in a session, from an allowed origin. The view gets the stored session only for the person of the last login, in the column `session_login_by`. Each other person starts with an empty context, so the view never shows the account of a different person (#816).
 
+The right of the person can go while the view is open (#822). So every 5 seconds, and before each save, the view checks the person again. The server route gives the check of the session. The module checks that the account is active and that the person is the owner or holds `zelkova:adapters`. If the check fails or throws, the view ends with `error`, saves nothing and releases its lease. The check does not wait for the session check of the site.
+
 ```mermaid
 sequenceDiagram
     participant C as Console
