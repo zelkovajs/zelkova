@@ -160,7 +160,7 @@ The command keeps no copy of the session in a file. It prints only its own messa
 
 An identity proxy, for example Google Cloud IAP, can protect the instance. With `--identity-proxy` (#813), the command first opens the instance URL in a separate browser context, and the person signs in to the proxy there. Each request to the instance then carries the cookies of that context for the request URL. The separate context keeps the proxy cookies out of the session of the site. The command follows no redirect, so the code and the proxy cookies go only to the instance URL.
 
-An API reply of 401 means that the code is not valid, because the API takes no other credential. A redirect, 401 or 403 with no API error comes from a server in front of the instance, and its error names `--identity-proxy`. For a 401 reply, the command prints its own message, and the message asks for a new code one time (#709). If Chromium does not start, the command and `startTestWorker` give the same install commands. Each command names the exact version of `playwright-core`, one for npm and one for pnpm.
+An API reply of 401 means that the code is not valid, because the API takes no other credential. A redirect, 401 or 403 with no API error comes from a server in front of the instance, and its error names `--identity-proxy`. With the flag, the error asks for a new sign-in to the proxy. For a 401 reply, the command prints its own message, and the message asks for a new code one time (#709). If Chromium does not start, the command and `startTestWorker` give the same install commands. Each command names the exact version of `playwright-core`, one for npm and one for pnpm.
 
 ## Conclusion
 

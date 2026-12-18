@@ -135,14 +135,17 @@ interface Connection {
  * The message of an API error reply. The API puts no cookie and no code in a message.
  * With `used`, the server used the code, so the message asks for a new one.
  */
-async function apiError(response: Response, used = false): Promise<string> {
+async function apiError(response: Response, used = false, proxy = false): Promise<string> {
   const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
-  // A reply with no API error comes from a server in front of the instance, for example an
-  // identity proxy. That server did not use the code.
+  // A reply with no API error comes from a server in front of the instance. A redirect, 401
+  // or 403 is a refusal of an identity proxy, so the instance did not use the code.
   if (body?.error === undefined) {
     const status = `The instance answered with the status ${response.status}.`;
     const refused = response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400);
-    return refused ? `${status} If an identity proxy protects the instance, run the command with ${PROXY_FLAG}, and sign in to the proxy.` : status;
+    if (!refused) return used ? `${status} ${NEW_CODE}` : status;
+    return proxy
+      ? `${status} The identity proxy refused the request. Sign in to the proxy in the browser window before you press Enter, and run the command again.`
+      : `${status} If an identity proxy protects the instance, run the command with ${PROXY_FLAG}, and sign in to the proxy.`;
   }
   // The API takes only the upload code, so its 401 means that the code is not valid. The
   // message of the server also asks for a new code, so the command uses its own text.
@@ -216,7 +219,7 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     };
 
     const read = await call('GET', target);
-    if (!read.ok) throw new LoginError(await apiError(read));
+    if (!read.ok) throw new LoginError(await apiError(read, false, parsed.proxy));
     const connection = (await read.json()) as Connection;
     // The server refuses such an upload, so the person does not log in for nothing.
     if (connection.inUse === false) throw new LoginError(`The code of the application no longer declares the connection ${name}.`);
@@ -245,12 +248,12 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
       const sent = await call('PUT', new URL(`${target.pathname}/session`, base), state);
       // 503: no free browser context or no browser worker. The code stays valid.
       if (sent.status === 503) {
-        streams.err(`${await apiError(sent)}\nPress Enter to send the session again: `);
+        streams.err(`${await apiError(sent, false, parsed.proxy)}\nPress Enter to send the session again: `);
         await input.line();
         continue;
       }
       // Each other answer of the PUT comes after the server used the code.
-      if (!sent.ok) throw new LoginError(await apiError(sent, true));
+      if (!sent.ok) throw new LoginError(await apiError(sent, true, parsed.proxy));
       const saved = (await sent.json()) as Connection;
       streams.out(`The status of ${name} is ${saved.status}.\n`);
       return 0;

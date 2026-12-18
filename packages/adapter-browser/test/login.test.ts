@@ -106,6 +106,21 @@ describe('zelkova-browser login: the arguments', () => {
     expect(text.err).toContain('The instance answered with the status 302. If an identity proxy protects the instance, run the command with --identity-proxy, and sign in to the proxy.\n');
   });
 
+  it('asks for a new code after a gateway error of the PUT, because the instance possibly used the code', async () => {
+    const { text, streams: s } = streams();
+    const gateway: typeof fetch = async (_url, init) =>
+      init?.method === 'PUT'
+        ? new Response('<html>Gateway Timeout</html>', { status: 504 })
+        : new Response(JSON.stringify({ name: 'portal', status: 'needs_login', loginUrl: 'about:blank', origins: ['https://portal.test'], inUse: true }));
+    const page = { goto: async () => null };
+    const context = { newPage: async () => page, storageState: async () => ({ cookies: [{ name: 'sid', value: 'x', domain: 'portal.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }], origins: [] }) };
+    const browser = { newContext: async () => context, close: async () => {} } as unknown as Browser;
+    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test'], s, { fetch: gateway, launch: async () => browser });
+    s.in.write('zbu_abc\n\n');
+    expect(await exit).toBe(1);
+    expect(text.err).toContain('The instance answered with the status 504. Create a new upload code on the Connections page, and run the command again.\n');
+  });
+
   it('gives the install commands of the Chromium build of its playwright-core when Chromium does not start', async () => {
     const { text, streams: s } = streams();
     const { version } = createRequire(import.meta.url)('playwright-core/package.json') as { version: string };
@@ -301,6 +316,12 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
       expect(refused.browser).toBeNull();
       expect(proxy.forwarded).toBe(0);
 
+      // With the flag and no proxy sign-in, the error asks for the sign-in, not for the flag.
+      const early = await run(await newCode(), async () => {}, {}, { url: proxy.origin, flag: true, signIn: async () => {} });
+      expect(early.exit).toBe(1);
+      expect(early.text.err).toContain('The identity proxy refused the request. Sign in to the proxy in the browser window before you press Enter');
+      expect(proxy.forwarded).toBe(0);
+
       const code = await newCode();
       const result = await run(code, (page) => page.goto(`${site.origin}/sign-in`).then(() => {}), {}, {
         url: proxy.origin,
@@ -323,7 +344,8 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
 
 /**
  * A fake identity proxy on 127.0.0.1 in front of `target`. It passes on only a request
- * with its cookie. The page `/__proxy/sign-in` sets that cookie, as a sign-in does.
+ * with its cookie. It sends each other request to its login page. The page
+ * `/__proxy/sign-in` sets the cookie, as a sign-in does.
  */
 async function startProxy(target: string) {
   const token = randomBytes(8).toString('hex');
@@ -334,8 +356,12 @@ async function startProxy(target: string) {
       res.writeHead(302, { location: '/__proxy/signed-in', 'set-cookie': `proxy_auth=${token}; Path=/; HttpOnly; SameSite=Lax` }).end();
       return;
     }
+    if (path === '/__proxy/login') {
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Proxy</title><a href="/__proxy/sign-in">Sign in</a>');
+      return;
+    }
     if (!(req.headers.cookie ?? '').split(/;\s*/).includes(`proxy_auth=${token}`)) {
-      res.writeHead(302, { location: '/__proxy/sign-in' }).end();
+      res.writeHead(302, { location: '/__proxy/login' }).end();
       return;
     }
     if (path === '/__proxy/signed-in') {

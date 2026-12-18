@@ -281,7 +281,8 @@ above in the second window.
   not hold the proxy cookies.
 
 A redirect, `401` or `403` that is not an error of Zelkova possibly comes from a proxy.
-For such a reply, the error of the command names `--identity-proxy`.
+For such a reply, the error of the command names `--identity-proxy`. With the flag, the
+error asks you to sign in to the proxy again.
 
 ## Log in in the console
 
