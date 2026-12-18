@@ -14,12 +14,12 @@ import type { AccountId, Caller } from '@zelkovajs/core/contracts';
 import { startTestInstance } from '@zelkovajs/core/testing';
 import type { TestInstance } from '@zelkovajs/core/testing';
 import { chromium } from 'playwright-core';
-import type { Browser, Page } from 'playwright-core';
+import type { Browser, LaunchOptions, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { BrowserAdapter } from '../src/index.js';
 import type { BrowserAdapterConfig } from '../src/index.js';
-import { main } from '../src/login.js';
+import { DEVICE_BOUND_SESSION_FEATURES, launchOptions, main } from '../src/login.js';
 import type { LoginOptions } from '../src/login.js';
 import { startSite } from './support/site.js';
 import type { FakeSite } from './support/site.js';
@@ -58,10 +58,16 @@ describe('zelkova-browser login: the arguments', () => {
       ['logout', 'portal', '--url', 'https://z.test'],
       ['login', 'portal', '--url', 'https://z.test', '--identity-proxy', '--identity-proxy'],
       ['login', 'portal', '--url', 'https://z.test', '--proxy'],
+      ['login', 'portal', '--url', '--identity-proxy'],
+      ['login', 'portal', '--url', 'https://z.test', '--channel', 'chrome', '--executable-path', '/usr/bin/chrome'],
+      ['login', 'portal', '--url', 'https://z.test', '--channel', 'chrome', '--channel', 'msedge'],
+      ['login', 'portal', '--url', 'https://z.test', '--browser-arg'],
+      ['login', 'portal', '--url', 'https://z.test', '--no-device-bound-sessions', '--no-device-bound-sessions'],
     ]) {
       const { text, streams: s } = streams();
       expect(await main(args, s)).toBe(2);
       expect(text.err).toContain('Usage: zelkova-browser login <connection> --url <instance URL> [--identity-proxy]');
+      expect(text.err).toContain('[--no-device-bound-sessions]');
     }
   });
 
@@ -121,6 +127,49 @@ describe('zelkova-browser login: the arguments', () => {
     expect(text.err).toContain('The instance answered with the status 504. Create a new upload code on the Connections page, and run the command again.\n');
   });
 
+  /** Runs the command up to the launch, and returns the launch options. */
+  async function launchedWith(flags: string[]): Promise<{ options: LaunchOptions | undefined; err: string }> {
+    const { text, streams: s } = streams();
+    let options: LaunchOptions | undefined;
+    const connection: typeof fetch = async () =>
+      new Response(JSON.stringify({ name: 'portal', status: 'needs_login', loginUrl: 'https://portal.test/login', origins: ['https://portal.test'], inUse: true }));
+    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test', ...flags], s, {
+      fetch: connection,
+      launch: (given) => {
+        options = given;
+        return Promise.reject(new Error('no browser'));
+      },
+    });
+    s.in.write('zbu_abc\n');
+    expect(await exit).toBe(1);
+    return { options, err: text.err };
+  }
+
+  it('launches a headed Chromium of playwright-core with no argument of its own by default', async () => {
+    expect((await launchedWith([])).options).toEqual({ headless: false });
+  });
+
+  it('gives the channel, the executable path and each launch argument of the flags to the launch', async () => {
+    const chrome = await launchedWith(['--channel', 'chrome', '--browser-arg', '--lang=de', '--browser-arg', '--window-size=800,600']);
+    expect(chrome.options).toEqual({ headless: false, channel: 'chrome', args: ['--lang=de', '--window-size=800,600'] });
+    expect(chrome.err).toContain('The command cannot start the browser of --channel or --executable-path.');
+    expect(chrome.err).not.toContain('install chromium');
+    expect((await launchedWith(['--executable-path', '/opt/chrome/chrome'])).options).toEqual({ headless: false, executablePath: '/opt/chrome/chrome' });
+  });
+
+  it('turns off DBSC with --no-device-bound-sessions, and merges each --disable-features list into one switch', async () => {
+    const off = (await launchedWith(['--no-device-bound-sessions'])).options!;
+    expect(off.args).toHaveLength(1);
+    expect(off.args![0]).toMatch(/^--disable-features=.*HttpsUpgrades.*,EnableBoundSessionCredentials,DeviceBoundSessions$/);
+
+    const merged = (await launchedWith(['--browser-arg', '--disable-features=Foo,Bar', '--no-device-bound-sessions', '--browser-arg', '--lang=de', '--browser-arg', '--disable-features=Baz'])).options!;
+    expect(merged.args).toHaveLength(2);
+    expect(merged.args![0]).toBe('--lang=de');
+    expect(merged.args![1]!.slice('--disable-features='.length).split(',')).toEqual(
+      expect.arrayContaining([...DEVICE_BOUND_SESSION_FEATURES, 'Foo', 'Bar', 'Baz', 'HttpsUpgrades']),
+    );
+  });
+
   it('gives the install commands of the Chromium build of its playwright-core when Chromium does not start', async () => {
     const { text, streams: s } = streams();
     const { version } = createRequire(import.meta.url)('playwright-core/package.json') as { version: string };
@@ -132,6 +181,30 @@ describe('zelkova-browser login: the arguments', () => {
     expect(text.err).toContain(
       `The command cannot start Chromium. Run "npx playwright-core@${version} install chromium". In a pnpm project, run "pnpm dlx playwright-core@${version} install chromium". Then run the command again.\n`,
     );
+  });
+});
+
+// Chromium uses only the last `--disable-features` switch. The merged switch must keep
+// each feature that playwright-core turns off.
+describe.skipIf(!hasChromium())('zelkova-browser login: the launch of Chromium', () => {
+  async function lastDisabledFeatures(options: LaunchOptions): Promise<string[]> {
+    // The headless shell has no chrome://version page, so the test uses the full Chromium.
+    const browser = await chromium.launch({ ...options, channel: 'chromium', headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.goto('chrome://version');
+      const switches = (await page.textContent('#command_line'))!.split(' ').filter((arg) => arg.startsWith('--disable-features='));
+      return switches.at(-1)!.slice('--disable-features='.length).split(',');
+    } finally {
+      await browser.close();
+    }
+  }
+
+  it('keeps the features of playwright-core, and turns off DBSC and the features of the person', async () => {
+    const playwright = await lastDisabledFeatures({});
+    expect(playwright.length).toBeGreaterThan(0);
+    const options = launchOptions({ connection: 'portal', url: 'https://z.test', proxy: false, browserArgs: ['--disable-features=Foo'], deviceBoundSessions: false });
+    expect(await lastDisabledFeatures(options)).toEqual(expect.arrayContaining([...playwright, ...DEVICE_BOUND_SESSION_FEATURES, 'Foo']));
   });
 });
 

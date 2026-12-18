@@ -284,6 +284,28 @@ A redirect, `401` or `403` that is not an error of Zelkova possibly comes from a
 For such a reply, the error of the command names `--identity-proxy`. With the flag, the
 error asks you to sign in to the proxy again.
 
+### Use the installed Chrome
+
+Some sites refuse a sign-in in the Chromium of `playwright-core`. Then use the installed
+Google Chrome with `--channel chrome`, or give the path of a browser program with
+`--executable-path`. `--browser-arg` adds one launch argument to the browser. [The
+zelkova-browser command](../reference/zelkova-browser.md) states each flag.
+
+```sh
+npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com --channel chrome
+```
+
+### Device-bound sessions
+
+Chrome can bind a session to a key on your computer. This is device-bound session
+credentials (DBSC). For example, a Google sign-in in Chrome makes such a session. The
+browser worker does not have the key, so the site ends the session on the worker after
+a short time. Then add `--no-device-bound-sessions` to the command. The command then
+turns off the Chrome features of DBSC in the login browser.
+
+These options apply only to the command line login. The login view of the console uses
+the browser of the browser worker.
+
 ## Log in in the console
 
 The login view shows the screen of the site in the console. The site runs in a browser
