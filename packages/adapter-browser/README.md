@@ -19,8 +19,9 @@ The guide "Automate a website" of the Zelkova documentation states how to write 
 
 The command `zelkova-browser login <connection> --url <instance URL>` lets a person log
 in to the site on their own computer. It asks for the upload code from the console,
-opens Chromium at the login page and sends the session to the instance. The guide
-"Automate a website" states the steps.
+opens Chromium at the login page and sends the session to the instance. For an
+instance behind an identity proxy, add `--identity-proxy`. The guide "Automate a
+website" states the steps.
 
 ## The browser worker
 

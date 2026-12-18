@@ -1,4 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,10 +50,18 @@ describe('zelkova-browser login: the arguments', () => {
   };
 
   it('prints the usage and exits with 2 for wrong arguments', async () => {
-    for (const args of [[], ['login'], ['login', 'portal'], ['login', 'portal', '--url'], ['logout', 'portal', '--url', 'https://z.test']]) {
+    for (const args of [
+      [],
+      ['login'],
+      ['login', 'portal'],
+      ['login', 'portal', '--url'],
+      ['logout', 'portal', '--url', 'https://z.test'],
+      ['login', 'portal', '--url', 'https://z.test', '--identity-proxy', '--identity-proxy'],
+      ['login', 'portal', '--url', 'https://z.test', '--proxy'],
+    ]) {
       const { text, streams: s } = streams();
       expect(await main(args, s)).toBe(2);
-      expect(text.err).toContain('Usage: zelkova-browser login <connection> --url <instance URL>');
+      expect(text.err).toContain('Usage: zelkova-browser login <connection> --url <instance URL> [--identity-proxy]');
     }
   });
 
@@ -79,6 +90,35 @@ describe('zelkova-browser login: the arguments', () => {
     // The server message also asks for a new code. The command states the instruction once.
     expect(text.err.endsWith('The upload code is not valid. Create a new upload code on the Connections page, and run the command again.\n')).toBe(true);
     expect(text.err.match(/create a new/gi)).toHaveLength(1);
+  });
+
+  it('follows no redirect, and names --identity-proxy for a refusal of a server in front of the instance', async () => {
+    const { text, streams: s } = streams();
+    const redirects: RequestInit['redirect'][] = [];
+    const proxy: typeof fetch = async (_url, init) => {
+      redirects.push(init?.redirect);
+      return new Response(null, { status: 302, headers: { location: 'https://sign-in.example.test/' } });
+    };
+    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test'], s, { fetch: proxy });
+    s.in.write('zbu_abc\n');
+    expect(await exit).toBe(1);
+    expect(redirects).toEqual(['manual']);
+    expect(text.err).toContain('The instance answered with the status 302. If an identity proxy protects the instance, run the command with --identity-proxy, and sign in to the proxy.\n');
+  });
+
+  it('asks for a new code after a gateway error of the PUT, because the instance possibly used the code', async () => {
+    const { text, streams: s } = streams();
+    const gateway: typeof fetch = async (_url, init) =>
+      init?.method === 'PUT'
+        ? new Response('<html>Gateway Timeout</html>', { status: 504 })
+        : new Response(JSON.stringify({ name: 'portal', status: 'needs_login', loginUrl: 'about:blank', origins: ['https://portal.test'], inUse: true }));
+    const page = { goto: async () => null };
+    const context = { newPage: async () => page, storageState: async () => ({ cookies: [{ name: 'sid', value: 'x', domain: 'portal.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }], origins: [] }) };
+    const browser = { newContext: async () => context, close: async () => {} } as unknown as Browser;
+    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test'], s, { fetch: gateway, launch: async () => browser });
+    s.in.write('zbu_abc\n\n');
+    expect(await exit).toBe(1);
+    expect(text.err).toContain('The instance answered with the status 504. Create a new upload code on the Connections page, and run the command again.\n');
   });
 
   it('gives the install commands of the Chromium build of its playwright-core when Chromium does not start', async () => {
@@ -146,7 +186,12 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
    * Runs the command with a headless Chromium. When the command asks for Enter, `login`
    * runs on the page of the command, and the test presses Enter.
    */
-  async function run(code: string, login: (page: Page) => Promise<void>, options: Pick<LoginOptions, 'fetch'> = {}) {
+  async function run(
+    code: string,
+    login: (page: Page) => Promise<void>,
+    options: Pick<LoginOptions, 'fetch'> = {},
+    proxy: { url?: string; flag?: boolean; signIn?: (page: Page) => Promise<void> } = {},
+  ) {
     const input = new PassThrough();
     const text = { out: '', err: '' };
     let browser: Browser | null = null;
@@ -154,13 +199,17 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
     const err = (t: string): void => {
       text.err += t;
       if (t.startsWith('Paste the upload code')) input.write(`${code}\n`);
-      if (t.includes('press Enter here') || t.includes('Press Enter to send')) {
-        prompts += 1;
+      if (t.startsWith('Sign in to the identity proxy')) {
         const page = browser!.contexts()[0]!.pages()[0]!;
+        void proxy.signIn!(page).then(() => input.write('\n'));
+      } else if (t.includes('press Enter here') || t.includes('Press Enter to send')) {
+        prompts += 1;
+        const page = browser!.contexts().at(-1)!.pages()[0]!;
         void login(page).then(() => input.write('\n'));
       }
     };
-    const exit = await main(['login', 'portal', '--url', instance.url], { out: (t) => (text.out += t), err, in: input }, {
+    const args = ['login', 'portal', '--url', proxy.url ?? instance.url, ...(proxy.flag === true ? ['--identity-proxy'] : [])];
+    const exit = await main(args, { out: (t) => (text.out += t), err, in: input }, {
       launch: async () => (browser = await chromium.launch({ headless: true })),
       ...options,
     });
@@ -256,4 +305,86 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
     // The GET failed, so the command opened no browser.
     expect(again.browser).toBeNull();
   });
+
+  it('passes an identity proxy with --identity-proxy, and keeps the proxy cookie out of the session', async () => {
+    const proxy = await startProxy(instance.url);
+    try {
+      // Without the flag, the proxy refuses the command, and the command opens no browser.
+      const refused = await run(await newCode(), async () => {}, {}, { url: proxy.origin });
+      expect(refused.exit).toBe(1);
+      expect(refused.text.err).toContain('run the command with --identity-proxy');
+      expect(refused.browser).toBeNull();
+      expect(proxy.forwarded).toBe(0);
+
+      // With the flag and no proxy sign-in, the error asks for the sign-in, not for the flag.
+      const early = await run(await newCode(), async () => {}, {}, { url: proxy.origin, flag: true, signIn: async () => {} });
+      expect(early.exit).toBe(1);
+      expect(early.text.err).toContain('The identity proxy refused the request. Sign in to the proxy in the browser window before you press Enter');
+      expect(proxy.forwarded).toBe(0);
+
+      const code = await newCode();
+      const result = await run(code, (page) => page.goto(`${site.origin}/sign-in`).then(() => {}), {}, {
+        url: proxy.origin,
+        flag: true,
+        signIn: (page) => page.goto(`${proxy.origin}/__proxy/sign-in`).then(() => {}),
+      });
+      expect(result.exit).toBe(0);
+      expect(result.text.out).toBe('The status of portal is active.\n');
+      // The GET and the PUT went through the proxy.
+      expect(proxy.forwarded).toBe(2);
+      // The site and the proxy share the host 127.0.0.1. The session holds only the cookie of the site.
+      const { state } = await modules().browser.sessions.read('portal');
+      expect(state?.cookies.map((cookie) => `${cookie['name']}=${cookie['value']}`)).toEqual([`sid=${site.lastCookie}`]);
+      expect(`${result.text.out}${result.text.err}`).not.toContain(proxy.token);
+    } finally {
+      await proxy.close();
+    }
+  });
 });
+
+/**
+ * A fake identity proxy on 127.0.0.1 in front of `target`. It passes on only a request
+ * with its cookie. It sends each other request to its login page. The page
+ * `/__proxy/sign-in` sets the cookie, as a sign-in does.
+ */
+async function startProxy(target: string) {
+  const token = randomBytes(8).toString('hex');
+  const proxy = { origin: '', token, forwarded: 0, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://proxy').pathname;
+    if (path === '/__proxy/sign-in') {
+      res.writeHead(302, { location: '/__proxy/signed-in', 'set-cookie': `proxy_auth=${token}; Path=/; HttpOnly; SameSite=Lax` }).end();
+      return;
+    }
+    if (path === '/__proxy/login') {
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Proxy</title><a href="/__proxy/sign-in">Sign in</a>');
+      return;
+    }
+    if (!(req.headers.cookie ?? '').split(/;\s*/).includes(`proxy_auth=${token}`)) {
+      res.writeHead(302, { location: '/__proxy/login' }).end();
+      return;
+    }
+    if (path === '/__proxy/signed-in') {
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Proxy</title><p>Signed in.</p>');
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      proxy.forwarded += 1;
+      const headers: Record<string, string> = {};
+      for (const name of ['content-type', 'zelkova-upload-code']) {
+        const value = req.headers[name];
+        if (typeof value === 'string') headers[name] = value;
+      }
+      void fetch(new URL(req.url ?? '/', target), { method: req.method, headers, ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}) })
+        .then(async (reply) => {
+          res.writeHead(reply.status, { 'content-type': reply.headers.get('content-type') ?? 'text/plain' }).end(Buffer.from(await reply.arrayBuffer()));
+        })
+        .catch(() => res.writeHead(502).end());
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  proxy.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return proxy;
+}
