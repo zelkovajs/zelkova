@@ -94,7 +94,7 @@ describe('zelkova-browser login: the arguments', () => {
 
   it('follows no redirect, and names --identity-proxy for a refusal of a server in front of the instance', async () => {
     const { text, streams: s } = streams();
-    const redirects: (RequestRedirect | undefined)[] = [];
+    const redirects: RequestInit['redirect'][] = [];
     const proxy: typeof fetch = async (_url, init) => {
       redirects.push(init?.redirect);
       return new Response(null, { status: 302, headers: { location: 'https://sign-in.example.test/' } });
