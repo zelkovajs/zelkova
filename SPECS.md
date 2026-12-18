@@ -4075,6 +4075,10 @@ The check run is not a browser operation of a data context, so it needs no `conn
    - The command follows no redirect, so the code and the proxy cookies go only to the instance URL. A redirect, `401` or `403` without an API error gives an error that names `--identity-proxy`. With the flag, the error asks for a new sign-in to the proxy. Each other reply of the `PUT` without an API error still asks for a new code, because the instance possibly used it.
 3. The command calls `GET /v1/browser-connections/{name}` with the code, and reads `loginUrl` and `origins`.
 4. It opens a headed Chromium of `playwright-core` on the computer at `loginUrl`. The person logs in, with 2FA if the site asks for it, and presses Enter in the terminal.
+   - The flags of the person can choose a different browser and its arguments (#805). `--channel` or `--executable-path` chooses an installed browser, and each `--browser-arg` adds one launch argument. `--no-device-bound-sessions` turns off the Chrome features of device-bound session credentials (DBSC): `EnableBoundSessionCredentials` and `DeviceBoundSessions`. The worker cannot sign the refresh of a bound session, so the site ends the session copy.
+   - Only these flags set the launch options. No value from the instance sets them, because the instance is a different computer. The command reads no configuration of the project.
+   - Chromium uses only the last `--disable-features` switch and the last `--enable-features` switch. So the command merges the lists of each name into one switch, with the features of `playwright-core`. The command adds no other argument, so it stays inside the rule "No stealth".
+   - The options apply only to the CLI login. The login view runs in the browser of the worker.
 5. The command reads `storageState({ indexedDB: true })`, keeps the allowed origins, and sends the state with `PUT /v1/browser-connections/{name}/session`. After `503`, it asks the person to press Enter to send again. It closes the browser after each other answer and prints the new status.
 
 The server then does these steps:
