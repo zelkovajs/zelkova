@@ -468,6 +468,20 @@ Put the worker on a private network with the instances. Publish no port of the w
 - A filter proxy in the container passes on only the requests to the allowed origins
   of a browser connection.
 - Chromium in the worker sends no WebRTC traffic past that proxy.
+- The gate and Chromium run as two different users. A Chromium process cannot read
+  the worker secret.
+
+A process on the Docker host can reach a container on a private network. So keep the
+secret also on a single host.
+
+Do not put the worker on the network of PostgreSQL. The worker opens websites, so it
+must not reach the database.
+
+`compose.yaml` of a new project shows two private networks. The instance and
+PostgreSQL share the network `private`. The instance and the worker share the network
+`browser`. Only the instance publishes a port, on `127.0.0.1`:
+
+<<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
 
 ### TLS between the instance and the worker
 
@@ -496,20 +510,6 @@ On each other network, use a `wss:` URL:
 5. Set `browser.workerUrl` to the proxy, for example `wss://browser-worker.example.com/`.
 
 The worker secret stays the same. The instance sends it through the TLS connection.
-- The gate and Chromium run as two different users. A Chromium process cannot read
-  the worker secret.
-
-A process on the Docker host can reach a container on a private network. So keep the
-secret also on a single host.
-
-Do not put the worker on the network of PostgreSQL. The worker opens websites, so it
-must not reach the database.
-
-`compose.yaml` of a new project shows two private networks. The instance and
-PostgreSQL share the network `private`. The instance and the worker share the network
-`browser`. Only the instance publishes a port, on `127.0.0.1`:
-
-<<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
 
 ### The Chromium sandbox and the users of the container
 
