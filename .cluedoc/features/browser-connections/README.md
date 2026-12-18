@@ -92,6 +92,8 @@ The code declares the name, the adapter, the allowed origins, the login address 
 
 At startup step 2, the module checks each browser adapter: the name, each origin, and the login address on an allowed origin. It declares one permission for each connection, so a [role](../../terms/role/README.md) must grant it. At the start of step 7, the module adds a row with the status "needs-login" for each new connection. It marks each row that the code no longer declares as not in use, and it keeps the session of that row.
 
+An `http:` origin sends the session cookies from the worker to the site in clear text. So, after step 2, the instance writes one warning for each `http:` origin of each connection (#823). An origin of a loopback host gives no warning. The warning names the connection and the origin, and the instance still starts. The [browser worker](../application/browser-worker/README.md) paper states what a loopback host is.
+
 ### The status
 
 ```mermaid

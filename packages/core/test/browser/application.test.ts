@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller, RequestId } from '../../src/contracts/index.js';
-import { StartupError, Zelkova, ZelkovaModule } from '../../src/index.js';
+import { StartupError, Zelkova, ZelkovaModule, defineRoles } from '../../src/index.js';
 import type { StartedApplication } from '../../src/index.js';
 import { configureAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions } from '../support/app.js';
@@ -140,6 +140,26 @@ describe('the browser module in an instance', () => {
     } finally {
       await other.remove();
     }
+  });
+
+  it('writes one warning at the start for each http: origin of a host that is not a loopback host (#823)', async () => {
+    const connection = (name: string, origins: string[]) => configureAdapter(FakeBrowser, { connection: name, origins, loginUrl: `${origins[0]}/login` });
+    @ZelkovaModule({
+      roles: defineRoles({ user: ['connections:intranet', 'connections:wiki', 'connections:local', 'connections:portal'] }),
+      adapters: {
+        intranet: connection('intranet', ['http://intranet.example', 'https://sso.example']),
+        wiki: connection('wiki', ['http://wiki.internal:8080']),
+        local: connection('local', ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']),
+        portal: connection('portal', ['https://portal.example']),
+      },
+    })
+    class HttpOrigins {}
+    const lines: Array<{ level: string; module: string; msg: string }> = [];
+    await Zelkova.create(HttpOrigins, { ...testOptions(db, project.dir, WORKER_ENV), out: (line: string) => lines.push(JSON.parse(line)) });
+    const warnings = lines.filter((line) => line.level === 'warn' && line.module === 'browser' && line.msg.includes('origin')).map((line) => line.msg);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toMatch(/browser connection "intranet".*origin "http:\/\/intranet\.example".*session cookies.*clear text/);
+    expect(warnings[1]).toMatch(/browser connection "wiki".*origin "http:\/\/wiki\.internal:8080"/);
   });
 
   it('refuses a bad connection at step 2 and lists each problem', async () => {

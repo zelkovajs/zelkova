@@ -3940,6 +3940,8 @@ The module also owns one schedule record for each connection with a check settin
 - The `loginUrl` is not on an allowed origin.
 - The application has a browser adapter, and it has no `browser.workerUrl`. `zelkova dev` starts a local worker instead.
 
+An `http` origin sends the session cookies from the worker to the site in clear text. So, after step 2, an instance writes one warning for each `http` origin of each connection (#823). An origin of a loopback host gives no warning. The warning names the connection and the origin. The instance still starts, because a site on a private network can have no TLS. No setting hides the warning. Part "4. Behavior" of the section "Application, configuration, and command line" states what a loopback host is. `zelkova check` writes no such warning.
+
 The module declares the permission `connections:<name>` for each connection in `DeclaredPermissions`. So a role can grant it, and the startup checks of access management apply to it. The module also registers the built-in workflow `zelkova.browser.check-session` with the runtime.
 
 At the start of step 7, before the executor and the scheduler start, the module sets the rule source of the runtime. It also adds a row with the status `needs-login` for each new connection. For each other declared connection, it writes the origins, the `loginUrl` and the adapter from the code, and sets `in_use`. It sets `in_use` to false on each other row. Then it makes the check schedule records agree with the rows.

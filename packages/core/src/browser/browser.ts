@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { ADAPTERS_PERMISSION, ZelkovaError, createIdGenerator, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, IdGenerator, OutputLine, Permission } from '../contracts/index.js';
+import { isLoopbackHost } from '../browser-worker.js';
 import { currentOperationCaller } from '../access/index.js';
 import type { AccessManagement, AnswerRule, DeclaredPermissions } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
@@ -138,6 +139,22 @@ function originOf(value: unknown): string | null {
   const plain = url.pathname === '/' && url.search === '' && url.hash === '' && url.username === '' && url.password === '';
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !plain || !/^https?:\/\/[^/?#]+\/?$/.test(value)) return null;
   return url.origin;
+}
+
+/**
+ * An `http:` origin sends the session cookies from the browser worker to the site in
+ * clear text. A loopback host keeps them on one computer.
+ * @returns one warning of the startup for each connection and each such origin.
+ */
+export function browserOriginWarnings(declarations: readonly BrowserDeclaration[]): string[] {
+  return declarations.flatMap(({ name, origins }) =>
+    origins
+      .filter((origin) => origin.startsWith('http:') && !isLoopbackHost(new URL(origin).hostname))
+      .map(
+        (origin) =>
+          `The browser connection "${name}" has the origin "${origin}", an http: origin, so the session cookies go from the browser worker to the site in clear text. This is safe only on a private network that no other host or tenant shares. If the site has TLS, use its https: origin.`,
+      ),
+  );
 }
 
 /** `connections:<name>` for each browser connection, for `DeclaredPermissions`. */

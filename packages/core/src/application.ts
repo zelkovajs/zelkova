@@ -6,7 +6,7 @@ import { ZelkovaError, parseDuration, standardOutput, systemClock, timerMs, writ
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
-import { CheckSession, browserBuiltIns, browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
+import { CheckSession, browserBuiltIns, browserOriginWarnings, browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
 import type { BrowserDeclaration, RunningBrowser } from './browser/index.js';
 import { createChat, resolveChatSettings } from './chat/index.js';
 import type { ChatSessionManager } from './chat/index.js';
@@ -210,6 +210,7 @@ export const Zelkova = {
 
     // Steps 2 and 3.
     const registries = buildRegistries(optionsOfModule(appModule), config, out);
+    for (const warning of browserOriginWarnings(registries.browser)) writeLine(out, 'browser', 'warn', warning);
     return createApplication({ options, config, access, secretStore, registries, version: versionOf(cwd, env), instanceId, out, env });
   },
 };
