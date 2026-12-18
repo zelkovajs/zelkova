@@ -198,17 +198,28 @@ process.stdin.once('close', () => { if (process.stdin.listenerCount('close') ===
 // refuses one. The wrapper of the image starts Chromium with its sandbox only if
 // ZELKOVA_CHROMIUM_SANDBOX is 1. The deploy guide states the profile that allows it.
 // The sandbox also calls chroot in the namespace, so the check does that too.
+//
+// A worker of the image stops here if Chromium cannot run with its sandbox (#820).
+// ZELKOVA_WORKER_ALLOW_NO_SANDBOX=1 permits the start. A worker outside the image
+// makes no check.
+const ALLOW_VARIABLE = 'ZELKOVA_WORKER_ALLOW_NO_SANDBOX';
 let serverOptions = {};
-if (asRoot) {
+if (inImage) {
   const check = ['--user', '--map-root-user', 'chroot', '/', 'true'];
-  const sandbox = spawnSync('unshare', check, { uid: BROWSER_USER.uid, gid: BROWSER_USER.gid, stdio: 'ignore' }).status === 0;
-  log(
-    sandbox
-      ? 'Chromium runs with its sandbox.'
-      : 'Chromium runs without its sandbox, because the container refuses a user namespace. Give the container the seccomp profile seccomp.json of the worker directory.',
-  );
-  const env = { ...process.env, HOME: BROWSER_USER.home, ZELKOVA_CHROMIUM_SANDBOX: sandbox ? '1' : '0' };
-  serverOptions = { uid: BROWSER_USER.uid, gid: BROWSER_USER.gid, env };
+  const sandbox = asRoot && spawnSync('unshare', check, { uid: BROWSER_USER.uid, gid: BROWSER_USER.gid, stdio: 'ignore' }).status === 0;
+  const cause = asRoot
+    ? 'the container refuses a user namespace. Give the container the seccomp profile seccomp.json of the worker directory.'
+    : 'the worker does not start as root. Start the container as root, the default user of the image.';
+  if (sandbox) log('Chromium runs with its sandbox.');
+  else if (process.env[ALLOW_VARIABLE] === '1') log(`Warning: Chromium runs without its sandbox, because ${cause} ${ALLOW_VARIABLE} is 1, so the worker starts.`);
+  else {
+    process.stderr.write(`Chromium cannot run with its sandbox, because ${cause} The worker stops. To start it without the sandbox, set ${ALLOW_VARIABLE} to 1.\n`);
+    process.exit(2);
+  }
+  if (asRoot) {
+    const env = { ...process.env, HOME: BROWSER_USER.home, ZELKOVA_CHROMIUM_SANDBOX: sandbox ? '1' : '0' };
+    serverOptions = { uid: BROWSER_USER.uid, gid: BROWSER_USER.gid, env };
+  }
 }
 const runServer = spawn(
   process.execPath,
@@ -259,5 +270,4 @@ await listen(proxy, proxyPort, '127.0.0.1');
 await listen(gate, port, host);
 // This line comes after the listen. A local worker that starts again can take each new
 // line as its ready line.
-if (inImage && !asRoot) log('The worker does not start as root, so Chromium runs as the user of the gate and without its sandbox.');
 log(`The browser worker is ready on ${host}:${port}.`);

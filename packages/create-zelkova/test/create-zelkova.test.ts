@@ -225,7 +225,7 @@ export default mergeConfig(config, {
 
   // Docker Compose reads the file without a Docker daemon. Without the docker command, the test does not run.
   it.skipIf(spawnSync('docker', ['compose', 'version']).status !== 0)(
-    'writes a compose.yaml in which only the instance publishes a port, and the browser worker is on the private network',
+    'writes a compose.yaml in which only the instance publishes a port, and the browser worker is not on the network of PostgreSQL',
     () => {
       // No master key: a deployment with a key service sets none. The instance itself refuses the env provider without a key.
       const env = { ...process.env, POSTGRES_PASSWORD: 'pw', ZELKOVA_MASTER_KEY: '' };
@@ -252,7 +252,10 @@ export default mergeConfig(config, {
       expect(Object.keys(services).sort()).toEqual(['app', 'browser-worker', 'db']);
       expect(services['app']!.ports).toEqual([expect.objectContaining({ host_ip: '127.0.0.1', published: '8080', target: 8080 })]);
       for (const name of ['db', 'browser-worker']) expect(services[name]!.ports).toBeUndefined();
-      for (const service of Object.values(services)) expect(Object.keys(service.networks)).toEqual(['private']);
+      // The worker shares a network with the instance only, not with PostgreSQL (#820).
+      expect(Object.keys(services['app']!.networks).sort()).toEqual(['browser', 'private']);
+      expect(Object.keys(services['db']!.networks)).toEqual(['private']);
+      expect(Object.keys(services['browser-worker']!.networks)).toEqual(['browser']);
       expect(services['browser-worker']!.build!.context).toMatch(/node_modules\/@zelkovajs\/adapter-browser\/worker$/);
       // The seccomp profile of the package lets Chromium use its sandbox (#765).
       expect(services['browser-worker']!.security_opt).toEqual(['seccomp=./node_modules/@zelkovajs/adapter-browser/worker/seccomp.json']);
