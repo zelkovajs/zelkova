@@ -87,6 +87,9 @@ The instance compares each target with the migrations in its code:
 - If the database of an adapter lacks a migration, the open of the adapter fails with
   `conflict`, reason `pending_migrations`. The adapter is unavailable, and `/readyz`
   answers `503` with `migrations: "pending"`.
+- If the server of the adapter is not reachable at the open, the first call does the
+  check. A missing migration then fails each call with `conflict`, reason
+  `pending_migrations`. In this case, `/readyz` does not report the migration.
 
 The instance does not open the adapter again by itself. After `zelkova migrate`,
 restart the instance. The instance accepts a migration in the database that the code
