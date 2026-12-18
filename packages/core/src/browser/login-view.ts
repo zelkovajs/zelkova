@@ -5,7 +5,8 @@ import type { LoginViewPage, StorageState } from '@zelkovajs/adapter-kit/contrac
 // The login view of SPECS.md, section "Browser connections", part 4 (#417). One view
 // relays the screencast of one page on the worker to the console, and the input of the
 // console to the page. It runs the session check after each navigation and at a fixed
-// interval. When the check passes, it saves the session and ends.
+// interval. When the check passes, it saves the session and ends. At the same interval, and
+// before each save, it checks that the person can still use the view (#822).
 
 /** The shortest time between two session checks of one login view. */
 export const LOGIN_VIEW_CHECK_MS = 5_000;
@@ -35,6 +36,8 @@ export interface LoginViewOptions {
   viewport: { width: number; height: number };
   /** `browser.loginViewTimeout`. */
   timeoutMs: number;
+  /** True if the person can still use the view: a valid session, an active account and the right. */
+  allowed(): Promise<boolean>;
   /** Saves the session as a login of the person. */
   save(state: StorageState): Promise<void>;
   /** Runs once at the end, after the context closes: the admin entry and the release of the lease. */
@@ -90,7 +93,8 @@ function cdpCalls(event: LoginViewInput): Array<[string, Record<string, unknown>
 
 /**
  * Starts the screencast of the page, and gives the login view. The view ends at a saved
- * session, at `close`, at the timeout, or at an error of the save.
+ * session, at `close`, at the timeout, at an error of the save, or when the person can
+ * no longer use the view.
  */
 export async function startLoginView(options: LoginViewOptions): Promise<LoginView> {
   const { page, clock } = options;
@@ -127,6 +131,22 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
     return ending;
   };
 
+  /**
+   * Ends the view with `error` if the person can no longer use it (#822). A check that
+   * throws also ends the view.
+   * @returns true if the view continues.
+   */
+  const permitted = async (): Promise<boolean> => {
+    if (ending !== null) return false;
+    const allowed = await options.allowed().catch(() => false);
+    if (allowed) return ending === null;
+    if (ending === null) writeLine(options.out, 'browser', 'warn', 'The person of a login view can no longer use it. The view ends.', { connection: options.connection });
+    // A save in progress passed its own check, so the end waits for its result.
+    await saving;
+    await end('error');
+    return false;
+  };
+
   /** Runs the session check, unless one runs now or one ran in the last interval. */
   const check = async (): Promise<void> => {
     if (ending !== null || checking || clock.now().getTime() - lastCheck < LOGIN_VIEW_CHECK_MS) return;
@@ -142,7 +162,7 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
         });
         return null;
       });
-      if (state === null || ending !== null) return;
+      if (state === null || !(await permitted())) return;
       const saved = options.save(state);
       saving = saved.catch(() => {});
       try {
@@ -163,8 +183,10 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
 
   const schedule = (): void => {
     tick = clock.setTimeout(() => {
-      void check().finally(() => {
-        if (ending === null) schedule();
+      // The check of the person does not wait for the session check: a site can answer late.
+      void check();
+      void permitted().then((open) => {
+        if (open) schedule();
       });
     }, LOGIN_VIEW_CHECK_MS);
   };

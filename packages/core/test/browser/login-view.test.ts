@@ -2,8 +2,10 @@ import type { AddressInfo } from 'node:net';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller, LoginViewMessage } from '../../src/contracts/index.js';
 import { browserMigrations, createBrowser } from '../../src/browser/index.js';
+import { LOGIN_VIEW_CHECK_MS } from '../../src/browser/login-view.js';
 import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import type { SqlMigration } from '../../src/store/index.js';
@@ -34,6 +36,8 @@ interface FakePage extends LoginViewPage {
 }
 
 let pages: FakePage[];
+/** The interval of the checks of a login view in the test. A test of the interval makes it short. */
+let checkMs: number;
 /** The state that each `openLoginView` call got. */
 let opened: Array<StorageState | null>;
 
@@ -95,6 +99,7 @@ async function startBrowser(settings: BrowserSettingsInput = {}): Promise<void> 
     access: h.access,
     declarations: [{ name: 'portal', adapter: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login', maxContexts: 1 }],
     settings,
+    clock: { ...systemClock, setTimeout: (callback, ms) => systemClock.setTimeout(callback, ms === LOGIN_VIEW_CHECK_MS ? checkMs : ms) },
     instanceId: 'test-instance',
     out: (line) => h.lines.push(JSON.parse(line) as Record<string, unknown>),
   });
@@ -110,6 +115,7 @@ beforeEach(async () => {
   await browser?.close();
   pages = [];
   opened = [];
+  checkMs = LOGIN_VIEW_CHECK_MS;
   await h.pg.query('delete from browser_leases');
   await h.pg.query('delete from browser_connections');
   await h.pg.query("delete from logs where kind = 'admin'");
@@ -360,6 +366,90 @@ describe('the login view WebSocket', () => {
     expect(client.messages.at(-1)).toEqual({ type: 'closed', reason: 'error' });
     expect(await browser.sessions.read('portal')).toMatchObject({ state: null });
     expect(await browser.connections.get(session(h.alice.id), 'portal')).toMatchObject({ status: 'needs-login', session: null });
+  });
+
+  /** Opens the view of the owner Bob with a short interval. */
+  async function openForBob(): Promise<Client> {
+    await setOwner(h.bob.id);
+    checkMs = 50;
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    return client;
+  }
+
+  /** The view ended with `error` at a check of the interval, and saved nothing. */
+  async function endedWithoutSave(client: Client): Promise<void> {
+    await client.closed;
+    expect(client.messages.at(-1)).toEqual({ type: 'closed', reason: 'error' });
+    expect(pages[0]!.closed).toBe(true);
+    expect(await liveLeases()).toBe(0);
+    expect(await browser.sessions.read('portal')).toMatchObject({ state: null });
+    expect((await viewEntries()).map((meta) => meta['result'] ?? meta['event'])).toEqual(['start', 'error']);
+  }
+
+  it('ends at the next check after the suspension of the account, and saves nothing (#822)', async () => {
+    const client = await openForBob();
+    // The harness shares the account, so the test changes only the status and puts it back.
+    await h.pg.query(`update accounts set status = 'suspended' where id = $1`, [h.bob.id]);
+    // Bob is the owner still, so only the new check stops the save of this session.
+    pages[0]!.state = sessionWith('login-of-bob');
+    try {
+      await endedWithoutSave(client);
+    } finally {
+      await h.pg.query(`update accounts set status = 'active' where id = $1`, [h.bob.id]);
+    }
+  });
+
+  it('checks the person before the save, also between two checks of the interval (#822)', async () => {
+    await setOwner(h.bob.id);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    await h.pg.query(`update accounts set status = 'suspended' where id = $1`, [h.bob.id]);
+    try {
+      // The interval is 5 seconds here, so only the check before the save can stop this save.
+      pages[0]!.state = sessionWith('login-of-bob');
+      pages[0]!.navigate();
+      await endedWithoutSave(client);
+    } finally {
+      await h.pg.query(`update accounts set status = 'active' where id = $1`, [h.bob.id]);
+    }
+  });
+
+  it('ends at the next check after the end of the session of the person, and saves nothing (#822)', async () => {
+    const client = await openForBob();
+    // A different token is the same as a deleted session row. The test puts the token back.
+    await h.pg.query(`update auth_sessions set token = token || '-revoked' where user_id = $1`, [h.bob.id]);
+    // Bob is the owner still, so only the new check stops the save of this session.
+    pages[0]!.state = sessionWith('login-of-bob');
+    try {
+      await endedWithoutSave(client);
+    } finally {
+      await h.pg.query(`update auth_sessions set token = replace(token, '-revoked', '') where user_id = $1`, [h.bob.id]);
+    }
+  });
+
+  it('ends at the next check after the person lost the owner role, and saves nothing (#822)', async () => {
+    const client = await openForBob();
+    await setOwner(h.alice.id);
+    await endedWithoutSave(client);
+  });
+
+  it('ends after a lost right also when the session check of the site does not answer (#822)', async () => {
+    const client = await openForBob();
+    pages[0]!.loggedIn = () => new Promise(() => {});
+    pages[0]!.navigate();
+    await setOwner(h.alice.id);
+    await endedWithoutSave(client);
+  });
+
+  it('keeps the view of a person who keeps the right open across the checks (#822)', async () => {
+    const client = await openForBob();
+    await systemClock.sleep(300);
+    expect(client.messages).toEqual([{ type: 'ready', width: 800, height: 600 }]);
+    expect(pages[0]!.closed).toBe(false);
+    client.ws.close();
+    await client.closed;
+    await expect.poll(() => liveLeases()).toBe(0);
   });
 
   it('ends at browser.loginViewTimeout and saves nothing', async () => {

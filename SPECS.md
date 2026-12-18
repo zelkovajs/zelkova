@@ -3841,8 +3841,8 @@ export interface BrowserConnections {
   createUploadCode(caller: Caller, name: string): Promise<{ code: string; expiresAt: Timestamp }>;
   /** The CLI login: checks the state on the worker, then saves it. */
   upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
-  /** The login view (#417). */
-  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal): Promise<LoginView>;
+  /** The login view (#417). The view calls `signedIn` again while it is open (#822). */
+  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal, signedIn?: () => Promise<boolean>): Promise<LoginView>;
 }
 export type UploadCode = { uploadCode: string };
 
@@ -4086,6 +4086,7 @@ The command keeps no copy of the session in a file. No error and no output line 
 5. It sends each input event of the view to the page with the `Input` domain of CDP. Decision 0008, check 6, gives the table of the events.
 6. After each navigation of the page, and at most once every 5 seconds, it calls `loggedIn()`. When the check passes, it saves the session as the CLI login does, with `via: 'login-view'`. It then sends `{ "type": "saved" }`, closes the context and releases the lease.
 7. After `browser.loginViewTimeout`, or when the WebSocket closes, it closes the context and saves nothing. It sends `{ "type": "closed", "reason" }` with `cancelled`, `timeout` or `error` before it closes the WebSocket.
+8. Every 5 seconds, and before each save, it checks that the person can still use the view (#822). The session of the person must be valid, the account must be active, and the person must be the owner or hold `zelkova:adapters`. If the check fails or throws, the view ends with `error` and saves nothing. This check does not wait for `loggedIn()`, so a slow site does not delay it.
 
 The view draws each frame on a canvas with `createImageBitmap`, and takes the keys in a hidden `textarea`. During an input method composition, the view sends no key. At `compositionend` and at a paste, it sends the text with `Input.insertText`. So the view needs no change of the Content-Security-Policy of the console. The login view works only with Chromium, because the screencast is a Chromium feature.
 
@@ -4124,6 +4125,7 @@ The login view is a path out of the core that does not go through the outbound g
 | The owner changes while a re-login wait is open | The wait keeps the old owner as its rule. A login of any person answers it |
 | `setOwner` with a different owner, or with `null` | The session goes, as at a log out: the version grows by 1, and the status becomes `needs-login`. The `browser.set-owner` entry holds `sessionDeleted: true`. The same owner keeps the session (#817) |
 | A second login view for one connection | The server sends `busy` with the name of the person, and closes the WebSocket |
+| The person of an open login view loses the session, the active account or the right | The view ends with `error` in 5 seconds, saves nothing and releases its lease (#822) |
 | A request to an origin that is not on the list | The proxy answers `403`; the page gets no reply from that origin; the script fails at its next step |
 | A download over `browser.maxDownloadBytes` | `invalid_input` with `download_too_large`; the worker keeps no copy |
 | The code no longer declares a connection | The row stays with `in_use` false; its schedule record goes; the API shows it, and a person can log it out |
