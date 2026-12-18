@@ -90,9 +90,11 @@ The image has a `HEALTHCHECK` (#764). Every 5 seconds, `node -e` sends a plain G
 
 | Setting | Step | Rule |
 | --- | --- | --- |
-| `browser.workerUrl` | 1 | A `ws` or `wss` URL |
+| `browser.workerUrl` | 1 | A `ws` or `wss` URL. A `ws` URL of a host that is not a loopback host gives one warning in the log (#821), and the instance still starts |
 | `ZELKOVA_BROWSER_WORKER_SECRET` | 1 | Needed with `browser.workerUrl`; 32 bytes as hex. `zelkova check` applies the rule only when it reads the bootstrap variables |
 | A browser adapter and no `browser.workerUrl` | 2 | Each such adapter is a problem that names the setting. The start exits with the code 2 |
+
+The gate has no TLS, so a `ws:` URL sends the worker secret and each session in clear text. The warning states this. A loopback host is `localhost`, a name that ends in `.localhost`, an address in `127.0.0.0/8` or `::1`. For a network that other hosts share, a proxy ends TLS in front of the gate, and the URL is a `wss:` URL.
 
 The step 2 check reads the mark of `markBrowserAdapter` on the adapter class. `@BrowserAdapter` of #410 sets the mark.
 

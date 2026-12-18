@@ -483,6 +483,34 @@ PostgreSQL share the network `private`. The instance and the worker share the ne
 
 <<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
 
+### TLS between the instance and the worker
+
+The gate has no TLS. With a `ws:` URL, the worker secret and each stored session go
+to the worker in clear text.
+
+A `ws:` URL is safe in two cases:
+
+- The worker is on the same computer as the instance, at a loopback host such as
+  `127.0.0.1` or `localhost`.
+- The worker is on a private network that no other host and no other tenant shares.
+  The container network of one host is an example.
+
+For a `ws:` URL of a host that is not a loopback host, the instance writes one
+warning to its log at startup. The instance still starts. No setting hides the
+warning, so read it against the two cases above.
+
+On each other network, use a `wss:` URL:
+
+1. Put a reverse proxy in front of the gate. The proxy ends TLS, and it passes each
+   connection on to port 3000 of the worker.
+2. Configure the proxy to pass on the WebSocket upgrade and each request header. The
+   gate reads the `Authorization` header.
+3. Keep the proxy and the worker on one computer, or on one private network.
+4. Give the proxy a certificate that Node.js on the instance trusts.
+5. Set `browser.workerUrl` to the proxy, for example `wss://browser-worker.example.com/`.
+
+The worker secret stays the same. The instance sends it through the TLS connection.
+
 ### The Chromium sandbox and the users of the container
 
 Chromium in the worker runs with its sandbox only if the container allows a user

@@ -27,7 +27,7 @@ import { createScheduler, resolveSchedulerSettings } from './scheduler/index.js'
 import type { RunningScheduler } from './scheduler/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
-import { BROWSER_WORKER_SECRET, browserAdapterProblems, browserWorkerProblems } from './browser-worker.js';
+import { BROWSER_WORKER_SECRET, browserAdapterProblems, browserWorkerProblems, browserWorkerWarning } from './browser-worker.js';
 import { checkStoreEnvironment, readsBootstrapVariables, openSystemStore, readSecretStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { SecretStoreChoice } from './store/index.js';
 import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
@@ -203,6 +203,8 @@ export const Zelkova = {
     const access = await storeAccess(config, env, options, cwd);
     const workerProblems = browserWorkerProblems(config, env);
     if (workerProblems.length > 0) throw new StartupError(1, workerProblems);
+    const workerWarning = browserWorkerWarning(config);
+    if (workerWarning !== undefined) writeLine(out, 'browser', 'warn', workerWarning);
     const secretStore = options.secretStore ?? (await secretStoreOf(env, cwd));
     const instanceId = instanceIdOf(cwd, env);
 
