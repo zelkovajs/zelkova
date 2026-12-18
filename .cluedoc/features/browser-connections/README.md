@@ -56,6 +56,8 @@ A website with no API needs a browser and a login session. The session is a cred
 
 Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all [instances](../../terms/instance/README.md). A person gives a new session through the web API, the command line with a one-time upload code, or the login view. When a session expires during a [run](../../terms/run/README.md), the module gives the runtime the rule of a [re-login wait](../../terms/wait/README.md), and a saved session ends that wait. With the scheduler, the module also runs the session check on a schedule. This paper describes the part of milestone 7 that exists now. The [browser adapter](browser-adapter/README.md) package uses the port.
 
+Each adapter gets a port that accepts only the name of its own connection (#824). A call with a different name fails with `internal`, and it reads and writes nothing.
+
 ## Related Work
 
 - [Zelkova](../../README.md) — the parent paper: the whole core.

@@ -910,6 +910,20 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   return {
     connections,
     sessions,
+    // A defect in an adapter must not read or change the session of a different connection (#824).
+    sessionsFor(connection) {
+      const own = (name: string): string => {
+        if (name !== connection) throw new ZelkovaError('internal', 'A browser adapter can use only its own connection.', { connection });
+        return name;
+      };
+      return {
+        lease: async (name, signal) => sessions.lease(own(name), signal),
+        read: async (name) => sessions.read(own(name)),
+        write: async (name, state, version) => sessions.write(own(name), state, version),
+        markExpired: async (name, version) => sessions.markExpired(own(name), version),
+        markActive: async (name, version) => sessions.markActive(own(name), version),
+      };
+    },
     store: browserContribution,
 
     async start() {

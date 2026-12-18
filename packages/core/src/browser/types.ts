@@ -46,6 +46,8 @@ export type UploadCode = { uploadCode: string };
 
 export interface BrowserModule {
   connections: BrowserConnections;
-  sessions: BrowserSessions;        // given to each browser adapter through bind
+  sessions: BrowserSessions;        // the port for each connection name, for the core only
+  /** The port that `bind` gives the adapter of `connection`. A different name fails with `internal` (#824). */
+  sessionsFor(connection: string): BrowserSessions;
   store: StoreContribution;
 }

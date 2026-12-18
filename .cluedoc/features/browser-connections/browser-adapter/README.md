@@ -80,6 +80,8 @@ A website with no API needs a real browser and the session of a person. The deve
 
 The port must exist before access management opens the adapters. Access management must exist before the port checks a [permission](../../../terms/permission/README.md). The browser module therefore reads access management only in a call, after startup.
 
+Each adapter gets a port for its own connection only (#824). A call with a different connection name fails with `internal`, and it reads and writes nothing. So a defect in one adapter cannot read or change the session of a different connection.
+
 ### The worker connection
 
 All adapters of one process share one connection for each worker address and secret. At a disconnect, the adapter drops the browser, and the next call connects again. The last adapter that closes also closes the connection. A refused connection names the status 401 or 428, never the secret.

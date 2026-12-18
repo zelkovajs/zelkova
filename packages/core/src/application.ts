@@ -630,7 +630,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           // Startup steps 1 and 2 refuse a browser adapter without them, so this is a defect.
           if (url === undefined || secret === undefined) throw new ZelkovaError('internal', 'The browser worker has no URL or no secret.');
           const proxy = options.browserWorkerProxy;
-          const driver = instance.bind(browser.sessions, { url, secret, ...(proxy !== undefined ? { proxy } : {}) }, adapterSettings);
+          const driver = instance.bind(browser.sessionsFor(connection), { url, secret, ...(proxy !== undefined ? { proxy } : {}) }, adapterSettings);
           browser.drivers.set(connection, driver);
         };
         const accessModule = await createAccess({

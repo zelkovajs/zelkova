@@ -3741,7 +3741,7 @@ export interface StorageState {
 
 export type BrowserStatus = 'needs-login' | 'active' | 'expired';
 
-/** The port that the core gives each browser adapter (#409). */
+/** The port that the core gives each browser adapter (#409). Each function accepts only the connection name of that adapter. */
 export interface BrowserSessions {
   /** Checks connections:<name> for the caller of the current operation, then waits for a free context. */
   lease(name: string, signal: AbortSignal): Promise<BrowserLease>;
@@ -3855,7 +3855,8 @@ export interface LoginView {
 
 export interface BrowserModule {
   connections: BrowserConnections;
-  sessions: BrowserSessions;        // given to each browser adapter through bind
+  sessions: BrowserSessions;        // the port for each connection name, for the core only
+  sessionsFor(connection: string): BrowserSessions; // given to the browser adapter of the connection through bind
   store: StoreContribution;
 }
 ```
@@ -3942,6 +3943,8 @@ The module also owns one schedule record for each connection with a check settin
 The module declares the permission `connections:<name>` for each connection in `DeclaredPermissions`. So a role can grant it, and the startup checks of access management apply to it. The module also registers the built-in workflow `zelkova.browser.check-session` with the runtime.
 
 At the start of step 7, before the executor and the scheduler start, the module sets the rule source of the runtime. It also adds a row with the status `needs-login` for each new connection. For each other declared connection, it writes the origins, the `loginUrl` and the adapter from the code, and sets `in_use`. It sets `in_use` to false on each other row. Then it makes the check schedule records agree with the rows.
+
+**The port of one adapter.** At startup step 6, each browser adapter gets a port for its own connection only. A call of `lease`, `read`, `write`, `markExpired` or `markActive` with a different connection name fails with `internal`. That call reads nothing and writes nothing. So a defect in one adapter cannot read or change the session of a different connection.
 
 **A run through a browser operation.** A workflow calls a tool, the tool calls a data context, and the data context calls the browser adapter through `@DataSource`. Section "Tools, data contexts, and adapters" states this part. The adapter then does these steps:
 
