@@ -68,9 +68,9 @@ export const DEVICE_BOUND_SESSION_FEATURES = ['EnableBoundSessionCredentials', '
 
 /**
  * The features that playwright-core 1.65 turns off with its own `--disable-features`
- * switch. Chromium uses only the last `--disable-features` switch, so a merged switch
- * holds this list too. `worker/chrome-wrapper.sh` has the same problem. A test compares
- * this list with the switch of playwright-core.
+ * switch. Chromium uses only the last switch of each name, so a merged switch holds
+ * this list too. `worker/chrome-wrapper.sh` has the same problem. A test compares this
+ * list and the next one with the switches of playwright-core.
  */
 const PLAYWRIGHT_DISABLED_FEATURES = [
   'AvoidUnnecessaryBeforeUnloadCheckSync',
@@ -91,7 +91,24 @@ const PLAYWRIGHT_DISABLED_FEATURES = [
   'msEdgeUpdateLaunchServicesPreferredVersion',
 ];
 
+/** The features that playwright-core 1.65 turns on with its own `--enable-features` switch. */
+const PLAYWRIGHT_ENABLED_FEATURES = ['CDPScreenshotNewSurface', 'SkipListAccountsWithoutGaiaCookies'];
+
 const DISABLE_FEATURES = '--disable-features=';
+const ENABLE_FEATURES = '--enable-features=';
+
+/**
+ * Puts the features of each `switchName` argument, the features of playwright-core and
+ * `added` into one switch at the end. Without an argument of the person and without
+ * `added`, the arguments do not change.
+ */
+function mergeFeatures(args: string[], switchName: string, playwright: readonly string[], added: readonly string[]): string[] {
+  const own = args.filter((arg) => arg.startsWith(switchName));
+  if (own.length === 0 && added.length === 0) return args;
+  const features = new Set([...playwright, ...added, ...own.flatMap((arg) => arg.slice(switchName.length).split(','))]);
+  features.delete('');
+  return [...args.filter((arg) => !arg.startsWith(switchName)), switchName + [...features].join(',')];
+}
 
 /** An error with a message that the command prints as it is. */
 class LoginError extends Error {}
@@ -144,22 +161,13 @@ function readArgs(args: readonly string[]): LoginArgs | undefined {
  * The launch options of the login browser. Only the flags of the person set them. A
  * value from the instance never chooses the browser or an argument of it, because the
  * instance is a different computer (#805). The command adds no argument of its own,
- * except one `--disable-features` switch. That switch merges the features of
- * playwright-core, of `--no-device-bound-sessions` and of each `--disable-features`
- * argument of the person.
+ * except the merged `--disable-features` and `--enable-features` switches. Each merged
+ * switch holds the features of playwright-core and of each argument of the person. The
+ * `--disable-features` switch also holds the features of `--no-device-bound-sessions`.
  */
 export function launchOptions(args: LoginArgs): LaunchOptions {
-  const own = args.browserArgs.filter((arg) => arg.startsWith(DISABLE_FEATURES));
-  let browserArgs = args.browserArgs;
-  if (own.length > 0 || !args.deviceBoundSessions) {
-    const features = new Set([
-      ...PLAYWRIGHT_DISABLED_FEATURES,
-      ...(args.deviceBoundSessions ? [] : DEVICE_BOUND_SESSION_FEATURES),
-      ...own.flatMap((arg) => arg.slice(DISABLE_FEATURES.length).split(',')),
-    ]);
-    features.delete('');
-    browserArgs = [...browserArgs.filter((arg) => !arg.startsWith(DISABLE_FEATURES)), DISABLE_FEATURES + [...features].join(',')];
-  }
+  const disabled = mergeFeatures(args.browserArgs, DISABLE_FEATURES, PLAYWRIGHT_DISABLED_FEATURES, args.deviceBoundSessions ? [] : DEVICE_BOUND_SESSION_FEATURES);
+  const browserArgs = mergeFeatures(disabled, ENABLE_FEATURES, PLAYWRIGHT_ENABLED_FEATURES, []);
   return {
     headless: false,
     ...(args.channel !== undefined ? { channel: args.channel } : {}),

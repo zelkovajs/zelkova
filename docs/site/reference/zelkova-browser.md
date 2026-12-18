@@ -29,9 +29,10 @@ Only these flags choose the login browser and its arguments. The instance cannot
 choose them, because the instance is a different computer. The options apply only to
 this command. The login view of the console uses the browser of the browser worker.
 
-Chromium uses only the last `--disable-features` argument. So the command merges
-each `--disable-features` list into one argument. The merged list also holds the
-features that `playwright-core` turns off. The command adds no other argument.
+Chromium uses only the last `--disable-features` argument and the last
+`--enable-features` argument. So the command merges the lists of each name into one
+argument. The merged lists also hold the features of `playwright-core`. The command
+adds no other argument.
 
 By default, the command opens a headed Chromium of `playwright-core` 1.65. If Chromium is not on
 the computer, run `npx playwright-core@1.65 install chromium` first. In a pnpm project,

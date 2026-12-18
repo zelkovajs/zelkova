@@ -168,6 +168,9 @@ describe('zelkova-browser login: the arguments', () => {
     expect(merged.args![1]!.slice('--disable-features='.length).split(',')).toEqual(
       expect.arrayContaining([...DEVICE_BOUND_SESSION_FEATURES, 'Foo', 'Bar', 'Baz', 'HttpsUpgrades']),
     );
+
+    const enabled = (await launchedWith(['--browser-arg', '--enable-features=Qux'])).options!;
+    expect(enabled.args).toEqual(['--enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies,Qux']);
   });
 
   it('gives the install commands of the Chromium build of its playwright-core when Chromium does not start', async () => {
@@ -187,24 +190,28 @@ describe('zelkova-browser login: the arguments', () => {
 // Chromium uses only the last `--disable-features` switch. The merged switch must keep
 // each feature that playwright-core turns off.
 describe.skipIf(!hasChromium())('zelkova-browser login: the launch of Chromium', () => {
-  async function lastDisabledFeatures(options: LaunchOptions): Promise<string[]> {
+  async function lastFeatures(options: LaunchOptions, switchName: '--disable-features=' | '--enable-features='): Promise<string[]> {
     // The headless shell has no chrome://version page, so the test uses the full Chromium.
     const browser = await chromium.launch({ ...options, channel: 'chromium', headless: true });
     try {
       const page = await browser.newPage();
       await page.goto('chrome://version');
-      const switches = (await page.textContent('#command_line'))!.split(' ').filter((arg) => arg.startsWith('--disable-features='));
-      return switches.at(-1)!.slice('--disable-features='.length).split(',');
+      const switches = (await page.textContent('#command_line'))!.split(' ').filter((arg) => arg.startsWith(switchName));
+      return switches.at(-1)!.slice(switchName.length).split(',');
     } finally {
       await browser.close();
     }
   }
 
   it('keeps the features of playwright-core, and turns off DBSC and the features of the person', async () => {
-    const playwright = await lastDisabledFeatures({});
-    expect(playwright.length).toBeGreaterThan(0);
-    const options = launchOptions({ connection: 'portal', url: 'https://z.test', proxy: false, browserArgs: ['--disable-features=Foo'], deviceBoundSessions: false });
-    expect(await lastDisabledFeatures(options)).toEqual(expect.arrayContaining([...playwright, ...DEVICE_BOUND_SESSION_FEATURES, 'Foo']));
+    const disabled = await lastFeatures({}, '--disable-features=');
+    const enabled = await lastFeatures({}, '--enable-features=');
+    expect(disabled.length).toBeGreaterThan(0);
+    expect(enabled.length).toBeGreaterThan(0);
+    const browserArgs = ['--disable-features=Foo', '--enable-features=Qux'];
+    const options = launchOptions({ connection: 'portal', url: 'https://z.test', proxy: false, browserArgs, deviceBoundSessions: false });
+    expect(await lastFeatures(options, '--disable-features=')).toEqual(expect.arrayContaining([...disabled, ...DEVICE_BOUND_SESSION_FEATURES, 'Foo']));
+    expect(await lastFeatures(options, '--enable-features=')).toEqual(expect.arrayContaining([...enabled, 'Qux']));
   });
 });
 
