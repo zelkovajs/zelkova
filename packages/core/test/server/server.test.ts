@@ -2055,6 +2055,14 @@ describe('health checks', () => {
     expect(ready.json()).toMatchObject({ checks: { migrations: 'pending' } });
   });
 
+  it('answers /readyz with 503 while the database of an adapter lacks a migration (#800)', async () => {
+    const h = await open();
+    const server = h.serverWith({ pendingAdapterMigrations: () => ['crm-db'] });
+    const ready = await send(h, '/readyz', { server });
+    expect(ready.statusCode).toBe(503);
+    expect(ready.json()).toMatchObject({ checks: { migrations: 'pending' } });
+  });
+
   it('answers /readyz with 503 when the store is not healthy', async () => {
     const h = await open();
     const server = h.serverWith({ store: { ...h.store, health: async () => ({ ok: false, checks: { database: 'unreachable' } }) } });

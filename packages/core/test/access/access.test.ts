@@ -244,6 +244,26 @@ describe('access management acceptance tests', () => {
   });
 });
 
+describe('an adapter whose database lacks a migration (#800)', () => {
+  it('stays unavailable, logs the reason, and reports the adapter for /readyz', async () => {
+    const crm = fakeBinding('crm-db');
+    crm.open = async () => {
+      throw new ZelkovaError('conflict', 'The PostgreSQL database lacks 1 migration(s).', { reason: 'pending_migrations', missing: ['x'] });
+    };
+    const f = await startAccess({
+      roles,
+      declared: declaredPermissions,
+      bindings: [crm, fakeBinding('warehouse')],
+      secrets: fakeSecrets({ 'connection.crm-db': 'pw', 'connection.warehouse': 'pw' }),
+    });
+    expect(f.lines).toContainEqual(
+      expect.objectContaining({ level: 'error', adapter: 'crm-db', errorCode: 'conflict', reason: 'pending_migrations' }),
+    );
+    expect(f.access.pendingMigrations()).toEqual(['crm-db']);
+    await f.access.close();
+  });
+});
+
 describe('the open of an adapter whose host gives no answer (#690)', () => {
   /** A crm-db binding whose open waits until the test calls `end`. Each other binding opens at once. */
   function hangingCrm(fail = false) {

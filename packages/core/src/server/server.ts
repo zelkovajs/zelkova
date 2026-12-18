@@ -260,7 +260,8 @@ export function createServer(options: ServerOptions): RunningServer {
       checks['store'] = health.ok ? 'ok' : 'unhealthy';
       if (health.ok && options.contributions !== undefined) {
         const pending = await findPendingMigrations(store.db, options.contributions).catch(() => null);
-        checks['migrations'] = pending === null ? 'unknown' : pending.length === 0 ? 'ok' : 'pending';
+        const adapters = options.pendingAdapterMigrations?.() ?? [];
+        checks['migrations'] = pending === null ? 'unknown' : pending.length === 0 && adapters.length === 0 ? 'ok' : 'pending';
       }
     }
     const ready = Object.values(checks).every((value) => value === 'ok');

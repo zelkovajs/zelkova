@@ -18,13 +18,15 @@ export {
 } from './crypto.js';
 export type { BlobParts } from './crypto.js';
 export {
+  APP_MODULE,
   MIGRATE_LOCK,
   STORE_MODULE,
+  applyMigrations,
   findPendingMigrations,
   migrationChecksum,
   storeContribution,
 } from './migrations.js';
-export type { ApplyResult } from './migrations.js';
+export type { ApplyOptions, ApplyResult, PlanOptions } from './migrations.js';
 export { SECRETS_CHANNEL } from './secrets.js';
 export { RETENTION_LOCK, runRetention, startRetentionJob } from './retention.js';
 export type {

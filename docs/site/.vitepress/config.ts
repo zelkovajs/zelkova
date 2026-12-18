@@ -65,6 +65,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Offer tools to a model', link: '/guides/model-tools' },
       { text: 'Read an HTTP API', link: '/guides/http-api' },
       { text: 'Read a PostgreSQL database', link: '/guides/postgres' },
+      { text: 'Migrate an application database', link: '/guides/app-migrations' },
       { text: 'Automate a website', link: '/guides/browser-adapter' },
       { text: 'Use an Anthropic model', link: '/guides/anthropic' },
       { text: 'Use an OpenAI-compatible model', link: '/guides/openai-compatible' },

@@ -23,6 +23,17 @@ export interface PostgresOperation {
 
 export type PostgresOperations = Record<string, PostgresOperation>;
 
+/**
+ * One application migration for the database of the adapter. `zelkova migrate` applies
+ * it with the URL in `ZELKOVA_MIGRATE_URL__<ADAPTER>`, not with the credential of the adapter.
+ */
+export interface PostgresMigration {
+  /** `<yyyymmddhhmm>_<module>_<what>`, for example `202701150900_crm_add-notes`. The IDs sort in apply order. */
+  id: string;
+  /** The statements, in apply order. `zelkova migrate` runs them in one transaction. */
+  sql: readonly string[];
+}
+
 /** The configuration of SPECS.md, section "Shipped adapters", part "PostgreSQL". */
 export interface PostgresConfig {
   host: string;
@@ -39,6 +50,11 @@ export interface PostgresConfig {
   /** Default `30s`. */
   statementTimeout?: Duration;
   operations: PostgresOperations;
+  /**
+   * The migrations of the database. With migrations, `open` refuses a database that
+   * lacks one of them. Then the adapter is unavailable until `zelkova migrate` applies it.
+   */
+  migrations?: readonly PostgresMigration[];
 }
 
 /** Options for tests. An application does not set them. */
@@ -58,6 +74,12 @@ interface CompiledOperation {
   sql: CompiledSql;
 }
 
+/** The format of a migration ID. The core has the same rule for each migration. */
+const MIGRATION_ID = /^\d{12}_[a-z][a-z0-9-]*_[a-z0-9_-]+$/;
+
+/** The SQLSTATE of a table that does not exist. */
+const UNDEFINED_TABLE = '42P01';
+
 /** The extra time after the statement timeout before the adapter stops a call itself. */
 const CLIENT_GRACE_MS = 1_000;
 
@@ -71,6 +93,10 @@ const configSchema = z.object({
   poolMax: z.number().int().min(1).optional(),
   statementTimeout: z.string().optional(),
   operations: z.record(z.string(), z.unknown()),
+  migrations: z
+    .array(z.object({ id: z.string().regex(MIGRATION_ID, 'use <yyyymmddhhmm>_<module>_<what>'), sql: z.array(z.string().trim().min(1)).min(1) }))
+    .refine((list) => new Set(list.map((m) => m.id)).size === list.length, 'two migrations have the same ID')
+    .optional(),
 });
 
 /**
@@ -91,6 +117,8 @@ export class PostgresAdapter implements DataAdapter {
   readonly #compiled: ReadonlyMap<string, CompiledOperation>;
   readonly #operations: Readonly<Record<string, AdapterOperation>>;
   #pool: PostgresPool | null = null;
+  /** True after a check found each migration in the database, or for an adapter without migrations. */
+  #migrated = false;
 
   constructor(config: PostgresConfig, options: PostgresAdapterOptions = {}) {
     const problems: string[] = [];
@@ -147,9 +175,10 @@ export class PostgresAdapter implements DataAdapter {
       statementTimeoutMs: this.#statementTimeoutMs,
     };
     const pool = this.#driver(settings);
+    this.#migrated = (this.#config.migrations ?? []).length === 0;
+    let client: PostgresClient;
     try {
-      const client = await pool.connect();
-      client.release(false);
+      client = await pool.connect();
     } catch (cause) {
       const error = toPostgresError(cause, null);
       const reason = error.details?.reason;
@@ -160,8 +189,46 @@ export class PostgresAdapter implements DataAdapter {
           cause,
         });
       }
+      // The server is not reachable. The first call checks the migrations.
+      this.#pool = pool;
+      return;
     }
+    try {
+      await this.#checkMigrations(client);
+    } catch (error) {
+      client.release(false);
+      await pool.end().catch(() => {});
+      throw error;
+    }
+    client.release(false);
     this.#pool = pool;
+  }
+
+  /**
+   * Compares `schema_migrations` of the database with the migrations of the
+   * configuration. A migration in the database that the configuration lacks is allowed.
+   * @throws {ZelkovaError} with the code `conflict` and the reason `pending_migrations`
+   *   if the database lacks a migration.
+   */
+  async #checkMigrations(client: PostgresClient): Promise<void> {
+    if (this.#migrated) return;
+    let applied: Set<unknown>;
+    try {
+      const result = await client.query('select id from schema_migrations', []);
+      applied = new Set(result.rows.map((row) => row['id']));
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== UNDEFINED_TABLE) throw toPostgresError(error, null);
+      applied = new Set();
+    }
+    const missing = (this.#config.migrations ?? []).map((m) => m.id).filter((id) => !applied.has(id));
+    if (missing.length > 0) {
+      throw new ZelkovaError(
+        'conflict',
+        `The PostgreSQL database lacks ${missing.length} migration(s): ${missing.join(', ')}. Run zelkova migrate.`,
+        { reason: 'pending_migrations', missing },
+      );
+    }
+    this.#migrated = true;
   }
 
   async close(): Promise<void> {
@@ -220,6 +287,14 @@ export class PostgresAdapter implements DataAdapter {
       }
       client = held;
       let broken = false;
+      if (!this.#migrated) {
+        try {
+          await this.#checkMigrations(held);
+        } catch (error) {
+          held.release(false);
+          throw error;
+        }
+      }
       // After a stop, the adapter sends no further statement.
       const send = (text: string, parameters: readonly unknown[]) => {
         if (stopped) throw cancelledError(operation);

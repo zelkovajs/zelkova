@@ -3,6 +3,7 @@ import type { ContextClass } from './data/index.js';
 import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 import type { ConfiguredModel } from '@zelkovajs/adapter-kit/contracts';
 import type { WorkflowClass } from './runtime/index.js';
+import type { SqlMigration } from './store/index.js';
 import type { ToolDefinition } from './tools/index.js';
 
 // `ZelkovaModuleOptions` follows SPECS.md, section "Application, configuration, and
@@ -29,6 +30,12 @@ export interface ZelkovaModuleOptions {
   models?: Readonly<Record<string, ConfiguredModel>>;
   /** Plain classes that workflows and other providers may inject. */
   providers?: readonly Constructor[];
+  /**
+   * The migrations of the application for the system store. `zelkova migrate` applies
+   * them with the migrations of Zelkova. A PostgreSQL adapter has its own `migrations`
+   * for its own database. The spec names no such field, so it is an addition.
+   */
+  migrations?: readonly SqlMigration[];
 }
 
 const MODULES = new WeakMap<object, ZelkovaModuleOptions>();

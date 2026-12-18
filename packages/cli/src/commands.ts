@@ -44,6 +44,8 @@ export const COMMAND_VARIABLES: Readonly<Record<string, string>> = {
   ZELKOVA_NEW_MASTER_KEY: 'The new master key for the `env` provider: 32 bytes in Base64.',
   ZELKOVA_NEW_MASTER_KEY_REF:
     'The new master key for the `gcp-kms` provider: the resource name of the CryptoKey, without a key version.',
+  'ZELKOVA_MIGRATE_URL__*':
+    'The URL of the database of a PostgreSQL adapter with migrations, such as `ZELKOVA_MIGRATE_URL__CRM_DB` for the adapter `crm-db`. Use a role that can change the tables. Only `zelkova migrate` reads it. The running instance does not need it.',
 };
 
 export const COMMANDS: readonly CommandInfo[] = [
@@ -108,9 +110,15 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'migrate',
     usage: ['Apply the migrations, or list them'],
     description:
-      'Applies each pending migration of the application and its modules. Then it cancels each unfinished run of a workflow version that the application does not have, with the reason `upgrade`.',
+      'Applies each pending migration of the Zelkova modules and of the application to the system store. Then it cancels each unfinished run of a workflow version that the application does not have, with the reason `upgrade`. Then it applies the migrations of each PostgreSQL adapter to the database of that adapter.',
     options: [
-      { name: '--status', description: 'List the applied and the pending migrations. Apply no migration.' },
+      { name: '--status', description: 'List the applied and the pending migrations of each database. Apply no migration.' },
+      {
+        name: '--baseline',
+        value: '<id>',
+        description:
+          'Record each pending application migration up to this ID as applied, and run none of them. Use it once for a database that has the tables already. Apply no other migration.',
+      },
       {
         name: '--entry',
         value: '<file>',
@@ -118,7 +126,7 @@ export const COMMANDS: readonly CommandInfo[] = [
           'The built entry file. Without it and without a built entry file, the command compiles `src/main.ts`. Without an application, the command cancels no run.',
       },
     ],
-    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES, 'ZELKOVA_MIGRATE_URL__*'],
   },
   {
     name: 'keys rewrap',

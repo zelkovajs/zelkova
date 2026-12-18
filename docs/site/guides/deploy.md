@@ -267,6 +267,8 @@ prints `The database has no pending migrations.` The command needs
   startup.
 - The command reads the workflows of the application. It cancels each unfinished run
   of a workflow version that the new code does not have.
+- The command also applies the migrations of the application.
+  [Migrate an application database](./app-migrations.md) states them.
   [Change a workflow](../concepts/workflows-and-runs.md#change-a-workflow) states when
   to increase `version`.
 

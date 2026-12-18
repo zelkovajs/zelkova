@@ -28,6 +28,7 @@ import type {
   Crypto,
   Database,
   MasterKeyProvider,
+  PlanOptions,
   RetentionTarget,
   RewrapResult,
   StoreConnection,
@@ -184,6 +185,8 @@ export interface MigrateApplicationOptions {
   out?: OutputLine;
   /** Runs once if a different `zelkova migrate` holds the lock, before the command waits for it. */
   onLockWait?: () => void;
+  /** Records the application migrations up to this ID as applied, and runs none. */
+  baseline?: string;
 }
 
 /**
@@ -195,7 +198,12 @@ export async function migrateApplication(options: MigrateApplicationOptions): Pr
   const db = new Kysely<Database>({ dialect: options.access.connection.createDialect() });
   const logger = createLogger({ store: { db, crypto: noCrypto }, ...(options.out !== undefined ? { out: options.out } : {}) });
   try {
-    return await migrate({ ...storeOptions, logger, ...(options.onLockWait !== undefined ? { onLockWait: options.onLockWait } : {}) });
+    return await migrate({
+      ...storeOptions,
+      logger,
+      ...(options.onLockWait !== undefined ? { onLockWait: options.onLockWait } : {}),
+      ...(options.baseline !== undefined ? { baseline: options.baseline } : {}),
+    });
   } finally {
     await logger.close();
     await db.destroy();
@@ -306,7 +314,16 @@ export interface MigrationStatus {
 
 /** The logic of `zelkova migrate --status`. It lists the migrations and changes nothing. */
 export async function migrationStatus(options: Omit<MigrateApplicationOptions, 'out' | 'clock' | 'env'>): Promise<MigrationStatus> {
-  const db = new Kysely<Database>({ dialect: options.access.connection.createDialect() });
+  return readMigrationStatus(options.access.connection, options.contributions);
+}
+
+/** Reads the applied and the pending migrations of one database. It changes nothing. */
+export async function readMigrationStatus(
+  connection: StoreConnection,
+  contributions: readonly StoreContribution[],
+  options: PlanOptions = {},
+): Promise<MigrationStatus> {
+  const db = new Kysely<Database>({ dialect: connection.createDialect() });
   try {
     const { rows } = await sql<{ exists: boolean }>`select to_regclass('schema_migrations') is not null as exists`.execute(db);
     const applied =
@@ -315,7 +332,7 @@ export async function migrationStatus(options: Omit<MigrateApplicationOptions, '
         : [];
     return {
       applied: applied.map((row) => ({ id: row.id, module: row.module, appliedAt: new Date(row.applied_at).toISOString() })),
-      pending: await findPendingMigrations(db, options.contributions),
+      pending: await findPendingMigrations(db, contributions, options),
     };
   } finally {
     await db.destroy();

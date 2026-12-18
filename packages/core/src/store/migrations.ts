@@ -15,6 +15,12 @@ import type { CodeMigration, Migration, SqlMigration, StoreContribution } from '
 /** The module name of the system store in `schema_migrations`. */
 export const STORE_MODULE = 'store';
 
+/**
+ * The module name of each application migration in `schema_migrations`. An application
+ * migration can be in the system store or in the database of a PostgreSQL adapter.
+ */
+export const APP_MODULE = 'app';
+
 /** The name of the advisory lock that `zelkova migrate` holds. */
 export const MIGRATE_LOCK = 'zelkova.migrate';
 
@@ -141,15 +147,23 @@ export function withStoreContribution(contributions: readonly StoreContribution[
   return contributions.some((c) => c.module === STORE_MODULE) ? [...contributions] : [storeContribution, ...contributions];
 }
 
+export interface PlanOptions {
+  /**
+   * Adds the contribution of the system store. The default is true. The database of an
+   * adapter has no store tables, so its migrations use false.
+   */
+  withStore?: boolean;
+}
+
 /**
  * Checks each migration ID of each contribution and the store's own, and sorts all
  * migrations by ID.
  * @throws {ZelkovaError} with the code `invalid_input` for an empty entry, or for a bad or repeated ID.
  */
-export function planMigrations(contributions: readonly StoreContribution[]): PlannedMigration[] {
+export function planMigrations(contributions: readonly StoreContribution[], options: PlanOptions = {}): PlannedMigration[] {
   const seen = new Set<string>();
   const planned: PlannedMigration[] = [];
-  for (const contribution of withStoreContribution(contributions)) {
+  for (const contribution of options.withStore === false ? contributions : withStoreContribution(contributions)) {
     for (const [index, migration] of contribution.migrations.entries()) {
       // JavaScript callers skip the types, so an entry can be `null` or `undefined`.
       if (typeof migration !== 'object' || migration === null) {
@@ -190,9 +204,13 @@ export async function readAppliedMigrations(db: Kysely<Database>): Promise<Map<s
  * Returns the IDs of the migrations in the code that the database lacks, in ID order.
  * A migration in the database that the code does not know is allowed.
  */
-export async function findPendingMigrations(db: Kysely<Database>, contributions: readonly StoreContribution[]): Promise<string[]> {
+export async function findPendingMigrations(
+  db: Kysely<Database>,
+  contributions: readonly StoreContribution[],
+  options: PlanOptions = {},
+): Promise<string[]> {
   const applied = await readAppliedMigrations(db);
-  return planMigrations(contributions)
+  return planMigrations(contributions, options)
     .filter((p) => !applied.has(p.migration.id))
     .map((p) => p.migration.id);
 }
@@ -210,6 +228,15 @@ export interface ApplyResult {
   applied: string[];
 }
 
+export interface ApplyOptions extends PlanOptions {
+  /**
+   * With this ID, the function records each pending application migration up to the ID
+   * as applied, and it runs no migration. `afterApply` does not run. An application
+   * that applied its SQL by hand uses it once, with `zelkova migrate --baseline`.
+   */
+  baseline?: string;
+}
+
 /**
  * Steps 1 to 3 and 5 of `zelkova migrate`. The function holds the advisory lock on one
  * connection, checks the checksums, and applies each pending migration in its own
@@ -222,8 +249,9 @@ export async function applyMigrations(
   clock: Clock,
   afterApply: () => Promise<void>,
   onLockWait: () => void = () => {},
+  options: ApplyOptions = {},
 ): Promise<ApplyResult> {
-  const planned = planMigrations(contributions);
+  const planned = planMigrations(contributions, options);
   const lockKey = advisoryLockKey(MIGRATE_LOCK);
   return db.connection().execute(async (conn) => {
     // The function tries the lock between statements, so no transaction stays open while
@@ -258,8 +286,23 @@ export async function applyMigrations(
         );
       }
 
+      const pending = planned.filter((item) => !applied.has(item.migration.id));
+      const baseline = options.baseline;
+      if (baseline !== undefined) {
+        const marked = pending.filter((p) => p.module === APP_MODULE && p.migration.id <= baseline);
+        await conn.transaction().execute(async (tx) => {
+          for (const p of marked) {
+            await tx
+              .insertInto('schema_migrations')
+              .values({ id: p.migration.id, module: p.module, checksum: p.checksum, applied_at: clock.now() })
+              .execute();
+          }
+        });
+        return { applied: marked.map((p) => p.migration.id) };
+      }
+
       const done: string[] = [];
-      for (const p of planned.filter((item) => !applied.has(item.migration.id))) {
+      for (const p of pending) {
         try {
           await conn.transaction().execute(async (tx) => {
             await runMigration(p.migration, tx);

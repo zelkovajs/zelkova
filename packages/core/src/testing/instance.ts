@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 
-import { StartupError, migrateApplication, moduleContributions } from '../index.js';
+import { StartupError, migrateApplication, moduleContributions, moduleOptionsOf } from '../index.js';
+import { appContributions } from '../app-migrations.js';
 import type { ExecutorDeps, StartedApplication } from '../index.js';
 import { memoryExecutor } from '../runtime/index.js';
 import { envMasterKeyProvider } from '../store/index.js';
@@ -138,7 +139,8 @@ async function startOnFreePort(appModule: object, options: TestInstanceOptions):
     await migrateApplication({
       config: app.config,
       access: { connection, masterKeyProvider, databaseUrl: null },
-      contributions: moduleContributions({ databaseUrl: null }),
+      // The application migrations for the system store run too, as `zelkova migrate` runs them.
+      contributions: [...moduleContributions({ databaseUrl: null }), ...appContributions(moduleOptionsOf(appModule)?.migrations ?? [])],
       env: {},
       out: () => {},
     });

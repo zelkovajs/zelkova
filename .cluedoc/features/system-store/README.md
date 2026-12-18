@@ -9,6 +9,7 @@ sources:
   - packages/cli/src/secrets.ts  # secrets export and purge
   - packages/core/src/keys-reset.ts  # the reset after a lost master key
   - packages/cli/src/keys.ts  # keys rewrap and keys reset
+  - packages/core/src/app-migrations.ts  # the application migrations (#800)
   - SPECS.md  # section "System store"
 ---
 
@@ -102,6 +103,20 @@ A second migrate command tries the lock once a second, between statements. So it
 If a migration fails, the earlier migrations stay applied. A second run continues from the failure. An [instance](../../terms/instance/README.md) never applies migrations itself. If the code has a migration that the database lacks, the instance refuses to start.
 
 During a rolling restart, old instances run on the new schema. So a migration stays compatible with the previous release. The test `packages/core/test/store/migration-compat.test.ts` checks each migration of each part. It allows only a new table, an index, a dropped `not null` and a change of data. It also allows an added column with no constraint, or with `not null` and a default. A unique index goes only on a table of the same migration. The test refuses each code migration, because it cannot read the code. An allow-list in the test names each safe refused migration, with a reason.
+
+#### Application migrations
+
+An application can declare SQL migrations of its own tables (#800). The application module holds the migrations for the system store. The configuration of a [PostgreSQL adapter](../tools-and-data-contexts/postgresql-adapter/README.md) holds the migrations for the database of that adapter. `schema_migrations` records each one with the module `app`.
+
+```mermaid
+flowchart LR
+    cmd["zelkova migrate"] -->|"Zelkova and app migrations, upgrade hooks"| store[("System store")]
+    cmd -->|"ZELKOVA_MIGRATE_URL__ADAPTER, app migrations only"| crm[("Database of an adapter")]
+    inst["Instance"] -->|"startup check"| store
+    inst -->|"open of the adapter reads schema_migrations"| crm
+```
+
+The command uses the same lock, checksums and transactions in each database. It connects to the database of an adapter with a separate migration URL, so the role of the instance stays limited. Then it gives that role `select` on `schema_migrations`. A pending migration there makes the adapter unavailable, and `/readyz` reports it. `--baseline` records the migrations up to an ID as applied, for a database that has the tables already. The compatibility test does not cover an application migration.
 
 The store also holds a session lock for a long time, on one connection of the pool. A check on that connection tells if the lock still exists. If the database ends such a connection, the process does not crash. The next query on the connection reports the failure.
 

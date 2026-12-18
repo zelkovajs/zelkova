@@ -60,6 +60,11 @@ export interface ServerOptions extends ServerModules {
    */
   contributions?: readonly StoreContribution[];
   /**
+   * The names of the adapters that did not open because their database lacks a
+   * migration. `/readyz` answers 503 while one exists.
+   */
+  pendingAdapterMigrations?: () => readonly string[];
+  /**
    * The directory of the console's static files. Without it, the server serves no
    * console, and an unknown path outside `/v1` is `not_found`.
    */

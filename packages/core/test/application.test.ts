@@ -270,6 +270,24 @@ describe('the application', () => {
     expect(opened).toEqual([]);
   });
 
+  it('refuses to start while the system store lacks an application migration, and a bad ID stops step 2 (#800)', async () => {
+    const migration = { id: '209901010000_app_notes', sql: ['create table app_notes (id text primary key)'] };
+    @ZelkovaModule({ migrations: [migration] })
+    class MigratedModule {}
+    const { dir } = await project({ server: BASE_CONFIG.server });
+    await migrated(db, dir);
+    const app = await Zelkova.create(MigratedModule, testOptions(db, dir));
+    const error = await startupError(app.start());
+    expect(error.step).toBe(4);
+    expect(error.message).toContain('209901010000_app_notes');
+
+    @ZelkovaModule({ migrations: [{ id: 'notes', sql: ['select 1'] }] })
+    class BadModule {}
+    const bad = await startupError(Zelkova.create(BadModule, testOptions(db, dir)));
+    expect(bad.exitCode).toBe(2);
+    expect(bad.problems.join('\n')).toContain('The migration ID "notes"');
+  });
+
   it('acceptance 10: a value under a key named password that is not a secret name stops startup with the exit code 2', async () => {
     const { dir } = await project({ ...BASE_CONFIG, app: { crm: { host: 'crm-db.internal', password: 'Hunter2!' } } });
     const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir)));
