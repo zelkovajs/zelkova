@@ -113,11 +113,12 @@ async function runWorker(name: string, workerDir: string, env: CliContext['env']
     await docker(['rm', '-f', name], env);
     const port = await freePort();
     // The secret goes to Docker in the environment, not in the arguments. The seccomp
-    // profile of the package lets Chromium use its sandbox (#765).
+    // profile of the package lets Chromium use its sandbox (#765). Docker passes on
+    // ZELKOVA_WORKER_ALLOW_NO_SANDBOX only if the environment of the command has it (#820).
     const seccomp = `seccomp=${join(workerDir, 'seccomp.json')}`;
     const child = spawn(
       'docker',
-      ['run', '--rm', '--name', name, '--shm-size', '1g', '--security-opt', seccomp, '-e', WORKER_SECRET_VARIABLE, '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
+      ['run', '--rm', '--name', name, '--shm-size', '1g', '--security-opt', seccomp, '-e', WORKER_SECRET_VARIABLE, '-e', 'ZELKOVA_WORKER_ALLOW_NO_SANDBOX', '-p', `127.0.0.1:${port}:3000`, DEV_WORKER_IMAGE],
       // Its own process group, as the application has: a Ctrl-C at the terminal reaches
       // only zelkova dev, and stop() then ends the worker.
       { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true },

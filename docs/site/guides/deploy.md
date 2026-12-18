@@ -598,7 +598,9 @@ at its start. So restart it after you add a browser adapter.
 The command builds the image, and it writes a new secret to
 `.zelkova/browser-worker.secret`. It publishes the worker port on `127.0.0.1` only.
 It gives the container the seccomp profile of the package, so Chromium runs with its
-sandbox.
+sandbox. If your computer still refuses a user namespace, the worker stops. Then set
+`ZELKOVA_WORKER_ALLOW_NO_SANDBOX` to `1` in the environment of `zelkova dev`. The
+command gives that variable to the container.
 At its end, it stops the worker. Without Docker, the command stops and tells you to
 install Docker.
 
