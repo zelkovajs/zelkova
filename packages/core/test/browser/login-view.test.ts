@@ -400,6 +400,21 @@ describe('the login view WebSocket', () => {
     }
   });
 
+  it('checks the person before the save, also between two checks of the interval (#822)', async () => {
+    await setOwner(h.bob.id);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    await h.pg.query(`update accounts set status = 'suspended' where id = $1`, [h.bob.id]);
+    try {
+      // The interval is 5 seconds here, so only the check before the save can stop this save.
+      pages[0]!.state = sessionWith('login-of-bob');
+      pages[0]!.navigate();
+      await endedWithoutSave(client);
+    } finally {
+      await h.pg.query(`update accounts set status = 'active' where id = $1`, [h.bob.id]);
+    }
+  });
+
   it('ends at the next check after the end of the session of the person, and saves nothing (#822)', async () => {
     const client = await openForBob();
     // A different token is the same as a deleted session row. The test puts the token back.
