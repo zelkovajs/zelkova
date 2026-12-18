@@ -79,6 +79,7 @@ Run these commands in a new terminal, at the root of the repository:
     export ZELKOVA_BROWSER_WORKER_SECRET=$(openssl rand -hex 32)
     echo $ZELKOVA_BROWSER_WORKER_SECRET
     docker run --rm --init --network host --shm-size 1g --name zelkova-m7-worker \
+      --security-opt seccomp=packages/adapter-browser/worker/seccomp.json \
       -e ZELKOVA_BROWSER_WORKER_SECRET -e ZELKOVA_WORKER_HOST=127.0.0.1 zelkova-browser-worker
 
 Copy the secret that `echo` prints. The terminal of the instance needs the same value.

@@ -391,15 +391,35 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     }
   }, 120_000);
 
-  it('runs Chromium without its sandbox, and says so, in a container without the seccomp profile (#765)', async () => {
+  it('stops in a container without the seccomp profile, or without root, unless the variable permits the start (#820)', async () => {
+    const options = { env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret } };
     const plain = `${name}-plain`;
+    // `docker run` without `-d` returns the exit code and the output of the worker.
+    const stopped = async (args: string[]): Promise<{ code?: number; stdout: string; stderr: string }> => run('docker', ['run', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', ...args, image], options)
+        .catch((error: unknown) => error as { code: number; stdout: string; stderr: string });
+    const profile = ['--security-opt', `seccomp=${WORKER_DIR}seccomp.json`];
+    const allow = ['-e', 'ZELKOVA_WORKER_ALLOW_NO_SANDBOX=1'];
     try {
-      await run('docker', ['run', '-d', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '-p', '127.0.0.1::3000', image], {
-        env: { ...process.env, ZELKOVA_BROWSER_WORKER_SECRET: secret },
-      });
+      const noProfile = await stopped([]);
+      expect(noProfile.code).toBe(2);
+      expect(noProfile.stderr).toContain('Chromium cannot run with its sandbox, because the container refuses a user namespace.');
+      expect(noProfile.stderr).toContain('seccomp.json');
+      expect(noProfile.stderr).toContain('ZELKOVA_WORKER_ALLOW_NO_SANDBOX');
+      expect(noProfile.stdout).not.toContain('The browser worker is ready');
+      const noRoot = await stopped(['--user', 'pwuser', ...profile]);
+      expect(noRoot.code).toBe(2);
+      expect(noRoot.stderr).toContain('Chromium cannot run with its sandbox, because the worker does not start as root.');
+
+      // With the variable, a worker without root starts with one user.
+      await run('docker', ['run', '-d', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', '--user', 'pwuser', ...profile, ...allow, image], options);
+      expect((await waitForHealth(plain, 'healthy', 90_000)).Status).toBe('healthy');
+      expect((await run('docker', ['logs', plain])).stdout).toContain('Warning: Chromium runs without its sandbox, because the worker does not start as root.');
+      await run('docker', ['rm', '-f', plain]);
+
+      await run('docker', ['run', '-d', '--rm', '--name', plain, '-e', 'ZELKOVA_BROWSER_WORKER_SECRET', ...allow, '-p', '127.0.0.1::3000', image], options);
       expect((await waitForHealth(plain, 'healthy', 90_000)).Status).toBe('healthy');
       const { stdout } = await run('docker', ['logs', plain]);
-      expect(stdout).toContain('Chromium runs without its sandbox');
+      expect(stdout).toContain('Warning: Chromium runs without its sandbox');
       // Chromium still starts, with `--no-sandbox`.
       const { stdout: address } = await run('docker', ['port', plain, '3000/tcp']);
       const browser = await connect(`ws://${address.trim().split('\n')[0]}/`, secret);
@@ -413,7 +433,7 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     } finally {
       await run('docker', ['rm', '-f', plain]).catch(() => {});
     }
-  }, 120_000);
+  }, 180_000);
 
   it('starts tini as PID 1, and tini collects an ended orphan process (#763)', async () => {
     const { stdout: init } = await run('docker', ['exec', name, 'cat', '/proc/1/comm']);

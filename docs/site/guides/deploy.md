@@ -474,8 +474,12 @@ Put the worker on a private network with the instances. Publish no port of the w
 A process on the Docker host can reach a container on a private network. So keep the
 secret also on a single host.
 
-`compose.yaml` of a new project shows the instance, PostgreSQL and the worker on one
-private network. Only the instance publishes a port, on `127.0.0.1`:
+Do not put the worker on the network of PostgreSQL. The worker opens websites, so it
+must not reach the database.
+
+`compose.yaml` of a new project shows two private networks. The instance and
+PostgreSQL share the network `private`. The instance and the worker share the network
+`browser`. Only the instance publishes a port, on `127.0.0.1`:
 
 <<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
 
@@ -490,11 +494,17 @@ docker run --security-opt seccomp=node_modules/@zelkovajs/adapter-browser/worker
 ```
 
 The profile is the default profile of Docker with one more rule. The rule lets a
-process make a user namespace. Without the profile, Chromium runs without its
-sandbox. The worker then writes a line about it at its start.
+process make a user namespace.
 
-- On a platform without a custom seccomp profile, the worker runs without the
-  sandbox. The two users below are then the second layer of defense.
+If Chromium cannot run with its sandbox, the worker stops at its start with the exit
+code 2. Its message names the seccomp profile and the variable
+`ZELKOVA_WORKER_ALLOW_NO_SANDBOX`.
+
+- Some platforms permit no custom seccomp profile. There, set
+  `ZELKOVA_WORKER_ALLOW_NO_SANDBOX` to `1` on the worker container. The worker then
+  starts without the sandbox, and it writes a warning at its start.
+- Without the sandbox, a harmful page that breaks out of Chromium runs as the user
+  `pwuser` in the container. The two users below are then the only layer of defense.
 - The container must start as root, the default user of the image. Do not set a
   different user, for example with `docker run --user`.
 - The worker starts Chromium as the user `pwuser`. Then the worker becomes the user
@@ -588,7 +598,9 @@ at its start. So restart it after you add a browser adapter.
 The command builds the image, and it writes a new secret to
 `.zelkova/browser-worker.secret`. It publishes the worker port on `127.0.0.1` only.
 It gives the container the seccomp profile of the package, so Chromium runs with its
-sandbox.
+sandbox. If your computer still refuses a user namespace, the worker stops. Then set
+`ZELKOVA_WORKER_ALLOW_NO_SANDBOX` to `1` in the environment of `zelkova dev`. The
+command gives that variable to the container.
 At its end, it stops the worker. Without Docker, the command stops and tells you to
 install Docker.
 

@@ -11,7 +11,8 @@
 #
 # The Chromium sandbox needs a user namespace, and the default seccomp profile of Docker
 # refuses one. Give the container `--security-opt seccomp=seccomp.json`, with the file
-# beside this Dockerfile. Without it, Chromium runs without its sandbox (#765).
+# beside this Dockerfile (#765). Without it, the worker stops at its start, unless
+# ZELKOVA_WORKER_ALLOW_NO_SANDBOX is 1 (#820).
 FROM node:24-trixie-slim
 
 ENV LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
