@@ -276,13 +276,13 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
         context.printError(`The compile failed: ${(error as Error).message}`);
         return;
       }
-      // Each new revision can add a migration. The child stops at a pending migration of the system store.
+      // Each new revision can add a migration. A failure does not stop the start: the child
+      // reports a pending migration of the system store itself.
       if (!skipMigrate) {
         try {
           printApplied(context, await setup.migrate(await readSourceModule(context.cwd, src, entry)));
         } catch (error) {
-          context.printError(`The migrations of the application failed. zelkova dev waits for a change. ${(error as Error).message}`);
-          return;
+          context.printError(`zelkova dev could not apply the application migrations of the new source. ${(error as Error).message}`);
         }
       }
       // The child has its own process group. So a Ctrl-C at the terminal reaches only

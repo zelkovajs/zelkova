@@ -181,11 +181,11 @@ if (process.env.ZELKOVA_DEV === '1') {
     await started();
     expect(await ids(pg)).toEqual(['202701010000_app_a', '202701020000_app_b']);
 
-    // A changed migration stops the restart until the next change.
+    // A changed migration prints the error, and the application still starts. It reports the problem itself.
     await entry(app(['202701010000_app_a', '202701020000_app_b'], 'u'));
-    for (let i = 0; i < 300 && !errors.some((line) => line.includes('zelkova dev waits for a change')); i++) await new Promise((wait) => setTimeout(wait, 100));
-    expect(errors.join('\n')).toContain('The migrations of the application failed. zelkova dev waits for a change.');
-    expect(existsSync(join(dir, 'run.txt'))).toBe(false);
+    await started();
+    expect(errors.join('\n')).toContain('zelkova dev could not apply the application migrations of the new source.');
+    expect(await ids(pg)).toEqual(['202701010000_app_a', '202701020000_app_b']);
     end.abort();
     expect(await done).toBe(0);
   }, 60_000);
