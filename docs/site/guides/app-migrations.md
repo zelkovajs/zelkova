@@ -121,7 +121,8 @@ the rule "add first, remove in a later release":
 ## Apply the migrations in development
 
 `zelkova dev` applies the migrations of the system store at its start. Before each
-restart, it reads the new source and applies each new migration. If a migration fails
+restart, it reads the new source and applies each new migration. A separate process
+reads the new source, and that process ends after the read. If a migration fails
 at the start, the command stops with the error. If a migration fails before a restart,
 the command prints the error and starts the application. The application then stops at
 the pending migration.
