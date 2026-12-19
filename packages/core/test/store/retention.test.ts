@@ -84,7 +84,7 @@ async function openWith(...contributions: StoreContribution[]): Promise<OpenSyst
 }
 
 describe('retention job', () => {
-  it('acceptance 10: deletes 2,500 expired runs in three batches, and their waits go by cascade', async () => {
+  it('deletes 2,500 expired runs in three batches, and their waits go by cascade', async () => {
     const batches: number[] = [];
     const contribution = runsContribution(async (ids) => {
       batches.push(ids.length);

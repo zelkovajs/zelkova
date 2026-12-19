@@ -84,7 +84,7 @@ describe('GET /v1/openapi.json', () => {
     }
   });
 
-  it('acceptance 16: a caller allowed two of five workflows sees the same two in GET /v1/workflows and the document', async () => {
+  it('a caller allowed two of five workflows sees the same two in GET /v1/workflows and the document', async () => {
     const h = await open();
     for (const server of [h.server, grantServer(h)]) {
       const cookie = server === h.server ? h.bob.cookie : undefined;
@@ -168,7 +168,7 @@ describe('GET /v1/openapi.json', () => {
     expect(response.statusCode).toBe(401);
   });
 
-  it('acceptance 2 through the document: a repeat with the same Idempotency-Key returns the same run', async () => {
+  it('through the document, a repeat with the same Idempotency-Key returns the same run', async () => {
     const h = await open();
     const document = await documentOf(h.server, h.alice.cookie);
     const path = '/v1/workflows/monthly-sales-report/runs';

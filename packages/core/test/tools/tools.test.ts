@@ -111,7 +111,7 @@ describe('the tool registry', () => {
   });
   const contexts = defineContexts([CrmContext], { adapters });
 
-  it('acceptance 1: refuses a tool listed twice and a fromOperation that names a missing operation, and names each problem', () => {
+  it('refuses a tool listed twice and a fromOperation that names a missing operation, and names each problem', () => {
     const lookup = fromOperation('crm.customerByEmail', { name: 'lookup_customer', description: 'Find a customer' });
     const problems = problemsOf(() =>
       defineTools(
@@ -164,7 +164,7 @@ describe('the tool registry', () => {
 });
 
 describe('ctx.tools.call', () => {
-  it('acceptance 3: throws internal outside a step', async () => {
+  it('throws internal outside a step', async () => {
     const h = await start();
     let outside: unknown;
     const run = await runScript(h, async (ctx) => {
@@ -209,7 +209,7 @@ describe('ctx.tools.call', () => {
     expect(typeof entry?.durationMs).toBe('number');
   });
 
-  it('acceptance 4: a caller without crm:read gets permission_denied, no adapter runs, and one tool.call entry records the denial', async () => {
+  it('a caller without crm:read gets permission_denied, no adapter runs, and one tool.call entry records the denial', async () => {
     const h = await start();
     const run = await runScript(h, (ctx) => ctx.step('lookup', () => ctx.tools.call('lookup_customer', { email: 'a@example.com' })), h.bob);
     expect(run.status).toBe('failed');
@@ -240,7 +240,7 @@ describe('ctx.tools.call', () => {
     expect(systems.crm.calls).toEqual([]);
   });
 
-  it('acceptance 10: a partial operation with the nas adapter down returns the drive results, incomplete, with nas unavailable', async () => {
+  it('a partial operation with the nas adapter down returns the drive results, incomplete, with nas unavailable', async () => {
     const h = await start();
     systems.nas.failure = { error: unavailable(), times: 1 };
     const run = await runScript(h, (ctx) => ctx.step('contracts', () => ctx.tools.call('contracts_for', { customerId: 'c1' })));
@@ -254,7 +254,7 @@ describe('ctx.tools.call', () => {
     expect(run.result).toEqual({ value: ['drive/c1-2026.pdf', 'nas/c1-2019.pdf'], incomplete: false, unavailable: [] });
   });
 
-  it('acceptance 11: the same operation with fail gives source_unavailable, and the step retries it', async () => {
+  it('the same operation with fail gives source_unavailable, and the step retries it', async () => {
     const h = await start();
     systems.nas.failure = { error: unavailable(), times: 100 };
     const run = await runScript(h, (ctx) => ctx.step('contracts', () => ctx.tools.call('contracts_strict', { customerId: 'c1' })));
@@ -312,7 +312,7 @@ describe('ctx.tools.call', () => {
     expect(codes).toEqual(['internal', 'internal']);
   });
 
-  it('access acceptance 15: a context method that is not an operation cannot use its data client, and no adapter runs', async () => {
+  it('a context method that is not an operation cannot use its data client, and no adapter runs', async () => {
     const h = await start();
     let code: string | undefined;
     await runScript(h, (ctx) =>

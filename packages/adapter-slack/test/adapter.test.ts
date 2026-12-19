@@ -264,7 +264,7 @@ describe('the Slack adapter', () => {
     expect(sections[1]?.startsWith('&amp;')).toBe(true);
   });
 
-  it('acceptance 44 of Browser connections: sends a notice as one direct message to the Slack user, with a button that opens the link', async () => {
+  it('sends a notice as one direct message to the Slack user, with a button that opens the link', async () => {
     await setup();
     const url = 'https://zelkova.test/connections/portal/login';
     zelkova.push({ id: '1', kind: 'notice', account: 'acc_01', platformUser: 'U7', text: 'Log in to portal again.', url });

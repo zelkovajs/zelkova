@@ -263,7 +263,7 @@ describe('zelkova keys reset', () => {
     await startWith(later);
   });
 
-  it('system store acceptance 37: a value of the database store is lost after the reset, export skips it, and a new put replaces it', async () => {
+  it('a value of the database store is lost after the reset, export skips it, and a new put replaces it', async () => {
     await migrated(db, made.dir);
     const first = await startWith(db.masterKeyProvider);
     const alice = ids('acc') as AccountId;

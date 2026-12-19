@@ -13,8 +13,8 @@ import { advisoryLockKey } from '../src/store/locks.js';
 import { MIGRATE_LOCK } from '../src/store/migrations.js';
 import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.js';
 
-// Acceptance test 3 of the system store (#646) on a real PostgreSQL server with the real
-// DBOS. Two `zelkova migrate` commands run at the same time on an empty database. The
+// The test of the system store (#646) for two migrate commands, on a real PostgreSQL
+// server with the real DBOS. Two `zelkova migrate` commands run at the same time on an empty database. The
 // first runs `DBOS.migrate`, and its `CREATE INDEX CONCURRENTLY` waits for each open
 // transaction. So the second command must wait for the lock with no open transaction.
 // Decision 0011, step 5, states the deadlock that the old wait caused.
@@ -101,7 +101,7 @@ describe.skipIf(SERVER_URL === undefined)('zelkova migrate on a real PostgreSQL 
     if (dir !== undefined) await rm(dir, { recursive: true, force: true });
   }, 60_000);
 
-  it('acceptance 3: two migrate commands on an empty database both end with exit code 0', async () => {
+  it('two migrate commands on an empty database both end with exit code 0', async () => {
     // The test holds the lock until both commands wait for it. So both commands then
     // try the lock together, and one of them waits while the other runs `DBOS.migrate`.
     const holder = new pg.Client({ connectionString: databaseUrl });

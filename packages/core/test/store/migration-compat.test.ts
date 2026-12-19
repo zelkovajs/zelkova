@@ -153,7 +153,7 @@ describe('migration compatibility', () => {
     'alter table runs add column note text, drop column status',
     'alter table runs add column note text; drop table logs',
     "insert into runs (id) values ('--'); drop table logs",
-  ])('acceptance 29: refuses "%s" and names the migration, unless the allow-list names it', (statement) => {
+  ])('refuses "%s" and names the migration, unless the allow-list names it', (statement) => {
     const contributions = demo({ id: NOTE, sql: [statement] });
     const found = refusals(contributions, {});
     expect(found.length).toBeGreaterThan(0);

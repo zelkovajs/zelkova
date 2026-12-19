@@ -114,7 +114,7 @@ async function count(h: ServerHarness, table: string): Promise<number> {
 }
 
 describe('entry points acceptance tests', () => {
-  it('acceptance 1: a signed-in person starts a workflow: 202 with Location, trigger api, via session', async () => {
+  it('a signed-in person starts a workflow: 202 with Location, trigger api, via session', async () => {
     const h = await open();
     const response = await send(h, '/v1/workflows/monthly-sales-report/runs', {
       method: 'POST',
@@ -136,7 +136,7 @@ describe('entry points acceptance tests', () => {
     expect(h.executor.enqueued.map((queued) => queued.runId)).toContain(run.id);
   });
 
-  it('acceptance 2: the same request with Idempotency-Key k1 answers 202, then 200 with the same run ID', async () => {
+  it('the same request with Idempotency-Key k1 answers 202, then 200 with the same run ID', async () => {
     const h = await open();
     const key = `k1-${ids('req')}`;
     const post = (input: unknown) =>
@@ -187,7 +187,7 @@ describe('entry points acceptance tests', () => {
     expect(longest.statusCode).toBe(202);
   });
 
-  it('acceptance 3: a page on another origin with the cookie gets 403 origin, and no run exists', async () => {
+  it('a page on another origin with the cookie gets 403 origin, and no run exists', async () => {
     const h = await open();
     const url = '/v1/workflows/monthly-sales-report/runs';
     const body = { input: { month: '2026-10' } };
@@ -202,7 +202,7 @@ describe('entry points acceptance tests', () => {
     expect(await count(h, 'runs')).toBe(runsBefore);
   });
 
-  it('acceptance 5: GET /v1/runs/{id}?wait=30 answers when the run finishes after 3 seconds', async () => {
+  it('GET /v1/runs/{id}?wait=30 answers when the run finishes after 3 seconds', async () => {
     const h = await open();
     const id = await startRun(h);
     const queued = h.executor.enqueued.find((run) => run.runId === id);
@@ -222,7 +222,7 @@ describe('entry points acceptance tests', () => {
     }
   });
 
-  it('Tools acceptance 19: GET /v1/runs/{id} shows runs.restricted_models and runs.restricted_contexts', async () => {
+  it('GET /v1/runs/{id} shows runs.restricted_models and runs.restricted_contexts', async () => {
     const h = await open();
     const id = await startRun(h);
     const before = await send(h, `/v1/runs/${id}`, { cookie: h.alice.cookie });
@@ -237,7 +237,7 @@ describe('entry points acceptance tests', () => {
     expect(after.json()).toMatchObject({ id, restrictedModels: ['private'], restrictedContexts: [{ name: 'crm', models: ['private'] }] });
   });
 
-  it('acceptance 19: GET /v1/runs/{id}?wait=30&status=queued answers soon after a queued run starts', async () => {
+  it('GET /v1/runs/{id}?wait=30&status=queued answers soon after a queued run starts', async () => {
     const h = await open();
     const id = await startRun(h);
     const before = Date.now();
@@ -254,7 +254,7 @@ describe('entry points acceptance tests', () => {
     }
   });
 
-  it('acceptance 20: GET /v1/runs/{id}?wait without status still waits past the start of a run', async () => {
+  it('GET /v1/runs/{id}?wait without status still waits past the start of a run', async () => {
     const h = await open();
     const id = await startRun(h);
     const before = Date.now();
@@ -277,7 +277,7 @@ describe('entry points acceptance tests', () => {
     expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
   });
 
-  it('acceptance 6: Bob reads Alice run and gets 404, the same as for a run that does not exist', async () => {
+  it('Bob reads Alice run and gets 404, the same as for a run that does not exist', async () => {
     const h = await open();
     const id = await startRun(h);
     const missing = ids('run');
@@ -299,7 +299,7 @@ describe('entry points acceptance tests', () => {
     expect(theirs.json()).toEqual({ error: { code: 'not_found', requestId: theirs.headers['zelkova-request-id'], runId: id } });
   });
 
-  it('acceptance 16: a caller allowed two of five workflows sees the same two in GET /v1/workflows', async () => {
+  it('a caller allowed two of five workflows sees the same two in GET /v1/workflows', async () => {
     const h = await open();
     const response = await send(h, '/v1/workflows', { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
@@ -310,7 +310,7 @@ describe('entry points acceptance tests', () => {
     expect(body.items[0]?.inputSchema).toMatchObject({ type: 'object' });
   });
 
-  it('acceptance 17: after close, /readyz answers 503 at once, and the request in flight completes', async () => {
+  it('after close, /readyz answers 503 at once, and the request in flight completes', async () => {
     const h = await open();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -419,7 +419,7 @@ describe('entry points acceptance tests', () => {
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
-  it('acceptance 18: the access log line has the route pattern and IDs but no body, query value or header value', async () => {
+  it('the access log line has the route pattern and IDs but no body, query value or header value', async () => {
     const h = await open();
     const marker = 'MARKER-7f3a';
     const id = await startRun(h);
@@ -819,7 +819,7 @@ describe('the secrets endpoints', () => {
     }
   });
 
-  it('system store acceptance 34: the database store takes the value, never returns it, and refuses a ref', async () => {
+  it('the database store takes the value, never returns it, and refuses a ref', async () => {
     const h = await open();
     const cookie = h.alice.cookie;
     const marker = 'MARKER-api-db-password';
@@ -959,7 +959,7 @@ describe('GET /v1/admin/logs', () => {
     expect(second.next).toBeUndefined();
   });
 
-  it('acceptance 14: the workflow filter gives the entries of the runs of one workflow, with the entries that the router writes', async () => {
+  it('the workflow filter gives the entries of the runs of one workflow, with the entries that the router writes', async () => {
     const h = await open();
     const since = new Date().toISOString();
     const run = await startRun(h);
@@ -1622,7 +1622,7 @@ describe('the account administration endpoints', () => {
     return { id: account.id, cookie: cookiesOf(accepted.headers['set-cookie']) };
   }
 
-  it('acceptance 22: an owner makes a member an administrator: 204, the session of the member ends, and one entry holds the change', async () => {
+  it('an owner makes a member an administrator: 204, the session of the member ends, and one entry holds the change', async () => {
     const h = await open();
     const member = await signedIn(h);
     expect((await send(h, '/v1/me', { cookie: member.cookie })).statusCode).toBe(200);
@@ -1854,7 +1854,7 @@ describe('the budget and usage endpoints', () => {
     return rows.map((row) => row.meta);
   };
 
-  it('acceptance 16: an administrator puts a budget at /v1/admin/budgets/account/%2A, then lists, reads and removes it', async () => {
+  it('an administrator puts a budget at /v1/admin/budgets/account/%2A, then lists, reads and removes it', async () => {
     const h = await open();
     const server = await withBudgets(h);
     const cookie = h.alice.cookie;
@@ -1893,7 +1893,7 @@ describe('the budget and usage endpoints', () => {
     expect((await put(`account/${h.bob.id}`, { limitUsd: 9_999_999_999.99 })).statusCode).toBe(204);
   });
 
-  it('acceptance 17: the usage of a month has one row for a model with two successful calls and one failed call', async () => {
+  it('the usage of a month has one row for a model with two successful calls and one failed call', async () => {
     const h = await open();
     const server = await withBudgets(h);
     const cookie = h.alice.cookie;
@@ -2342,7 +2342,7 @@ describe('OAuth access tokens on /v1', () => {
     expect(response.statusCode).toBe(401);
   });
 
-  it('entry points acceptance 4, access acceptance 6: an owner token on an administration endpoint is 403 session_required', async () => {
+  it('an owner token on an administration endpoint is 403 session_required', async () => {
     const h = await open();
     expect((await send(h, '/v1/admin/accounts', { cookie: h.alice.cookie })).statusCode).toBe(200);
     const token = await tokenOf(h, 'alice@example.com', API, ['reports:run']);
@@ -2351,7 +2351,7 @@ describe('OAuth access tokens on /v1', () => {
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
   });
 
-  it('access acceptance 4: a grant scoped to crm:read cannot start a workflow that needs reports:run', async () => {
+  it('a grant scoped to crm:read cannot start a workflow that needs reports:run', async () => {
     const h = await open();
     await withAnalyst(h, h.bob.id, async () => {
       const token = await tokenOf(h, 'bob@example.com', API, ['crm:read']);
@@ -2364,7 +2364,7 @@ describe('OAuth access tokens on /v1', () => {
     });
   });
 
-  it('access acceptance 5: a grant with the scope all gets a new role at the next request', async () => {
+  it('a grant with the scope all gets a new role at the next request', async () => {
     const h = await open();
     const token = await tokenOf(h, 'bob@example.com', API, ['reports:run']);
     const before = await bearer(h, '/v1/me', token);
@@ -2375,7 +2375,7 @@ describe('OAuth access tokens on /v1', () => {
     });
   });
 
-  it('core contracts acceptance 1: a grant scope of crm:read and model:default gives exactly crm:read', async () => {
+  it('a grant scope of crm:read and model:default gives exactly crm:read', async () => {
     const h = await open();
     await withAnalyst(h, h.bob.id, async () => {
       const token = await tokenOf(h, 'bob@example.com', API, ['crm:read']);
@@ -2415,7 +2415,7 @@ describe('chat service adapters on /v1', () => {
     );
   }
 
-  it('entry points acceptance 8: an adapter that calls GET /v1/runs for an unlinked user gets 401 not_linked', async () => {
+  it('an adapter that calls GET /v1/runs for an unlinked user gets 401 not_linked', async () => {
     const h = await open();
     const { credential } = await register(h, 'slack-unlinked');
     const response = await adapter(h, '/v1/runs', credential, 'U-nobody');
@@ -2736,7 +2736,7 @@ describe('GET /v1/admin/contexts', () => {
     return h.serverWith({ tools, ...changes });
   };
 
-  it('Entry points acceptance 21: an owner sees the restricted crm context with its models, and a member gets 403', async () => {
+  it('an owner sees the restricted crm context with its models, and a member gets 403', async () => {
     const h = await open();
     const server = withContexts(h);
     const response = await send(h, '/v1/admin/contexts', { server, cookie: h.alice.cookie });

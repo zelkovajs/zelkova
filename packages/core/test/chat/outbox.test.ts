@@ -217,7 +217,7 @@ describe('the relays', () => {
 });
 
 describe('the answer flow', () => {
-  it('acceptance 9: a text answer shows the parsed value and asks for a yes; only the yes answers the run', async () => {
+  it('a text answer shows the parsed value and asks for a yes; only the yes answers the run', async () => {
     const h = await open();
     const { alice, thread, runId } = await startFromChat(h, 'send-report');
     const [question] = await next(h);
@@ -249,7 +249,7 @@ describe('the answer flow', () => {
     expect(result!.text).toContain('The report is not sent.');
   }, TIMEOUT_MS);
 
-  it('acceptance 10: an approver answers a humanOnly wait through the adapter, and the run records the approver', async () => {
+  it('an approver answers a humanOnly wait through the adapter, and the run records the approver', async () => {
     const h = await open();
     const { thread, runId } = await startFromChat(h, 'pay-invoice');
     const [question] = await next(h);
@@ -293,7 +293,7 @@ describe('the outbox endpoints', () => {
   const get = (h: ChatHarness, query: string, headers: Record<string, string>) =>
     h.modules.server.fastify.inject({ method: 'GET', url: `/v1/adapter/outbox${query}`, headers });
 
-  it('acceptance 11: an adapter that did not ack gets the same items again, and an ack removes them', async () => {
+  it('an adapter that did not ack gets the same items again, and an ack removes them', async () => {
     const h = await open();
     const { runId } = await startFromChat(h, 'send-report');
     await next(h);

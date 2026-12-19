@@ -71,7 +71,7 @@ describe('Crypto', () => {
     await expect(store.crypto.decrypt(blob, ctx)).rejects.toMatchObject({ code: 'internal' });
   });
 
-  it('acceptance 5: a blob copied from row A to row B fails to decrypt with internal', async () => {
+  it('a blob copied from row A to row B fails to decrypt with internal', async () => {
     await sql`create table things (id text primary key, data_enc bytea not null)`.execute(store.db);
     const rowA = { table: 'things', column: 'data_enc', rowId: 'row-a' };
     const rowB = { table: 'things', column: 'data_enc', rowId: 'row-b' };

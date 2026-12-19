@@ -51,7 +51,7 @@ function unreachableConnection(): { connection: StoreConnection; uses: string[] 
 const key = randomBytes(32).toString('base64');
 
 describe('startup', () => {
-  it('acceptance 13: the env provider with NODE_ENV=production exits before the store opens, and names the setting', async () => {
+  it('the env provider with NODE_ENV=production exits before the store opens, and names the setting', async () => {
     const env = { ZELKOVA_DATABASE_URL: 'postgres://zelkova@db/zelkova', ZELKOVA_MASTER_KEY_PROVIDER: 'env', ZELKOVA_MASTER_KEY: key, NODE_ENV: 'production' };
     await expect(readStoreEnvironment(env)).rejects.toThrow(/ZELKOVA_MASTER_KEY_PROVIDER/);
 

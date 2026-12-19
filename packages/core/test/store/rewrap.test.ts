@@ -58,7 +58,7 @@ describe('zelkova keys rewrap (store)', () => {
     await harness.pg.close();
   });
 
-  it('acceptance 7: after a master key change, all old rows still decrypt, and no _enc column changed', async () => {
+  it('after a master key change, all old rows still decrypt, and no _enc column changed', async () => {
     // The first data key encrypts one row. The second data key encrypts the other rows.
     await store.internalKeys.create('test.old-row');
     const oldRow = await store.internalKeys.use('test.old-row');

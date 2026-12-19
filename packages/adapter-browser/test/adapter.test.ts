@@ -245,7 +245,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(new Portal(adapters.portal.config as BrowserAdapterConfig).browser.maxContexts).toBe(1);
   });
 
-  // Acceptance 14.
+  // The adapter passes the conformance suite of a database adapter.
   databaseAdapterConformance(async () => {
     const made = new More(config());
     made.bind(memoryPort(site.login()), worker.settings, { maxDownloadBytes: MAX_DOWNLOAD });
@@ -274,7 +274,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(header).toBe(script);
   });
 
-  it('acceptance 15: an origin that is not on the list gets no request from a redirect, an image or a WebSocket', async () => {
+  it('an origin that is not on the list gets no request from a redirect, an image or a WebSocket', async () => {
     const made = await adapter(memoryPort(site.login()), {}, More);
     const result = (await call(made, 'mixed', {})) as { status: number; text: string };
     expect(result.status).toBe(403);
@@ -282,7 +282,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(counter.connections()).toBe(0);
   });
 
-  it('acceptance 16: a cookie that the site refreshes is in the stored session, and the version grew by 1', async () => {
+  it('a cookie that the site refreshes is in the stored session, and the version grew by 1', async () => {
     const port = memoryPort(site.login());
     const made = await adapter(port);
     site.refresh = true;
@@ -316,7 +316,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(port.session).toEqual(before);
   });
 
-  it('acceptance 17: a session that the site ended gives credential_rejected, the script never starts, and the status is expired', async () => {
+  it('a session that the site ended gives credential_rejected, the script never starts, and the status is expired', async () => {
     const port = memoryPort(site.login());
     const made = await adapter(port);
     site.endSessions();
@@ -338,7 +338,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(started).toBe(0);
   });
 
-  it('acceptance 18: a worker that stops fails the call with connection_failed, and the next call connects again', async () => {
+  it('a worker that stops fails the call with connection_failed, and the next call connects again', async () => {
     const made = await adapter(memoryPort(site.login()), {}, More);
     const call1 = failure(call(made, 'wait', { ms: 20_000 }));
     while (started === 0) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -355,7 +355,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     await expect(call(made, 'wait', { ms: 0 })).resolves.toEqual({ contexts: 1 });
   }, 60_000);
 
-  it('acceptance 19: the worker has no open context after a script error', async () => {
+  it('the worker has no open context after a script error', async () => {
     const made = await adapter(memoryPort(site.login()), {}, More);
     const error = await failure(call(made, 'fail', {}));
     expect(error.code).toBe('internal');
@@ -387,7 +387,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(port.status).toBe('active');
   });
 
-  it('acceptance 20: a download under browser.maxDownloadBytes gives the same bytes; a larger one fails; the worker holds no file', async () => {
+  it('a download under browser.maxDownloadBytes gives the same bytes; a larger one fails; the worker holds no file', async () => {
     const made = await adapter(memoryPort(site.login()));
     const small = (await call(made, 'report', { size: 512 * 1024 })) as { bytes: string; contentType: string; fileName: string };
     expect(Buffer.from(small.bytes, 'base64').equals(fileBytes(512 * 1024))).toBe(true);
@@ -435,7 +435,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     await expect(call(made, 'two', { first: 512 * 1024, second: 4 * 1024 * 1024 })).resolves.toEqual({ size: 512 * 1024 });
   });
 
-  it('acceptance 21: a session that ends while the script runs gives credential_rejected, not internal', async () => {
+  it('a session that ends while the script runs gives credential_rejected, not internal', async () => {
     const port = memoryPort(site.login());
     const made = await adapter(port);
     site.endOnOrders = true;
@@ -446,7 +446,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(port.status).toBe('expired');
   });
 
-  it('acceptance 22: a site that refuses each connection gives connection_failed, and the status stays active', async () => {
+  it('a site that refuses each connection gives connection_failed, and the status stays active', async () => {
     const dead = `http://127.0.0.1:${await freePort()}`;
     const port = memoryPort(site.login());
     const made = await adapter(port, { origins: [site.origin, dead] });
@@ -457,7 +457,7 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(port.status).toBe('active');
   });
 
-  it('acceptance 23: after a log out during a run, the run that passes the check leaves needs-login', async () => {
+  it('after a log out during a run, the run that passes the check leaves needs-login', async () => {
     const port = memoryPort(site.login());
     port.status = 'expired';
     port.afterRead = () => {

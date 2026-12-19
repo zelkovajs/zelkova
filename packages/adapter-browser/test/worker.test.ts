@@ -303,7 +303,7 @@ describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', 
     }
   }, 120_000);
 
-  it('acceptance 24: a connect without the secret fails with 401, and a connect with it gets a browser', async () => {
+  it('a connect without the secret fails with 401, and a connect with it gets a browser', async () => {
     const browser = await connect(url, secret);
     try {
       await expect(connect(url, null)).rejects.toThrow(/401/);

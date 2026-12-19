@@ -87,7 +87,7 @@ describe('saving a schedule', () => {
     }
   });
 
-  it('acceptance test 9: refuses a schedule for an account without the permission, and names the account', async () => {
+  it('refuses a schedule for an account without the permission, and names the account', async () => {
     const h = await open();
     const error = await errorOf(h.create({ workflow: 'payroll', input: {} }));
     expect(error.code).toBe('permission_denied');
@@ -179,7 +179,7 @@ describe('the tick', () => {
     expect(await h.runsOf(schedule)).toHaveLength(1);
   });
 
-  it('acceptance test 2: gives the first run to a firing that has no run ID after a crash, and starts no second run', async () => {
+  it('gives the first run to a firing that has no run ID after a crash, and starts no second run', async () => {
     const h = await open();
     const schedule = await h.create({});
     h.clock.set('2027-01-10T11:00:10.000Z');
@@ -193,7 +193,7 @@ describe('the tick', () => {
     expect((await h.firingsOf(schedule))[0]).toMatchObject({ outcome: 'started', run_id: run!.id });
   });
 
-  it('acceptance test 3: records three skipped-missed firings after three hours of downtime, and starts no run', async () => {
+  it('records three skipped-missed firings after three hours of downtime, and starts no run', async () => {
     const h = await open();
     const schedule = await h.create({});
     h.clock.set('2027-01-10T13:59:00.000Z');
@@ -207,7 +207,7 @@ describe('the tick', () => {
     expect(await h.runsOf(schedule)).toHaveLength(1);
   });
 
-  it('acceptance test 4: starts three runs with catch-up', async () => {
+  it('starts three runs with catch-up', async () => {
     const h = await open();
     const schedule = await h.create({ missed: 'catch-up' });
     h.clock.set('2027-01-10T13:59:00.000Z');
@@ -224,7 +224,7 @@ describe('the tick', () => {
     expect((await h.firingsOf(schedule)).map((f) => f.outcome)).toEqual(['skipped-missed', 'started', 'started']);
   });
 
-  it('acceptance test 5: records skipped-overlap while the previous run goes on', async () => {
+  it('records skipped-overlap while the previous run goes on', async () => {
     const h = await open();
     const schedule = await h.create({ workflow: 'long-report', input: {} });
     h.clock.set('2027-01-10T11:00:10.000Z');
@@ -237,7 +237,7 @@ describe('the tick', () => {
     expect((await h.firingsOf(schedule)).map((f) => f.outcome)).toEqual(['started', 'skipped-overlap']);
   });
 
-  it('acceptance test 6: with queue, starts one run on the tick after the previous run ends, and nothing piles up', async () => {
+  it('with queue, starts one run on the tick after the previous run ends, and nothing piles up', async () => {
     const h = await open();
     const schedule = await h.create({ workflow: 'long-report', input: {}, overlap: 'queue' });
     h.clock.set('2027-01-10T11:00:10.000Z');
@@ -308,7 +308,7 @@ describe('the tick', () => {
     expect(await h.runsOf(schedule)).toHaveLength(7);
   });
 
-  it('acceptance test 7: fires a schedule at 02:30 in Europe/Berlin once at 03:00 on the spring day', async () => {
+  it('fires a schedule at 02:30 in Europe/Berlin once at 03:00 on the spring day', async () => {
     const h = await open('2027-03-27T12:00:00.000Z');
     const schedule = await h.create({ when: { cron: '30 2 * * *', timezone: 'Europe/Berlin' } });
     expect(schedule.nextDueAt).toBe('2027-03-28T01:00:00.000Z');
@@ -320,7 +320,7 @@ describe('the tick', () => {
     expect(await scheduleRow(h, schedule)).toMatchObject({ next_due_at: '2027-03-29T00:30:00.000Z' });
   });
 
-  it('acceptance test 8: disables each schedule of a suspended account with the reason account-suspended', async () => {
+  it('disables each schedule of a suspended account with the reason account-suspended', async () => {
     const h = await open();
     const schedule = await h.create({});
     await h.modules.access.scope(() => h.modules.identity.admin.suspend(h.alice, h.reporter, 'The key leaked.'));
@@ -338,7 +338,7 @@ describe('the tick', () => {
     expect(await scheduleRow(h, schedule)).toMatchObject({ enabled: false });
   });
 
-  it('acceptance test 10: disables a one-off schedule after it fires, with no next_due_at', async () => {
+  it('disables a one-off schedule after it fires, with no next_due_at', async () => {
     const h = await open();
     const schedule = await h.create({ when: { at: '2027-01-10T10:45:00.000Z' } });
     expect(schedule.nextDueAt).toBe('2027-01-10T10:45:00.000Z');

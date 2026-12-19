@@ -249,7 +249,7 @@ describe('IdentityModule.localAdapterCredential', () => {
 });
 
 describe('the adapter credential', () => {
-  it('acceptance 17: appears in no table, log entry or later response after it is first returned', async () => {
+  it('appears in no table, log entry or later response after it is first returned', async () => {
     const h = await open();
     const { id, credential } = await slack(h);
     const rotated = await h.identity.admin.rotateAdapterCredential(h.alice, id);

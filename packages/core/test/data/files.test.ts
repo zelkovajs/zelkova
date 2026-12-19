@@ -285,12 +285,12 @@ describe('a @DataSource on a storage adapter', () => {
     nas: files('nas', { failWith: 'source_unavailable' }),
   });
 
-  it('tools acceptance 10: a partial operation returns the Drive files with incomplete and the NAS as unavailable', async () => {
+  it('a partial operation returns the Drive files with incomplete and the NAS as unavailable', async () => {
     const { call } = await setup(adapterMap(), [Contracts]);
     expect(await call('contracts.contractsFor', {})).toEqual({ value: ['contracts/a.pdf'], incomplete: true, unavailable: ['nas'] });
   });
 
-  it('tools acceptance 11: the same failure in a fail operation is source_unavailable', async () => {
+  it('the same failure in a fail operation is source_unavailable', async () => {
     const { call } = await setup(adapterMap(), [Contracts]);
     const error = await rejection(call('contracts.strict', {}));
     expect(error).toBeInstanceOf(ZelkovaError);

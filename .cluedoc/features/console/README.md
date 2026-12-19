@@ -373,7 +373,7 @@ The sidebar shows Administrators only when the permissions of `GET /v1/me` hold 
 - After a change, the page refreshes the accounts and `GET /v1/me`, so a change of the own role also changes the sidebar.
 - The last active owner gets `409 conflict`, and the page shows the message of the error above the list. A failed refresh keeps the last list and shows the error above it.
 - `zelkova:admins` moved to the core contracts, so the console imports it. Identity exports it again.
-- Console acceptance test 11 promotes a member on this page, with `identity.requireMfaForAdmins` on. The owner first adds a passkey on `/enroll`.
+- A console test promotes a member on this page, with `identity.requireMfaForAdmins` on. The owner first adds a passkey on `/enroll`.
 
 ### The name of the console
 

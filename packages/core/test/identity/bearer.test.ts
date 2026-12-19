@@ -77,7 +77,7 @@ describe('Authenticator.bearer', () => {
     expect(caller.grantScope).toEqual(new Set(['crm:read']));
   });
 
-  it('acceptance 7: refuses a token of the other resource, in both directions', async () => {
+  it('refuses a token of the other resource, in both directions', async () => {
     const h = await open();
     const api = await bobToken(h, API);
     const mcp = await bobToken(h, MCP);
@@ -122,7 +122,7 @@ describe('Authenticator.bearer', () => {
     await expect(h.identity.authenticate.bearer(token, 'mcp')).resolves.toMatchObject({ accountId: h.bob.accountId });
   });
 
-  it('acceptance 6: refuses an unexpired token at once after a revoke of its grant', async () => {
+  it('refuses an unexpired token at once after a revoke of its grant', async () => {
     const h = await open();
     const token = await bobToken(h, MCP);
     await h.identity.authenticate.bearer(token, 'mcp');
@@ -131,7 +131,7 @@ describe('Authenticator.bearer', () => {
     await expect(h.identity.authenticate.bearer(token, 'mcp')).rejects.toMatchObject({ code: 'unauthenticated' });
   });
 
-  it('acceptance 5: refuses the token of a suspended account, and accepts it again after reactivate', async () => {
+  it('refuses the token of a suspended account, and accepts it again after reactivate', async () => {
     const h = await open();
     const token = await bobToken(h, MCP);
     await h.identity.admin.suspend(h.alice, h.bob.accountId, 'left the team');

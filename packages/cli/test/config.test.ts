@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 describe('zelkova config', () => {
-  it('acceptance 1: the file sets runtime.maxRunning to 20, and the environment sets 5', async () => {
+  it('the file sets runtime.maxRunning to 20, and the environment sets 5', async () => {
     const file = join(dir, 'zelkova.config.ts');
     await writeFile(file, `export default { server: { publicUrl: 'http://localhost:8080' }, runtime: { maxRunning: 20 } };\n`);
     expect(await main(['config'], context({ ZELKOVA__RUNTIME__MAX_RUNNING: '5' }))).toBe(0);

@@ -12,7 +12,7 @@ sources:
   - examples/custom-adapter/test/  # the three conformance suites against the database, storage and model adapters of the example
   - examples/api-client/test/  # an HTTP client test that uses the test instance
   - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)
-  - packages/adapter-browser/test/testing.test.ts  # acceptance test 54 of the browser connections
+  - packages/adapter-browser/test/testing.test.ts  # the fake site, the test worker and a test instance
 ---
 
 # Testing module

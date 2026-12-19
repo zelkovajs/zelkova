@@ -88,7 +88,7 @@ describe('Logger.query', () => {
     h.logger.attachReader(fakeReader(denials));
   });
 
-  it('acceptance 9: the starter and an administrator see the data of the run entries, and an approver gets not_found', async () => {
+  it('the starter and an administrator see the data of the run entries, and an approver gets not_found', async () => {
     const own = await query(session(alice), { runId: aliceRun });
     expect(own.items.map((item) => item.data)).toEqual([{ draft: 'alice-draft' }, { input: 'alice-secret' }]);
     expect(own.next).toBeUndefined();
@@ -109,7 +109,7 @@ describe('Logger.query', () => {
     await expect(query(viaService, { runId: aliceRun })).rejects.toMatchObject({ code: 'not_found' });
   });
 
-  it('acceptance 13 and rule 2: a member without zelkova:logs who asks for all logs gets permission_denied', async () => {
+  it('a member without zelkova:logs who asks for all logs gets permission_denied', async () => {
     denials.length = 0;
     await expect(query(session(alice))).rejects.toMatchObject({ code: 'permission_denied', details: { missing: [LOGS_PERMISSION] } });
     await expect(query(session(alice), { accountId: alice })).rejects.toMatchObject({ code: 'permission_denied' });
@@ -162,7 +162,7 @@ describe('Logger.query', () => {
     expect(await kinds({ since: '2026-11-26T00:00:02.000Z', until: '2026-11-26T00:00:04.000Z' })).toEqual(['step', 'step']);
   });
 
-  it('acceptance 14: the workflow filter gives only the entries of the runs of that workflow', async () => {
+  it('the workflow filter gives only the entries of the runs of that workflow', async () => {
     const reader = session(admin);
     const report = 'run_01JD3Q0000000000000000000V' as RunId;
     const reminder = 'run_01JD3Q0000000000000000000W' as RunId;

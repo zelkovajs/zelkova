@@ -72,7 +72,7 @@ async function runVisit(app: StartedApplication, engine: TestEngine, caller: Cal
 }
 
 describe('the browser module in an instance', () => {
-  it('acceptance 1: the start adds a needs-login row for each connection, and declares connections:<name>', async () => {
+  it('the start adds a needs-login row for each connection, and declares connections:<name>', async () => {
     await started(TwoConnections);
     const { rows } = await db.pg.query<{ name: string; status: string; in_use: boolean; origins: string[] }>(
       'select name, status, in_use, origins from browser_connections order by name',
@@ -194,7 +194,7 @@ describe('the browser module in an instance', () => {
     }
   });
 
-  it('acceptance 7: a member without connections:portal gets permission_denied that names it, with no lease', async () => {
+  it('a member without connections:portal gets permission_denied that names it, with no lease', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const member = await person('member', 'visitor');
@@ -209,7 +209,7 @@ describe('the browser module in an instance', () => {
     expect(rows.map((row) => row.meta['missing'])).toContain('connections:portal');
   });
 
-  it('acceptance 10: a run that uses the session holds no marker in its result, its error or its log entries', async () => {
+  it('a run that uses the session holds no marker in its result, its error or its log entries', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const modules = app.modules()!;
@@ -229,7 +229,7 @@ describe('the browser module in an instance', () => {
     expect(JSON.stringify(view)).not.toContain(MARKER);
   });
 
-  it('acceptance 12: a connection that the code no longer declares keeps its row with inUse false', async () => {
+  it('a connection that the code no longer declares keeps its row with inUse false', async () => {
     const first = await started(TwoConnections);
     const admin = await person('admin');
     await first.modules()!.browser.connections.upload(admin, 'crm-web', sessionWith('keep', 'crm.example.test'));
@@ -247,7 +247,7 @@ describe('the browser module in an instance', () => {
     expect(list[0]?.session).not.toBeNull();
   });
 
-  it('acceptance 28 and 29: a run waits for the owner, and the login of the owner ends the wait', async () => {
+  it('a run waits for the owner, and the login of the owner ends the wait', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const modules = app.modules()!;
@@ -277,7 +277,7 @@ describe('the browser module in an instance', () => {
     expect(calls.leased).toBe(2);
   });
 
-  it('acceptance 34: an operation with onSourceFailure: partial waits for a login, and gives no partial result', async () => {
+  it('an operation with onSourceFailure: partial waits for a login, and gives no partial result', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const modules = app.modules()!;
@@ -292,7 +292,7 @@ describe('the browser module in an instance', () => {
     expect(done.result).toEqual({ value: { hasSession: true, version: 1 }, incomplete: false, unavailable: [] });
   });
 
-  it('acceptance 36: a connection with no owner gives the wait to the administrators, and a login of an administrator ends it', async () => {
+  it('a connection with no owner gives the wait to the administrators, and a login of an administrator ends it', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const modules = app.modules()!;

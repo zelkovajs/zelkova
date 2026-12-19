@@ -67,7 +67,7 @@ afterEach(async () => {
 }, HOOK_TIMEOUT_MS);
 
 describe('zelkova dev', () => {
-  it('acceptance 9: on an empty database it applies the migrations, creates a dev key and prints an owner invitation URL', async () => {
+  it('on an empty database it applies the migrations, creates a dev key and prints an owner invitation URL', async () => {
     const setup = await devSetup(context());
     expect(setup.keyCreated).toBe(true);
     expect(setup.applied.length).toBeGreaterThan(0);
@@ -283,7 +283,7 @@ if (process.env.ZELKOVA_DEV === '1') {
 
   const dockerEnv = (): Record<string, string> => ({ PATH: `${bin}:${process.env['PATH']}`, FAKE_DOCKER_LOG: log, NODE_OPTIONS: TS_HOOKS });
 
-  it('acceptance 25: starts a local worker with a new secret, gives the application its URL, and stops the worker at its end', async () => {
+  it('starts a local worker with a new secret, gives the application its URL, and stops the worker at its end', async () => {
     await browserProject();
     await devEntry('BrowserModule');
     const end = new AbortController();
@@ -419,7 +419,7 @@ describe('zelkova migrate', () => {
     expect(errors.join('\n')).toContain('ZELKOVA_DATABASE_URL');
   });
 
-  it('acceptance 16: cancels the unfinished runs of a workflow version that the application does not have', async () => {
+  it('cancels the unfinished runs of a workflow version that the application does not have', async () => {
     const key = withKey();
     expect(await main(['migrate'], context(key))).toBe(0);
     expect(printed).toContain('The project has no application, so the command cancelled no run of an old workflow version.');
@@ -548,7 +548,7 @@ describe('zelkova accounts reset-factors', () => {
     return ((await pg.query<{ n: number }>(query)).rows[0]?.n ?? -1);
   }
 
-  it('acceptance 28: issues an invitation for an active owner, prints its URL, and writes one entry; an unknown email exits with 2 and changes nothing', async () => {
+  it('issues an invitation for an active owner, prints its URL, and writes one entry; an unknown email exits with 2 and changes nothing', async () => {
     const key = withKey();
     expect(await main(['migrate'], context(key))).toBe(0);
     printed = [];
@@ -655,7 +655,7 @@ async function permissionsAfterInvitation(inviteUrl: string, masterKeyProvider: 
 }
 
 describe('zelkova accounts create-owner --role', () => {
-  it('acceptance 1: gives the owner the permissions of the role, without a start of the application', async () => {
+  it('gives the owner the permissions of the role, without a start of the application', async () => {
     const key = withKey();
     await writeFile(join(dir, 'main.js'), ENTRY);
     expect(await main(['migrate'], context(key))).toBe(0);
@@ -676,7 +676,7 @@ describe('zelkova accounts create-owner --role', () => {
     expect(permissions).not.toContain('reports:approve');
   });
 
-  it('acceptance 2: exits with the code 2 for an undeclared role, and creates no account', async () => {
+  it('exits with the code 2 for an undeclared role, and creates no account', async () => {
     const key = withKey();
     await writeFile(join(dir, 'main.js'), ENTRY);
     expect(await main(['migrate'], context(key))).toBe(0);
@@ -688,7 +688,7 @@ describe('zelkova accounts create-owner --role', () => {
     expect(existsSync(join(dir, 'started'))).toBe(false);
   });
 
-  it('acceptance 1 (issue #86): without a build, it compiles the source, gives the owner the role, and leaves no compiled files', async () => {
+  it('without a build, it compiles the source, gives the owner the role, and leaves no compiled files', async () => {
     const key = withKey();
     await mkdir(join(dir, 'src'), { recursive: true });
     await writeFile(join(dir, 'src', 'roles.ts'), SOURCE_ROLES);
@@ -765,7 +765,7 @@ describe('zelkova keys rewrap', () => {
       )
     ).rows;
 
-  it('acceptance 7: wraps each data key with the new master key, and the old rows still decrypt', async () => {
+  it('wraps each data key with the new master key, and the old rows still decrypt', async () => {
     const oldKey = randomBytes(32);
     const newKey = randomBytes(32);
     expect(await main(['migrate'], context({ masterKeyProvider: envMasterKeyProvider(oldKey) }))).toBe(0);

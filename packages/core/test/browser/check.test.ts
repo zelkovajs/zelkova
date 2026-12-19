@@ -144,7 +144,7 @@ const seoulHour = (at: Date): string =>
   new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at);
 
 describe('the session check on a schedule', () => {
-  it('acceptance 39: a check of 0 7 * * * in Asia/Seoul runs once each day at 07:00 Seoul time, and each good check keeps active', async () => {
+  it('a check of 0 7 * * * in Asia/Seoul runs once each day at 07:00 Seoul time, and each good check keeps active', async () => {
     const owner = await person();
     await update({ owner: owner.accountId, check: { cron: '0 7 * * *', timezone: 'Asia/Seoul' } });
     await modules.browser.connections.upload(owner, 'portal', sessionWith('first'));
@@ -164,7 +164,7 @@ describe('the session check on a schedule', () => {
     expect(view.lastCheck).toEqual({ at: runs[1]!.created_at.toISOString(), ok: true });
   });
 
-  it('acceptance 40: a failed check sets expired and opens a re-login wait for the owner, and the login ends the check run', async () => {
+  it('a failed check sets expired and opens a re-login wait for the owner, and the login ends the check run', async () => {
     const owner = await person();
     await update({ owner: owner.accountId, check: { cron: '0 7 * * *', timezone: 'Asia/Seoul' } });
     await modules.browser.connections.upload(owner, 'portal', sessionWith('first'));
@@ -191,7 +191,7 @@ describe('the session check on a schedule', () => {
     expect((await connection()).lastCheck?.ok).toBe(true);
   });
 
-  it('acceptance 41: a new owner changes runAs, a removed check removes the record, and PATCH of the record gets conflict', async () => {
+  it('a new owner changes runAs, a removed check removes the record, and PATCH of the record gets conflict', async () => {
     const first = await person();
     const second = await person();
     await update({ owner: first.accountId, check: { cron: '0 7 * * *', timezone: 'Asia/Seoul' } });
@@ -249,7 +249,7 @@ describe('the session check on a schedule', () => {
     ]);
   });
 
-  it('acceptance 42: a member cannot start or list the built-in workflow, and an administrator cannot schedule it', async () => {
+  it('a member cannot start or list the built-in workflow, and an administrator cannot schedule it', async () => {
     const member = await person('portal-user');
     const start = await modules.access
       .scope(() =>

@@ -6,8 +6,8 @@ sources:
   - packages/adapter-browser/src/errors.ts  # the map of the errors
   - packages/adapter-browser/src/login.ts  # the command zelkova-browser login
   - packages/adapter-browser/src/install-chromium.ts  # the install commands of the Chromium build
-  - packages/adapter-browser/test/adapter.test.ts  # acceptance tests 14 to 23
-  - packages/adapter-browser/test/login.test.ts  # acceptance tests 26 and 27
+  - packages/adapter-browser/test/adapter.test.ts  # the conformance suite, the allowed origins, the session, the downloads and the errors of a call
+  - packages/adapter-browser/test/login.test.ts  # a scripted login, and a session that fails the check
   - packages/adapter-browser/test/worker-idle.test.ts  # the idle close and the maximum age of the worker connection (#806, #807)
   - packages/adapter-browser/test/worker-reconnect.test.ts  # the one reconnect at newContext (#807)
   - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)

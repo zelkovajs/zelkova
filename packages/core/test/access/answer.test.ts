@@ -35,7 +35,7 @@ async function start() {
 }
 
 describe('mayAnswer', () => {
-  it('acceptance 14: with excludeStarter, only a different holder of the permission may answer', async () => {
+  it('with excludeStarter, only a different holder of the permission may answer', async () => {
     const f = await start();
     const rule: AnswerRule = { permission: 'reports:approve', excludeStarter: true };
     expect(await f.mayAnswer(sessionCaller(CAROL), rule, CAROL)).toBe(false);
@@ -44,7 +44,7 @@ describe('mayAnswer', () => {
     expect(await f.mayAnswer(sessionCaller(ALICE), rule, CAROL)).toBe(false);
   });
 
-  it('acceptance 16: with humanOnly, an answer through an MCP grant is refused, and an answer through the console is accepted', async () => {
+  it('with humanOnly, an answer through an MCP grant is refused, and an answer through the console is accepted', async () => {
     const f = await start();
     const rule: AnswerRule = { starter: true, humanOnly: true };
     expect(await f.mayAnswer(grantCaller(BOB, ['reports:read']), rule, BOB)).toBe(false);

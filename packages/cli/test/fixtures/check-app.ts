@@ -68,7 +68,7 @@ class Report {
 })
 export class GoodModule {}
 
-/** Acceptance test 3: a misspelt permission in a role, and a tool listed twice. */
+/** The check finds a misspelt permission in a role, and a tool listed twice. */
 @ZelkovaModule({
   workflows: [Report],
   tools: [...tools, ...tools],
@@ -80,7 +80,7 @@ export class GoodModule {}
 export class BrokenModule {}
 
 /**
- * Acceptance test 11. A bundler built on esbuild calls each decorator as a function and
+ * The check reads an application from a bundle. A bundler built on esbuild calls each decorator as a function and
  * records no constructor parameter types. This class does the same, so SWC adds no metadata.
  */
 class BundledReport {
@@ -102,7 +102,7 @@ class FakeBrowser extends FakeDatabase {}
 markBrowserAdapter(FakeBrowser);
 
 /**
- * Acceptance test 25 of section Browser connections: an application with a browser adapter.
+ * The check finds the browser adapter of an application.
  * Step 2 also checks the connection of the adapter and a role for `connections:portal` (#409).
  */
 const portal = { connection: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login' };
