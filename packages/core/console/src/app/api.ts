@@ -16,6 +16,7 @@ export type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList } from '
 export type {
   AdapterRegistration,
   AdapterRegistrationList,
+  ChatAdapterState,
   Budget,
   BudgetList,
   BudgetScope,

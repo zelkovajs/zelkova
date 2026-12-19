@@ -230,6 +230,9 @@ The sidebar shows Chat services and Adapters only when the permissions of `GET /
  +-- Chat services
      Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
      slack-main | slack    | T-main  | Yes           | Active  | Never     | [...] Rotate, Revoke
+ +-- Adapters in the instance process (only with an entry in chat.adapters)
+     Chat service | Package                  | State                           | Last error
+     slack-main   | @zelkovajs/adapter-slack | Running on a different instance | —
 
  Adapters (/admin/adapters, pages/adapters.tsx)
  +-- Data and storage connections
@@ -245,6 +248,7 @@ The sidebar shows Chat services and Adapters only when the permissions of `GET /
 - The connections of the Adapters page come from access management, through `GET /v1/admin/connections`. The section only shows the state. The Secrets page changes a connection credential.
 - The Models section of the Adapters page shows no models table. With `zelkova:models` in `GET /v1/me`, it links to `/admin/models`. Without that permission, it names `zelkova:models` and shows no link. The route still returns `models`, and the page does not read them.
 - A failed action on the Chat services page shows the message of the error above the page.
+- The section **Adapters in the instance process** reads `inProcess` of the same list (#845). The instance that answers gives the state, so a different instance can show a different state. The [chat session manager](../chat-session-manager/README.md#adapters-in-the-instance-process) states each state.
 - A failed refresh on either page keeps the last list and shows the error above it, as on the Models page. On the Chat services page, the form keeps its values.
 
 The console imports the registration and connection types and `zelkova:adapters` from the core contracts.

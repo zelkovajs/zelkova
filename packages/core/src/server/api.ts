@@ -281,7 +281,7 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 /** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store, llm, chat, schedules, tools, browser } = modules;
+  const { identity, access, router, runs, logger, store, llm, chat, schedules, tools, browser, chatAdapters } = modules;
 
   /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
@@ -811,7 +811,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   // The adapter routes need a session. The admin methods of identity check zelkova:adapters.
   route('GET /admin/adapters', async ({ caller }) => {
     requireSession(caller);
-    return { items: await identity.admin.listAdapters(caller) };
+    return { items: await identity.admin.listAdapters(caller), inProcess: chatAdapters?.() ?? [] };
   });
 
   route('POST /admin/adapters', async ({ request, reply, caller }) => {

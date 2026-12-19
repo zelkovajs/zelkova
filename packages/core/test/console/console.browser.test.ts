@@ -1586,6 +1586,37 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('adapters: the page shows the state of each adapter in the instance process (#845)', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // The instance has no entry in chat.adapters, so the page shows no table of them.
+    await page.goto('/admin/chat-services');
+    await page.getByRole('heading', { name: 'Chat services', level: 1 }).waitFor();
+    const section = page.getByRole('region', { name: 'Adapters in the instance process' });
+    expect(await section.count()).toBe(0);
+
+    const inProcess = [
+      { registration: 'slack-here', package: '@zelkovajs/adapter-slack', state: 'running', instance: 'instance-a', error: null },
+      { registration: 'slack-there', package: '@zelkovajs/adapter-slack', state: 'running', instance: null, error: null },
+      { registration: 'slack-off', package: '@zelkovajs/adapter-slack', state: 'off', instance: null, error: null },
+      { registration: 'slack-failed', package: '@zelkovajs/adapter-slack', state: 'failed', instance: null, error: 'Slack is not available.' },
+      { registration: 'slack-refused', package: '@zelkovajs/adapter-slack', state: 'refused', instance: null, error: 'Slack refused a token: invalid_auth.' },
+    ];
+    await page.route('**/v1/admin/adapters', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...((await response.json()) as object), inProcess } });
+    });
+    await page.reload();
+    await section.waitFor();
+    const state = (registration: string) => section.locator(`tr[data-in-process="${registration}"]`);
+    expect(await state('slack-here').textContent()).toContain('Running on this instance (instance-a)');
+    expect(await state('slack-there').textContent()).toContain('Running on a different instance');
+    expect(await state('slack-off').textContent()).toContain('Off');
+    expect(await state('slack-failed').textContent()).toContain('FailedSlack is not available.');
+    expect(await state('slack-refused').textContent()).toContain('Token refusedSlack refused a token: invalid_auth.');
+    await page.unroute('**/v1/admin/adapters');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('adapters: a member who opens /admin/chat-services or /admin/adapters sees the message with zelkova:adapters', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const items = await navLinks(page).allTextContents();

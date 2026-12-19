@@ -580,6 +580,26 @@ new credential to the adapter at once.
 To close the dialog and change nothing, click **Cancel**. After the revoke, the next
 request of the adapter fails. You cannot undo a revoke.
 
+### Adapters in the instance process
+
+If the setting `chat.adapters` has an entry, the section **Adapters in the instance
+process** shows the state of each entry:
+
+| State | What it means |
+| --- | --- |
+| Running on this instance | This instance runs the adapter. The text gives the ID of the instance |
+| Running on a different instance | A different instance holds the lock of the adapter and runs it |
+| Off | The first try did not end yet, or the adapter stopped and waits for the next try |
+| Failed | The last try or run failed on this instance. The instance tries again 60 seconds later |
+| Token refused | The chat service refused a token. The adapter starts again after a change of its secrets |
+
+The column **Last error** shows the error of a failed adapter or a refused token. The
+instance removes each token from the error before the page gets it.
+
+The instance that answers the request gives the state. Each instance keeps the state of
+its own tries. A failed instance releases the lock, so the next instance tries and gets
+its own error. A different instance can show a different state for up to 60 seconds.
+
 The list refreshes every 15 seconds. If a refresh fails, the page keeps the last list
 and the values that you typed in the form. It shows the error above them.
 

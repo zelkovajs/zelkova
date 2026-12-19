@@ -11,7 +11,7 @@ import type { DeclaredPermissions, RunningAccess } from './access/index.js';
 import { CheckSession, browserBuiltIns, browserOriginWarnings, browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
 import type { BrowserDeclaration, RunningBrowser } from './browser/index.js';
 import { createChat, injectFetch, resolveChatSettings, startChatAdapters } from './chat/index.js';
-import type { ChatSessionManager } from './chat/index.js';
+import type { ChatSessionManager, LocalChatAdapters } from './chat/index.js';
 import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
 import type { AdapterRegistry, ContextRegistry } from './data/index.js';
@@ -847,6 +847,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;
         const consoleRoot = consoleRootOf(options, values.console);
+        // The adapters start after the server, so the server reads their state through this variable.
+        let chatAdapters: LocalChatAdapters | null = null;
         const server = createServer({
           identity,
           access: accessModule,
@@ -865,6 +867,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           version: parts.version,
           contributions,
           pendingAdapterMigrations: () => accessModule.pendingMigrations(),
+          chatAdapters: () => chatAdapters?.states() ?? [],
           metrics,
           ...(consoleRoot !== null ? { consoleRoot, builtInConsole: resolve(consoleRoot) === resolve(CONSOLE_ROOT) } : {}),
           ...(options.host !== undefined ? { host: options.host } : {}),
@@ -875,7 +878,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         await server.listen();
         // The adapters in the process start after the server and stop before it, so the events in progress finish (#832).
         const requireFromProject = createRequire(join(options.cwd ?? process.cwd(), 'package.json'));
-        const chatAdapters = startChatAdapters({
+        chatAdapters = startChatAdapters({
           entries: values.chat.adapters ?? [],
           load: async (pkg) => ((await import(pathToFileURL(requireFromProject.resolve(pkg)).href)) as { default: never }).default,
           lock: (name) => tryHoldAdvisoryLock(store.db, name),
@@ -887,8 +890,10 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           fetch: injectFetch(server.fastify),
           clock: options.instanceLockClock ?? options.clock ?? systemClock,
           out,
+          instance: parts.instanceId,
         });
-        stoppers.push({ name: 'chat adapters', stop: () => chatAdapters.close() });
+        const localChatAdapters = chatAdapters;
+        stoppers.push({ name: 'chat adapters', stop: () => localChatAdapters.close() });
 
         modules = { store, logger, identity, access: accessModule, llm, runtime, chat, scheduler, browser, server };
         state = 'started';

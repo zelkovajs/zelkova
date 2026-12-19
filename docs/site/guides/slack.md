@@ -110,6 +110,8 @@ first, so a reply in progress finishes. These rules also apply:
   The instance finds the loss within 10 seconds, and then it stops the adapter. In that
   time, a different instance can also run the adapter and post a reply a second time.
 - The instance never writes a token to a log line.
+- The page **Chat services** shows the state of the adapter and its last error.
+  [The console](../concepts/console.md#adapters-in-the-instance-process) states each state.
 
 The instance gives the adapter a credential of its own, in memory only. A rotation of the
 credential in the console does not change it. A revoke of the registration stops the
