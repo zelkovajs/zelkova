@@ -64,7 +64,7 @@ function linkTokenOf(url: string): string {
   return url.slice(`${PUBLIC_URL}/link/`.length);
 }
 
-/** Flow 2 up to the code: the bot starts a challenge for the platform user, and the person confirms it on the web. */
+/** The link with the code, up to the code: the bot starts a challenge for the platform user, and the person confirms it on the web. */
 async function confirmed(h: Harness, person: Caller, user = 'U1'): Promise<{ token: string; code: string }> {
   const { url } = await h.identity.links.startFromChannel(h.adapterId, user, 'alice.slack');
   const token = linkTokenOf(url);

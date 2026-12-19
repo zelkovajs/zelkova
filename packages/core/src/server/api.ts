@@ -483,7 +483,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
 
   route('GET /me/links', async ({ caller }) => ({ items: await identity.links.list(caller, caller.accountId) }));
 
-  // Flow 1 of "Linking a channel account". Identity refuses a caller without a session.
+  // The link with the sign-in of a channel account. Identity refuses a caller without a session.
   route('POST /me/links', async ({ request, caller }) => {
     const { provider } = parse(startLinkBody, request.body, 'body');
     return identity.links.startFromWeb(caller, provider);

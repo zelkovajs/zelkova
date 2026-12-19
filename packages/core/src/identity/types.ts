@@ -125,7 +125,7 @@ export interface Links {
   /** The chat services of `identity.linkProviders`, in the order of the setting. */
   providers(): string[];
   /**
-   * Flow 1: starts the sign-in to a chat service. Identity stores the SHA-256 of a new
+   * The link with the sign-in: starts the sign-in to a chat service. Identity stores the SHA-256 of a new
    * `state` with the account of the session, valid for 10 minutes. It returns the URL
    * of the sign-in page of the provider.
    * @throws {ZelkovaError} `permission_denied` with `details.reason = 'session_required'`
@@ -134,7 +134,7 @@ export interface Links {
    */
   startFromWeb(actor: Caller, provider: string): Promise<{ url: string; expiresAt: Timestamp }>;
   /**
-   * Flow 1: the callback of the sign-in. Identity uses the `state` once, exchanges the
+   * The link with the sign-in: the callback of the sign-in. Identity uses the `state` once, exchanges the
    * code for an ID token, and links the chat account with `verified_via: 'oauth'`. The
    * link deletes a block of the chat account and writes an `admin` log entry. A link of
    * the same chat account to the same account does not change.

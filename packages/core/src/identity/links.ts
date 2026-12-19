@@ -14,13 +14,13 @@ import type { ProviderEndpoints } from './link-oidc.js';
 import { hashToken, newToken } from './tokens.js';
 import type { AdminAccess, LinkedIdentity, Links } from './types.js';
 
-// The link of a channel account: flows 1, 2 and 3.
+// The link of a channel account: with the sign-in, with the code and by email.
 
 /** The path of the link page. The link URL is `<publicUrl>/link/<token>`. */
 export const LINK_PATH = '/link/';
-/** The console page that the sign-in of a chat service returns to: the redirect URL of flow 1. */
+/** The console page that the sign-in of a chat service returns to: the redirect URL of the link with the sign-in. */
 export const LINK_CALLBACK_PATH = '/account/link-callback';
-/** How long a `state` of flow 1 stays valid. */
+/** How long a `state` of the link with the sign-in stays valid. */
 export const LINK_STATE_TTL_MS = 10 * 60_000;
 /** The fifth wrong code deletes the challenge. */
 export const LINK_CODE_MAX_ATTEMPTS = 5;
@@ -61,7 +61,7 @@ export interface LinksContext {
   deps: IdentityDeps;
   /** Access management, after `attachAccess`. */
   access(): AdminAccess;
-  /** Reads a stored secret: the client secret of a chat service of flow 1. */
+  /** Reads a stored secret: the client secret of a chat service for the link with the sign-in. */
   secret(name: string): Promise<string>;
 }
 
