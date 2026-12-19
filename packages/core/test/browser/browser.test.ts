@@ -16,8 +16,8 @@ import type { ShiftClock } from './support.js';
 
 // The tests of browser connections of #409 that need no run: the routes, the session at rest, the version check and the leases.
 //
-// The tests of the limit of browser contexts need several instances at once to show the
-// limit across instances.
+// The tests of `the context leases` need several instances at once to show the limit
+// across instances.
 // They run on one instance with two leases, because the advisory lock and the lease rows
 // are the same for one instance and for many.
 
