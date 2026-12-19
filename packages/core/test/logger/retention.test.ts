@@ -45,7 +45,7 @@ describe('Logger retention', () => {
     harness = undefined;
   });
 
-  it('acceptance 8: the job deletes an admin entry 13 months old, and keeps one 11 months old', async () => {
+  it('the job deletes an admin entry 13 months old, and keeps one 11 months old', async () => {
     const clock = manualClock(new Date('2025-01-01T00:00:00.000Z'));
     harness = await newLoggerHarness({ clock, settings: { stdout: false } });
     const { store, logger } = harness;

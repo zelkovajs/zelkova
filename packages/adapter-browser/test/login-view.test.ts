@@ -218,7 +218,7 @@ describe.skipIf(!hasChromium())('the login view on the test worker and the fake 
     }
   };
 
-  it('acceptance 50: the owner types the user name, the password and the code; the session saves, and the waiting run continues', async () => {
+  it('the owner types the user name, the password and the code; the session saves, and the waiting run continues', async () => {
     await instance.browser.expireSession('portal');
     const { id } = await api('/v1/workflows/read-orders/runs', { method: 'POST', body: JSON.stringify({ input: {} }) });
     const waiting = await api(`/v1/runs/${id}?wait=30`);

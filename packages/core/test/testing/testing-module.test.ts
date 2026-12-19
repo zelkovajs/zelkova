@@ -54,7 +54,7 @@ afterEach(async () => {
 });
 
 describe('the testing module', () => {
-  it('acceptance 2: a caller without crm:read gets permission_denied, and the fake body never ran', async () => {
+  it('a caller without crm:read gets permission_denied, and the fake body never ran', async () => {
     let calls = 0;
     const t = await testing({
       workflows: [MonthlySalesReport],
@@ -73,7 +73,7 @@ describe('the testing module', () => {
     expect(denied[0]?.data).toEqual({ missing: ['crm:read'] });
   });
 
-  it('acceptance 3: failTimes(2, source_unavailable) retries, and start returns with the run succeeded', async () => {
+  it('failTimes(2, source_unavailable) retries, and start returns with the run succeeded', async () => {
     const t = await testing({
       workflows: [MonthlySalesReport],
       contexts: { crm: fakeContext(CrmContext, { salesByMonth: failTimes(2, 'source_unavailable', async () => [{ total: 7 }]) }) },
@@ -91,7 +91,7 @@ describe('the testing module', () => {
     expect(steps.map((entry) => entry.outcome)).toEqual(['error', 'error', 'ok']);
   });
 
-  it('acceptance 4: run.restart() during the third step runs the first two steps once each', async () => {
+  it('run.restart() during the third step runs the first two steps once each', async () => {
     const holder: { t?: TestingModule } = {};
     let third = 0;
 
@@ -121,7 +121,7 @@ describe('the testing module', () => {
     ]);
   });
 
-  it("acceptance 5: clock.advance('3d') times out a wait with timeout: '3d' and no default, and the run fails with timeout", async () => {
+  it("clock.advance('3d') times out a wait with timeout: '3d' and no default, and the run fails with timeout", async () => {
     @Workflow({ name: 'approval', description: 'Waits for an approval.', input: z.object({}), version: 1, permissions: ['reports:run'] })
     class Approval {
       async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
@@ -140,7 +140,7 @@ describe('the testing module', () => {
     expect(run.error?.code).toBe('timeout');
   });
 
-  it('acceptance 7: a scripted model with two turns fails the third call with internal', async () => {
+  it('a scripted model with two turns fails the third call with internal', async () => {
     @Workflow({ name: 'three-calls', description: 'Three model calls.', input: z.object({}), version: 1, permissions: ['reports:run'] })
     class ThreeCalls {
       constructor(private readonly llm: LlmClient) {}
@@ -170,7 +170,7 @@ describe('the testing module', () => {
     expect(models.map((entry) => entry.usage?.inputTokens ?? null)).toEqual([0, 0, null]);
   });
 
-  it('acceptance 9: two modules in one file have their own database and clock', async () => {
+  it('two modules in one file have their own database and clock', async () => {
     const make = () =>
       testing({
         workflows: [MonthlySalesReport],

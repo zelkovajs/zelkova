@@ -108,7 +108,7 @@ databaseAdapterConformance(
 );
 
 describe('PostgresAdapter', () => {
-  it('acceptance 16: execute with an operation that it does not list fails with internal, and sends no query', async () => {
+  it('execute with an operation that it does not list fails with internal, and sends no query', async () => {
     const { adapter, log } = await openAdapter();
     const before = { connects: log.connects, queries: log.queries.length };
     const error = await adapter.execute('dropEverything', {}, ctx()).catch((reason: unknown) => reason);

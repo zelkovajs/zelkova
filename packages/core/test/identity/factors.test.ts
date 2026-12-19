@@ -133,7 +133,7 @@ async function sessionOf(h: IdentityHarness, cookie: string): Promise<string | n
 }
 
 describe('passkeys and two-factor: acceptance tests', () => {
-  it('acceptance 19: an owner accepts her invitation with a passkey, has no password and a session, and then signs in with the passkey', async () => {
+  it('an owner accepts her invitation with a passkey, has no password and a session, and then signs in with the passkey', async () => {
     const h = await open();
     const { account, inviteUrl } = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
     const token = tokenOf(inviteUrl);
@@ -166,7 +166,7 @@ describe('passkeys and two-factor: acceptance tests', () => {
     for (const entry of await entries(h, account.id)) expect(JSON.stringify(entry)).not.toContain(public_key);
   });
 
-  it('acceptance 20: an administrator with TOTP signs in from an OAuth authorization, and the TOTP step with oauth_query goes on to /consent', async () => {
+  it('an administrator with TOTP signs in from an OAuth authorization, and the TOTP step with oauth_query goes on to /consent', async () => {
     fixTime();
     const h = await open();
     const bea = await activePerson(h, 'bea', 'admin');
@@ -214,7 +214,7 @@ describe('passkeys and two-factor: acceptance tests', () => {
     expect(token.status).toBe(200);
   });
 
-  it('acceptance 23: a member with TOTP signs in with a backup code, and the same code then fails with INVALID_BACKUP_CODE', async () => {
+  it('a member with TOTP signs in with a backup code, and the same code then fails with INVALID_BACKUP_CODE', async () => {
     fixTime();
     const h = await open();
     const bob = await activePerson(h, 'bob', 'member');
@@ -235,7 +235,7 @@ describe('passkeys and two-factor: acceptance tests', () => {
     expect(await sessionOf(h, cookiesOf(again))).toBeNull();
   });
 
-  it('acceptance 24: a TOTP step with trustDevice: true answers 400 invalid_input and starts no session', async () => {
+  it('a TOTP step with trustDevice: true answers 400 invalid_input and starts no session', async () => {
     fixTime();
     const h = await open();
     const bob = await activePerson(h, 'bob', 'member');
@@ -257,7 +257,7 @@ describe('passkeys and two-factor: acceptance tests', () => {
     expect(plain.status).toBe(200);
   });
 
-  it('acceptance 27: the passkey plugin refuses a registration from an origin other than the origin of server.publicUrl', async () => {
+  it('the passkey plugin refuses a registration from an origin other than the origin of server.publicUrl', async () => {
     const h = await open();
     const alice = await activeAlice(h);
     const other = 'https://other.zelkova.test';
@@ -276,7 +276,7 @@ describe('passkeys and two-factor: acceptance tests', () => {
     expect(await rows(h, 'select id from auth_passkeys')).toHaveLength(1);
   });
 
-  it('acceptance 29: a session of 11 minutes gets 403 fresh_session_required for a passkey, and a new sign-in can add it', async () => {
+  it('a session of 11 minutes gets 403 fresh_session_required for a passkey, and a new sign-in can add it', async () => {
     const clock: StepClock = stepClock();
     const h = await open({ clock });
     const alice = await activeAlice(h);
@@ -685,7 +685,7 @@ async function signedQuery(h: IdentityHarness): Promise<string> {
 }
 
 describe('the factor rule for administrators: acceptance tests', () => {
-  it('acceptance 4: a promoted member signs in with a password, gets 403 enrollment_required with the enrollment cookie, and no session', async () => {
+  it('a promoted member signs in with a password, gets 403 enrollment_required with the enrollment cookie, and no session', async () => {
     const { h, alice } = await openWithRule();
     const dana = await activeMember(h, alice, 'dana');
     expect(await sessionOf(h, dana.cookie)).toBe(dana.accountId);
@@ -709,7 +709,7 @@ describe('the factor rule for administrators: acceptance tests', () => {
     expect(await sessionCount(h, dana.accountId)).toBe(0);
   });
 
-  it('acceptance 21: an administrator with a passkey and no TOTP gets 403 passkey_required after a password, with no session and no enrollment cookie', async () => {
+  it('an administrator with a passkey and no TOTP gets 403 passkey_required after a password, with no session and no enrollment cookie', async () => {
     const { h, alice } = await openWithRule();
     const erin = await activeMember(h, alice, 'erin');
     const key = new SoftPasskey();
@@ -727,7 +727,7 @@ describe('the factor rule for administrators: acceptance tests', () => {
     expect(await sessionOf(h, cookiesOf(signedIn))).toBe(erin.accountId);
   });
 
-  it('acceptance 22: an administrator enrolls TOTP at /enroll with the enrollment cookie, and the same cookie then answers 401 enrollment_expired', async () => {
+  it('an administrator enrolls TOTP at /enroll with the enrollment cookie, and the same cookie then answers 401 enrollment_expired', async () => {
     fixTime();
     const { h, alice } = await openWithRule();
     const dana = await activeMember(h, alice, 'dana');
@@ -768,7 +768,7 @@ describe('the factor rule for administrators: acceptance tests', () => {
     expect(actions.at(-1)).toEqual(['factor.add', 'totp']);
   });
 
-  it('acceptance 25: an owner reissues the invitation of an administrator, and the acceptance deletes her factors and sends her to enrollment', async () => {
+  it('an owner reissues the invitation of an administrator, and the acceptance deletes her factors and sends her to enrollment', async () => {
     fixTime();
     const { h, alice } = await openWithRule();
     const erin = await activeMember(h, alice, 'erin');
@@ -799,7 +799,7 @@ describe('the factor rule for administrators: acceptance tests', () => {
     expect(await next.json()).toMatchObject({ code: 'enrollment_required' });
   });
 
-  it('acceptance 26: an administrator with one passkey and no TOTP cannot remove it, and one with TOTP and no passkey cannot turn TOTP off', async () => {
+  it('an administrator with one passkey and no TOTP cannot remove it, and one with TOTP and no passkey cannot turn TOTP off', async () => {
     fixTime();
     const { h, alice } = await openWithRule();
     const erin = await activeMember(h, alice, 'erin');
@@ -841,7 +841,7 @@ describe('the factor rule for administrators: acceptance tests', () => {
     expect((await entries(h, erin.accountId)).filter((e) => e['action'] === 'factor.remove')).toHaveLength(removesBefore + 1);
   });
 
-  it('acceptance 28: resetFactors issues an invitation for a sole owner with one entry, and the acceptance deletes her factors', async () => {
+  it('resetFactors issues an invitation for a sole owner with one entry, and the acceptance deletes her factors', async () => {
     const { h, alice } = await openWithRule();
     const key = new SoftPasskey();
     const enroll = enrollCookie(await signIn(h, 'alice@example.com')) ?? '';

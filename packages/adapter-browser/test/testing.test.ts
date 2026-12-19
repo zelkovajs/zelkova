@@ -219,7 +219,7 @@ describe('a workflow test with fakeContext', () => {
   });
 });
 
-describe.skipIf(!hasChromium())('acceptance 54: the fake site, the test worker and a test instance', () => {
+describe.skipIf(!hasChromium())('the fake site, the test worker and a test instance', () => {
   const email = 'ada@example.com';
   const password = 'correct horse battery';
   let before: Set<number>;

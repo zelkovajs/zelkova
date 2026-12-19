@@ -75,7 +75,7 @@ describe('the upgrade from v0.8.0', () => {
     }
   };
 
-  it('acceptance 25: zelkova migrate copies each internal key with its value, and keeps the user credential in secrets', async () => {
+  it('zelkova migrate copies each internal key with its value, and keeps the user credential in secrets', async () => {
     await migrate({ ...harness.options, contributions: current() });
 
     const store = await openSystemStore({ ...harness.options, contributions: current() });
@@ -102,7 +102,7 @@ describe('the upgrade from v0.8.0', () => {
     }
   });
 
-  it('acceptance 26: zelkova secrets export writes each value to a new file with mode 0600, and no value elsewhere', async () => {
+  it('zelkova secrets export writes each value to a new file with mode 0600, and no value elsewhere', async () => {
     const file = join(dir, 'secrets.jsonl');
     const exported = await exportStoredSecrets({ ...harness.options, contributions: v080(), logger: fakeLogger, file });
 
@@ -130,7 +130,7 @@ describe('the upgrade from v0.8.0', () => {
     expect(await readFile(join(dir, 'taken'), 'utf8')).toBe('keep');
   });
 
-  it('acceptance 28: zelkova secrets purge deletes the user credentials, keeps the internal rows, and writes one entry with the names', async () => {
+  it('zelkova secrets purge deletes the user credentials, keeps the internal rows, and writes one entry with the names', async () => {
     await expect(purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger })).rejects.toMatchObject({
       code: 'conflict',
       details: { reason: 'pending_migrations' },

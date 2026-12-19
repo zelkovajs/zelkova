@@ -105,7 +105,7 @@ function droppingEngine(): { factory: ExecutorFactory; memory: MemoryExecutor; e
 }
 
 describe('wait timeouts', () => {
-  it('acceptance 11: after 3 days, a wait with a default continues with the default, and answered_by is null', async () => {
+  it('after 3 days, a wait with a default continues with the default, and answered_by is null', async () => {
     const clock: ManualClock = manualClock();
     const h = await start({ clock, memory: { random: () => 0.5 } });
     let after = 0;
@@ -128,7 +128,7 @@ describe('wait timeouts', () => {
     expect(h.lines).not.toContainEqual(expect.objectContaining({ level: 'error' }));
   });
 
-  it('acceptance 12: after 3 days, a wait without a default fails the run with timeout', async () => {
+  it('after 3 days, a wait without a default fails the run with timeout', async () => {
     const clock: ManualClock = manualClock();
     const h = await start({ clock, memory: { random: () => 0.5 } });
     let after = 0;
@@ -208,7 +208,7 @@ describe('wait timeouts', () => {
     expect(await waitRow(h, waitId)).toMatchObject({ status: 'answered', answered_by: h.alice, delivered: true });
   });
 
-  it('acceptance 30: an answer sent between the read of the wait and DBOS.recv makes the call return at once', async () => {
+  it('an answer sent between the read of the wait and DBOS.recv makes the call return at once', async () => {
     const dbos = new FakeDbos();
     const h = await start({ executor: dbosExecutor({ instanceId: 'host-1', databaseUrl: 'postgres://db/zelkova', dbos }) });
     script = async (_input, ctx) => ctx.waitForInput({ question: 'Name?', schema: z.string() });
@@ -238,7 +238,7 @@ describe('wait timeouts', () => {
 });
 
 describe('sweeper task 3', () => {
-  it('acceptance 17: wakes a run whose answer has no message, after 30 seconds', async () => {
+  it('wakes a run whose answer has no message, after 30 seconds', async () => {
     const clock: ManualClock = manualClock();
     const engine = droppingEngine();
     const h = await start({ clock, executor: engine.factory });

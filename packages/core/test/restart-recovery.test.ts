@@ -184,7 +184,7 @@ describe('a restart after a crash', () => {
 });
 
 describe('two instances with one instance ID', () => {
-  it('acceptance 35: the second instance on one database stops at step 4 with the exit code 2 and names the ID', async () => {
+  it('the second instance on one database stops at step 4 with the exit code 2 and names the ID', async () => {
     await migrated(db, made.dir);
     const env = { ZELKOVA_INSTANCE_ID: 'worker-1' };
     const first = await Zelkova.create(SlowModule, testOptions(db, made.dir, env));

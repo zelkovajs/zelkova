@@ -352,7 +352,7 @@ describe('the OAuth authorization server', () => {
     expect(typeof JSON.parse(keys[0].public_key)).toBe('object');
   });
 
-  it('acceptance 2 still passes: the sign-up endpoint is refused', async () => {
+  it('the sign-up endpoint is still refused', async () => {
     const h = await open();
     const response = await send(h.identity, 'POST', '/auth/sign-up/email', {
       body: { email: 'mallory@example.com', password: 'a very long password', name: 'Mallory' },
@@ -361,7 +361,7 @@ describe('the OAuth authorization server', () => {
     expect(await rows(h, 'select id from auth_users')).toEqual([]);
   });
 
-  it('acceptance 17: no code, verifier or token appears in a table, log entry or response after its first return', async () => {
+  it('no code, verifier or token appears in a table, log entry or response after its first return', async () => {
     const h = await open();
     await activeAlice(h);
     const { verifier, code, tokens, responses } = await flow(h, MCP);

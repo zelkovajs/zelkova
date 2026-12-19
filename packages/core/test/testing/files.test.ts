@@ -127,7 +127,7 @@ describe('a file context', () => {
     expect(reached).toEqual([{ adapter: 'nas', method: 'get', path: 'archive/2020.md' }]);
   });
 
-  it('tools acceptance 14: a put of archive/x.md fails with invalid_input, and names archive/ as read-only', async () => {
+  it('a put of archive/x.md fails with invalid_input, and names archive/ as read-only', async () => {
     const t = await testing({ contexts: { reports }, adapters: realAdapters() });
     reached.length = 0;
     const run = await t.start('save-report', { path: 'archive/x.md', body: 'x' });
@@ -138,7 +138,7 @@ describe('a file context', () => {
     expect(reached).toEqual([]);
   });
 
-  it('tools acceptance 15: a get of monthly/../secrets.txt fails with invalid_input, and no adapter is called', async () => {
+  it('a get of monthly/../secrets.txt fails with invalid_input, and no adapter is called', async () => {
     const t = await testing({ contexts: { reports }, adapters: realAdapters() });
     reached.length = 0;
     const run = await t.start('read-report', { path: 'monthly/../secrets.txt' });

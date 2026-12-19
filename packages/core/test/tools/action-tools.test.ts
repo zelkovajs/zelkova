@@ -122,7 +122,7 @@ describe('the startup checks of class tools', () => {
     expect(registry.get('add_note')).toMatchObject({ effect: 'action', repeatSafe: false });
   });
 
-  it('acceptance 2: a workflow constructor with @Context("crm") stops startup', () => {
+  it('a workflow constructor with @Context("crm") stops startup', () => {
     @Workflow({ name: 'nosy', description: 'Asks for a context.', input: z.object({}), version: 1, permissions: ['reports:run'] })
     class Nosy {
       constructor(@Context('crm') readonly crm: CrmContext) {}
@@ -204,7 +204,7 @@ describe('a call of a class tool', () => {
     expect(run).toMatchObject({ status: 'failed', error_code: 'internal', error_step: 'find' });
   });
 
-  it('acceptance 9: a read tool that calls a write operation gets internal, and nothing is written', async () => {
+  it('a read tool that calls a write operation gets internal, and nothing is written', async () => {
     const h = await start();
     let error: ZelkovaError | undefined;
     await runScript(h, (ctx) =>
@@ -224,7 +224,7 @@ describe('a call of a class tool', () => {
 });
 
 describe('a tool with repeatSafe: false', () => {
-  it('acceptance 17: the run_unsafe_calls row is committed before the handler starts', async () => {
+  it('the run_unsafe_calls row is committed before the handler starts', async () => {
     const h = await start();
     let rows: unknown[] = [];
     probe.before = async () => {
@@ -238,7 +238,7 @@ describe('a tool with repeatSafe: false', () => {
     expect(probe.calls[0]!.ctx.idempotencyKey).toBe(`${run!.id}:send:probe_note`);
   });
 
-  it('runs acceptance 8: after a restart in the step, the run fails with non_retryable, and the tool is not called again', async () => {
+  it('after a restart in the step, the run fails with non_retryable, and the tool is not called again', async () => {
     const h = await start();
     probe.before = () => new Promise(() => {}); // The first execution stops here, as at a crash.
     const id = await submit(h, (ctx) => ctx.step('send', () => ctx.tools.call('probe_note', { note: 'Hello' })));

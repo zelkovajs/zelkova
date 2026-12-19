@@ -166,7 +166,7 @@ describe('service credentials', () => {
     expect(await usedAt()).toBe(h.clock.now().getTime());
   });
 
-  it('acceptance 15: a third credential fails with conflict; a revoked one fails and the other still works', async () => {
+  it('a third credential fails with conflict; a revoked one fails and the other still works', async () => {
     const h = await open();
     const accountId = await serviceAccount(h);
     const one = await h.identity.admin.issueServiceCredential(h.alice, accountId);
@@ -215,7 +215,7 @@ describe('service credentials', () => {
     await expect(h.identity.admin.listServiceCredentials(h.bob, accountId)).rejects.toMatchObject({ code: 'permission_denied' });
   });
 
-  it('acceptance 17: the client secret is in no table and no log entry after the issue', async () => {
+  it('the client secret is in no table and no log entry after the issue', async () => {
     const h = await open();
     const accountId = await serviceAccount(h);
     const sessionsBefore = (await h.pg.query('select id from auth_sessions')).rows;

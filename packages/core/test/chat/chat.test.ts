@@ -46,7 +46,7 @@ function confirmOf(reply: Reply): Extract<Reply, { kind: 'confirm' }> {
 }
 
 describe('the conversation flow', () => {
-  it('acceptance 1: a request becomes a confirm reply with the input as lines, and no run starts', async () => {
+  it('a request becomes a confirm reply with the input as lines, and no run starts', async () => {
     const h = await open();
     const { caller, thread } = await slackAlice(h);
     script.replies.push(NOVEMBER_KR);
@@ -68,7 +68,7 @@ describe('the conversation flow', () => {
     expect(Buffer.from(row.messages_enc).toString('utf8')).not.toContain('November');
   }, TIMEOUT_MS);
 
-  it('acceptance 4: a correction returns the session to collecting, and a new proposal follows', async () => {
+  it('a correction returns the session to collecting, and a new proposal follows', async () => {
     const h = await open();
     const { caller, thread } = await slackAlice(h);
     script.replies.push(NOVEMBER_KR, say({ action: 'propose', workflow: 'monthly-sales-report', input: { month: '2026-11', region: 'us' } }));
@@ -84,7 +84,7 @@ describe('the conversation flow', () => {
     expect(await rows(h, 'select id from runs')).toEqual([]);
   }, TIMEOUT_MS);
 
-  it('acceptance 5 and 7: a proposal of a workflow that the person may not start is never shown', async () => {
+  it('a proposal of a workflow that the person may not start is never shown', async () => {
     const h = await open();
     const { caller, thread } = await slackAlice(h);
     script.replies.push(say({ action: 'propose', workflow: 'payroll', input: {} }));
@@ -133,7 +133,7 @@ describe('the conversation flow', () => {
     expect(found).toEqual([]);
   });
 
-  it('acceptance 6: after six turns without a proposal, the reply lists the startable workflows and the session closes', async () => {
+  it('after six turns without a proposal, the reply lists the startable workflows and the session closes', async () => {
     const h = await open();
     const { caller, thread } = await slackAlice(h);
     for (let i = 0; i < 6; i += 1) script.replies.push(say({ action: 'ask', question: `Question ${i + 1}?` }));
@@ -169,7 +169,7 @@ describe('the conversation flow', () => {
     expect(line).toMatchObject({ level: 'warn', accountId: bob.accountId, errorCode: 'permission_denied' });
   }, TIMEOUT_MS);
 
-  it('acceptance 13: Alice gets a message that points to the console when her chat model budget is spent, and no model call', async () => {
+  it('Alice gets a message that points to the console when her chat model budget is spent, and no model call', async () => {
     const h = await open();
     // Alice is the owner, so she holds zelkova:models. A limit of 0 is spent before the first call.
     await h.modules.access.scope(() => h.modules.llm!.admin.setBudget(h.alice, { scope: 'account', target: h.alice.accountId, limitUsd: 0 }));
@@ -208,7 +208,7 @@ describe('the conversation flow', () => {
 });
 
 describe('the confirm flow', () => {
-  it('acceptance 2: "yes" starts one run with the trigger chat and the thread, and deletes the session', async () => {
+  it('"yes" starts one run with the trigger chat and the thread, and deletes the session', async () => {
     const h = await open();
     const { caller, thread } = await slackAlice(h);
     script.replies.push(NOVEMBER_KR);
@@ -227,7 +227,7 @@ describe('the confirm flow', () => {
     expect(script.requests).toHaveLength(1);
   }, TIMEOUT_MS);
 
-  it('acceptance 3: two presses of Start give one run', async () => {
+  it('two presses of Start give one run', async () => {
     const h = await open();
     const { caller, thread } = await slackAlice(h);
     script.replies.push(NOVEMBER_KR);
@@ -364,7 +364,7 @@ describe('the chat endpoint', () => {
     expect((await send('t1', { kind: 'shout', text: 'hi' })).statusCode).toBe(400);
   }, TIMEOUT_MS);
 
-  it('entry points acceptance 7 and chat acceptance 12: an unlinked Slack user gets a link, then the code links them, with no model call', async () => {
+  it('an unlinked Slack user gets a link, then the code links them, with no model call', async () => {
     const h = await open();
     const post = (text: string) =>
       h.modules.server.fastify.inject({

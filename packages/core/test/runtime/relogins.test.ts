@@ -129,7 +129,7 @@ const engines: Array<[string, () => HarnessOptions]> = [
 ];
 
 describe.each(engines)('a re-login wait on %s', (_engine, options) => {
-  it('acceptance 28 and 29: the run waits for the owner, and continues with attempt 2 after the login, with no retry used', async () => {
+  it('the run waits for the owner, and continues with attempt 2 after the login, with no retry used', async () => {
     const h = await start(options());
     visit = (n) => (n === 1 ? rejected(3) : null);
     script = (ctx) => visitStep(ctx, 1);
@@ -160,7 +160,7 @@ describe.each(engines)('a re-login wait on %s', (_engine, options) => {
     expect(answered.rows).toEqual([{ status: 'answered', answered_by: h.bob }]);
   });
 
-  it('acceptance 31: three runs that wait on portal all continue after one login', async () => {
+  it('three runs that wait on portal all continue after one login', async () => {
     const h = await start(options());
     visit = (n) => (n === 1 ? rejected() : null);
     script = (ctx) => visitStep(ctx);
@@ -173,7 +173,7 @@ describe.each(engines)('a re-login wait on %s', (_engine, options) => {
 });
 
 describe('a re-login wait', () => {
-  it('acceptance 30: a form answer through runs.answer gets invalid_input with login_required, and the wait stays open', async () => {
+  it('a form answer through runs.answer gets invalid_input with login_required, and the wait stays open', async () => {
     const h = await start();
     visit = (n) => (n === 1 ? rejected() : null);
     script = (ctx) => visitStep(ctx);
@@ -192,7 +192,7 @@ describe('a re-login wait', () => {
     expect(rows).toEqual([{ status: 'open' }]);
   });
 
-  it('acceptance 32: a source_unavailable error with no credential_rejected, or with no connection, uses the retries of the step', async () => {
+  it('a source_unavailable error with no credential_rejected, or with no connection, uses the retries of the step', async () => {
     const h = await start();
     const errors = [
       new ZelkovaError('source_unavailable', 'The site is down.', { reason: 'connection_failed', connection: 'portal' }),
@@ -207,7 +207,7 @@ describe('a re-login wait', () => {
     expect(asked).toEqual([]);
   });
 
-  it('acceptance 33: a step that started a repeatSafe: false tool opens no wait, and fails with non_retryable', async () => {
+  it('a step that started a repeatSafe: false tool opens no wait, and fails with non_retryable', async () => {
     const h = await start();
     visit = () => rejected();
     script = async (ctx) => {
@@ -231,7 +231,7 @@ describe('a re-login wait', () => {
     expect(asked).toEqual([]);
   });
 
-  it('acceptance 35: a step opens no fourth wait; it then uses its retries and fails', async () => {
+  it('a step opens no fourth wait; it then uses its retries and fails', async () => {
     const h = await start();
     visit = () => rejected();
     script = (ctx) => visitStep(ctx, 2);
@@ -247,7 +247,7 @@ describe('a re-login wait', () => {
     expect((await view(h, sessionCaller(h.alice), id)).error?.code).toBe('source_unavailable');
   });
 
-  it("acceptance 37: a 'retry' result opens no wait and runs the next attempt at once, as a re-login", async () => {
+  it("a 'retry' result opens no wait and runs the next attempt at once, as a re-login", async () => {
     const h = await start({}, () => 'retry');
     visit = (n) => (n === 1 ? rejected(4) : null);
     script = (ctx) => visitStep(ctx, 1);
@@ -285,7 +285,7 @@ describe('a re-login wait', () => {
     expect(await waitNames(h, id)).toEqual([]);
   });
 
-  it('acceptance 36: a wait with the rule of the administrators logs that the connection has no owner', async () => {
+  it('a wait with the rule of the administrators logs that the connection has no owner', async () => {
     const h = await start({}, () => ({ permission: 'zelkova:adapters', humanOnly: true }));
     visit = (n) => (n === 1 ? rejected() : null);
     script = (ctx) => visitStep(ctx);
@@ -307,7 +307,7 @@ describe('a re-login wait', () => {
     expect((await view(h, sessionCaller(h.alice), id)).error).toMatchObject({ code: 'timeout', step: 'relogin:portal:1' });
   });
 
-  it("acceptance 38: ctx.waitForInput refuses a wait name that starts with 'relogin:'", async () => {
+  it("ctx.waitForInput refuses a wait name that starts with 'relogin:'", async () => {
     const h = await start();
     script = (ctx) => ctx.waitForInput({ name: 'relogin:x', question: 'Log in?', schema: z.object({}) });
     const id = await submit(h);

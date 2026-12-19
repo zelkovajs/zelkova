@@ -351,7 +351,7 @@ describe('the operation proxy', () => {
     });
   });
 
-  it('access acceptance 15: a method that is not an operation cannot use its data client, and no adapter is touched', async () => {
+  it('a method that is not an operation cannot use its data client, and no adapter is touched', async () => {
     @DataContext('notes')
     class Notes {
       constructor(@DataSource('crm-db') private readonly db: DataAdapterClient) {}

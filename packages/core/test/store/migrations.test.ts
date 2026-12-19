@@ -56,7 +56,7 @@ describe('migrations', () => {
     expect(again.applied).toEqual([]);
   });
 
-  it('acceptance 1: an instance exits and names the migration that the database lacks', async () => {
+  it('an instance exits and names the migration that the database lacks', async () => {
     await migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first] }] });
 
     const newer = { ...harness.options, contributions: [{ module: 'demo', migrations: [first, second] }] };
@@ -68,12 +68,12 @@ describe('migrations', () => {
     expect((failure as ZelkovaError).details).toMatchObject({ missing: ['202611260300_demo_second'] });
   });
 
-  it('acceptance 1: an instance on an empty database names each missing migration', async () => {
+  it('an instance on an empty database names each missing migration', async () => {
     const failure = await openSystemStore(harness.options).catch((error: unknown) => error);
     expect((failure as ZelkovaError).details).toMatchObject({ missing: ['202611260000_store_init', SECRET_REFS, LOST_KEYS] });
   });
 
-  it('acceptance 2: an older instance starts on a database with a migration from a newer version', async () => {
+  it('an older instance starts on a database with a migration from a newer version', async () => {
     await migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first, second] }] });
 
     const older = await openSystemStore({ ...harness.options, contributions: [{ module: 'demo', migrations: [first] }] });
@@ -84,7 +84,7 @@ describe('migrations', () => {
     }
   });
 
-  it('acceptance 4: an edited applied migration stops migrate before it applies anything', async () => {
+  it('an edited applied migration stops migrate before it applies anything', async () => {
     await migrate({ ...harness.options, contributions: [{ module: 'demo', migrations: [first] }] });
 
     const edited: Migration = { id: first.id, sql: ['create table demo_first (id text primary key, extra text)'] };

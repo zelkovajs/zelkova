@@ -20,7 +20,7 @@ function dueTimes(expr: string, zone: string, from: string, count: number): stri
 describe('nextDue', () => {
   it.each([
     ['0 2 * * *', 'Asia/Seoul', '2027-01-01T00:00:00Z', ['2027-01-01T17:00:00.000Z', '2027-01-02T17:00:00.000Z']],
-    // Acceptance test 7: 02:30 is in the gap, so it fires once at 03:00 CEST.
+    // 02:30 is in the gap of the spring day, so it fires once at 03:00 CEST.
     ['30 2 * * *', 'Europe/Berlin', '2027-03-27T12:00:00Z', ['2027-03-28T01:00:00.000Z', '2027-03-29T00:30:00.000Z']],
     ['30 2 * * *', 'Europe/Berlin', '2027-10-30T12:00:00Z', ['2027-10-31T00:30:00.000Z', '2027-11-01T01:30:00.000Z']],
     // 02:00 and 02:30 fire once, in the first pass. The next due time is 03:00 CET.

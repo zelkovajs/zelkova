@@ -113,7 +113,7 @@ describe('SecretStore', () => {
     }
   });
 
-  it('acceptance 9: the delete of a secret that adapter:crm-db references fails with conflict and names the adapter', async () => {
+  it('the delete of a secret that adapter:crm-db references fails with conflict and names the adapter', async () => {
     harness.secretStore.set('vault/crm', 'postgres://crm');
     await store.secrets.put('connection.crm-db', 'connection', { ref: 'vault/crm' }, admin);
 
@@ -127,7 +127,7 @@ describe('SecretStore', () => {
     expect((await store.secrets.list())[0]?.usedBy).toEqual(['adapter:crm-db']);
   });
 
-  it('acceptance 12: the value appears in no log entry, API response and no column of any table', async () => {
+  it('the value appears in no log entry, API response and no column of any table', async () => {
     const marker = 'MARKER-7f3a9c-secret-value';
     harness.secretStore.set('vault/anthropic', marker);
     await store.secrets.put('model.anthropic', 'model', { ref: 'vault/anthropic' }, admin);
@@ -180,7 +180,7 @@ describe('SecretStore', () => {
     expect(await readFakeLogs(store)).toEqual([]);
   });
 
-  it('acceptance 24: the env store refuses the reference ZELKOVA_MASTER_KEY, and writes no row', async () => {
+  it('the env store refuses the reference ZELKOVA_MASTER_KEY, and writes no row', async () => {
     const envStore = await openSystemStore({
       ...harness.options,
       secretStore: envSecretStore({ ZELKOVA_MASTER_KEY: 'a-master-key', ZELKOVA_SECRET__CRM_DB: 'postgres://crm' }),
@@ -299,7 +299,7 @@ describe('SecretStore', () => {
       expect(await store.secrets.use('model.openai')).toBe('two');
       await settle();
 
-      // Acceptance 8 needs two processes. Here both stores share one fake, so the other store uses the new value at once.
+      // The test of a reload on two instances needs two processes. Here both stores share one fake, so the other store uses the new value at once.
       expect(await other.secrets.use('model.openai')).toBe('two');
       expect(seen).toEqual(['model.openai']);
       // One read for the reload and one for the other store. The store of the reload ignores its own notification.
@@ -346,12 +346,12 @@ describe('the watch of the secrets', () => {
 
   const reads = (): number => harness.secretStore.calls().filter((call) => call === 'read').length;
 
-  it('acceptance 20 and 27: a new revision reads again and tells onChange once; no new revision makes no read', async () => {
+  it('a new revision reads again and tells onChange once; no new revision makes no read', async () => {
     harness.secretStore.set('vault/crm', 'postgres://old');
     const clock = manualClock();
     const store = await openSystemStore({ ...harness.options, clock });
     try {
-      // Acceptance 27: the startup read gives not_found for the missing reference only.
+      // The startup read gives not_found for the missing reference only.
       expect(await store.secrets.use('connection.crm-db')).toBe('postgres://old');
       await expect(store.secrets.use('model.openai')).rejects.toMatchObject({ details: { reason: 'not_found' } });
       expect(reads()).toBe(1);
@@ -377,7 +377,7 @@ describe('the watch of the secrets', () => {
     }
   });
 
-  it('acceptance 21: the old value stays in use while the store is not reachable, and the next check reads every reference', async () => {
+  it('the old value stays in use while the store is not reachable, and the next check reads every reference', async () => {
     harness.secretStore.set('vault/crm', 'postgres://crm');
     const clock = manualClock();
     const store = await openSystemStore({ ...harness.options, clock });
@@ -398,7 +398,7 @@ describe('the watch of the secrets', () => {
     }
   });
 
-  it('acceptance 22: the store starts while the secret store is not reachable, and the health check makes no call', async () => {
+  it('the store starts while the secret store is not reachable, and the health check makes no call', async () => {
     harness.secretStore.reachable = false;
     const store = await openSystemStore(harness.options);
     try {

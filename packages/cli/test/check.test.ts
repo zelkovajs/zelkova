@@ -62,7 +62,7 @@ describe('zelkova check', () => {
     expect(existsSync(join(dir, 'started'))).toBe(false);
   });
 
-  it('acceptance 3: a misspelt permission and a tool listed twice give the code 2 and both problems in one run', async () => {
+  it('a misspelt permission and a tool listed twice give the code 2 and both problems in one run', async () => {
     await entry('BrokenModule');
     expect(await main(['check', '--entry', 'main.js'], context())).toBe(2);
     const message = errors.join('\n');
@@ -72,7 +72,7 @@ describe('zelkova check', () => {
     expect(existsSync(join(dir, 'started'))).toBe(false);
   });
 
-  it('acceptance 11: a workflow without constructor parameter types gives the code 2, the workflow and the settings', async () => {
+  it('a workflow without constructor parameter types gives the code 2, the workflow and the settings', async () => {
     await entry('BundledModule');
     expect(await main(['check', '--entry', 'main.js'], context())).toBe(2);
     const message = errors.join('\n');
@@ -154,7 +154,7 @@ describe('the browser worker settings', () => {
   const WORKER_CONFIG = `export default { server: { publicUrl: 'http://localhost:8080' }, browser: { workerUrl: 'ws://browser-worker:3000/' } };\n`;
   const BOOTSTRAP = { ZELKOVA_DATABASE_URL: 'postgres://zelkova:pw@127.0.0.1:1/zelkova', ZELKOVA_MASTER_KEY: KEY };
 
-  it('acceptance 25: zelkova start exits with the code 2 for a browser adapter without browser.workerUrl, and names the setting', async () => {
+  it('zelkova start exits with the code 2 for a browser adapter without browser.workerUrl, and names the setting', async () => {
     // The entry gives the project directory and the environment, as an instance reads them.
     await writeFile(
       join(dir, 'main.js'),

@@ -173,7 +173,7 @@ describe('access management on the system store', () => {
     expect(error.details).toMatchObject({ usedBy: ['adapter:crm-db'] });
   });
 
-  it('acceptance 17: an adapter with no credential value opens after the value appears and a reload, with no restart', async () => {
+  it('an adapter with no credential value opens after the value appears and a reload, with no restart', async () => {
     const h = await newHarness({ crmValue: null });
     await h.pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'sales-analyst', $1)`, [h.owner]);
     const alice = { accountId: h.owner, accountKind: 'person', via: { kind: 'session' } } as const;

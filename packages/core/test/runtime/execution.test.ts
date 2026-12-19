@@ -107,7 +107,7 @@ async function stepEntries(h: Harness, id: RunId) {
 }
 
 describe('steps and retries', () => {
-  it('acceptance 6: runs three attempts with backoff for a step that fails with source_unavailable twice, and the run succeeds', async () => {
+  it('runs three attempts with backoff for a step that fails with source_unavailable twice, and the run succeeds', async () => {
     const clock = manualClock();
     const retried: string[] = [];
     const finished: string[] = [];
@@ -166,7 +166,7 @@ describe('steps and retries', () => {
     expect([gaps[0], gaps[1], gaps[3]]).toEqual([8_000, 12_000, 7_000]);
   });
 
-  it('acceptance 7: fails the run at once with permission_denied and the name of the step', async () => {
+  it('fails the run at once with permission_denied and the name of the step', async () => {
     const h = await start();
     let calls = 0;
     script = async (_input, ctx) =>
@@ -335,7 +335,7 @@ describe('steps and retries', () => {
 });
 
 describe('the wrapper', () => {
-  it('acceptance 8 of the core contracts: wraps a TypeError as internal, does not retry, and omits the message', async () => {
+  it('wraps a TypeError as internal, does not retry, and omits the message', async () => {
     const h = await start();
     let calls = 0;
     script = async (_input, ctx) =>
@@ -368,7 +368,7 @@ describe('the wrapper', () => {
     expect((await view(h, id)).error).toEqual({ code: 'internal', step: null, message: INTERNAL_MESSAGE });
   });
 
-  it('acceptance 24: the engine holds the run ID and ciphertext only, and a replay decrypts the saved results', async () => {
+  it('the engine holds the run ID and ciphertext only, and a replay decrypts the saved results', async () => {
     const h = await start();
     const marker = 'MARKER-24-c0ffee';
     const calls = { first: 0, second: 0 };
@@ -432,7 +432,7 @@ describe('the wrapper', () => {
     expect(calls).toBe(1);
   });
 
-  it('acceptance 9 of the core contracts: the marker of the input appears only in columns that end in _enc', async () => {
+  it('the marker of the input appears only in columns that end in _enc', async () => {
     const h = await start();
     const marker = 'MARKER-9-5eed';
     script = async (input, ctx) => {
@@ -535,7 +535,7 @@ describe('the run timeout', () => {
 });
 
 describe('the instance limit', () => {
-  it('acceptance 27: with runtime.maxRunning: 2, at most two of three runs of three workflows are running at once', async () => {
+  it('with runtime.maxRunning: 2, at most two of three runs of three workflows are running at once', async () => {
     const h = await start({ settings: { maxRunning: 2 } });
     const releases: Array<() => void> = [];
     let inside = 0;

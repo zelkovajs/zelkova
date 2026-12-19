@@ -162,5 +162,5 @@ The kit puts the chat client code and the adapter contracts in one place, withou
 - The class and the outbox loop: `packages/adapter-kit/src/adapter.ts`.
 - The action tokens: `packages/adapter-kit/src/tokens.ts`.
 - The fake: `packages/adapter-kit/src/testing.ts`.
-- The acceptance tests 1 to 8: `packages/adapter-kit/test/adapter.test.ts`.
+- The tests of the chat adapter, the outbox loop and the notices: `packages/adapter-kit/test/adapter.test.ts`.
 - The sample of the guide: `packages/adapter-kit/test/example-adapter.ts`.

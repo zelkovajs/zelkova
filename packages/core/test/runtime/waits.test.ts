@@ -120,7 +120,7 @@ async function waitingAt(h: Harness, id: RunId): Promise<WaitId> {
 }
 
 describe('ctx.waitForInput', () => {
-  it('acceptance 28: a waiting run has a PENDING engine workflow, the status waiting, and a place in its queue', async () => {
+  it('a waiting run has a PENDING engine workflow, the status waiting, and a place in its queue', async () => {
     const h = await start();
     script = async (_input, ctx) => ctx.waitForInput({ question: 'Send it?', schema: z.boolean() });
     const before = Date.now();
@@ -164,7 +164,7 @@ describe('ctx.waitForInput', () => {
     ]);
   });
 
-  it('acceptance 29: two finished steps do not run again, and the run continues after the wait', async () => {
+  it('two finished steps do not run again, and the run continues after the wait', async () => {
     const h = await start();
     const calls = { one: 0, two: 0, after: 0 };
     script = async (_input, ctx) => {
@@ -201,7 +201,7 @@ describe('ctx.waitForInput', () => {
     expect(before).toBe(1);
   });
 
-  it('acceptance 15: a wait inside a step fails the step with internal', async () => {
+  it('a wait inside a step fails the step with internal', async () => {
     const h = await start();
     script = async (_input, ctx) =>
       ctx.step('inner', async () => ctx.waitForInput({ question: 'Inside?', schema: z.boolean() }), { retry: { attempts: 1 } });
@@ -263,7 +263,7 @@ describe('ctx.waitForInput', () => {
     expect((await view(h, sessionCaller(h.alice), id)).error).toMatchObject({ code: 'invalid_input', step: 'code' });
   });
 
-  it('acceptance 13: the time of a wait does not count toward the run timeout', async () => {
+  it('the time of a wait does not count toward the run timeout', async () => {
     const clock: ManualClock = manualClock();
     const h = await start({ clock });
     let phase = '';
@@ -302,7 +302,7 @@ describe('ctx.waitForInput', () => {
     expect(Number(row!.active_ms)).toBeLessThan(2 * 60 * 60_000);
   });
 
-  it('acceptance 24: the engine and the plain columns of run_waits hold no question and no answer', async () => {
+  it('the engine and the plain columns of run_waits hold no question and no answer', async () => {
     const h = await start();
     const marker = 'MARKER-24-wait';
     script = async (input, ctx) => {
@@ -329,7 +329,7 @@ describe('ctx.waitForInput', () => {
 });
 
 describe('runs.answer', () => {
-  it('acceptance 9: refuses the starter, wakes the run for an approver, and the run keeps the starter permissions', async () => {
+  it('refuses the starter, wakes the run for an approver, and the run keeps the starter permissions', async () => {
     const h = await start();
     script = async (_input, ctx) => {
       const value = await ctx.waitForInput({ question: 'Approve the report?', schema: z.boolean(), from: APPROVERS });
@@ -347,7 +347,7 @@ describe('runs.answer', () => {
     expect(rows).toEqual([{ answered_by: h.bob }]);
   });
 
-  it('acceptance 10: of two answers at once, one is accepted and the other gets conflict', async () => {
+  it('of two answers at once, one is accepted and the other gets conflict', async () => {
     const h = await start();
     script = async (_input, ctx) => ctx.waitForInput({ question: 'Pick one.', schema: z.string() });
     const id = await submit(h);
@@ -410,7 +410,7 @@ describe('runs.answer', () => {
 });
 
 describe('reads of a waiting run', () => {
-  it('acceptance 20: an approver sees the question, but not the result or the error message', async () => {
+  it('an approver sees the question, but not the result or the error message', async () => {
     const h = await start();
     script = async (_input, ctx) => {
       await ctx.step('draft', async () => 'draft');
@@ -460,7 +460,7 @@ describe('reads of a waiting run', () => {
 });
 
 describe('the place of a waiting run', () => {
-  it('acceptance 25: with concurrency: 1, a second run stays queued until the waiting run finishes', async () => {
+  it('with concurrency: 1, a second run stays queued until the waiting run finishes', async () => {
     const h = await start();
     script = async (input, ctx) => (input.marker === 'first' ? ctx.waitForInput({ question: 'Done?', schema: z.boolean() }) : 'second');
     const first = await submit(h, 'asking-single', { marker: 'first' });
@@ -474,7 +474,7 @@ describe('the place of a waiting run', () => {
     expect(await status(h, first)).toBe('succeeded');
   });
 
-  it('acceptance 26: with runtime.maxRunning: 2, two waiting runs hold both places of the instance', async () => {
+  it('with runtime.maxRunning: 2, two waiting runs hold both places of the instance', async () => {
     const h = await start({ settings: { maxRunning: 2 } });
     script = async (input, ctx) => (input.marker === 'wait' ? ctx.waitForInput({ question: 'Done?', schema: z.boolean() }) : 'ran');
     const waiting = [await submit(h, 'asking', { marker: 'wait' }), await submit(h, 'asking', { marker: 'wait' })];

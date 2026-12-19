@@ -111,7 +111,7 @@ const waitThenFinish: Script = async (_input, ctx) => {
 };
 
 describe('the upgrade hook of the runtime', () => {
-  it('acceptance 16: cancels the unfinished runs of version 1 with the reason upgrade, and keeps the runs of a kept version', async () => {
+  it('cancels the unfinished runs of version 1 with the reason upgrade, and keeps the runs of a kept version', async () => {
     const h = await start();
     script = waitThenFinish;
     const old = await submit(h, 'changed');

@@ -130,7 +130,7 @@ function longStep(ctx: WorkflowContext, log: string[], reasons: unknown[]): Prom
 }
 
 describe('runs.cancel', () => {
-  it('acceptance 14: the step signal aborts, no later step starts, and the run is cancelled', async () => {
+  it('the step signal aborts, no later step starts, and the run is cancelled', async () => {
     const h = await start();
     const log: string[] = [];
     const reasons: unknown[] = [];
@@ -162,7 +162,7 @@ describe('runs.cancel', () => {
     expect(rows[0]!.purge_after).not.toBeNull();
   });
 
-  it('acceptance 31: a waiting run stays cancelled after a late message, and no step runs', async () => {
+  it('a waiting run stays cancelled after a late message, and no step runs', async () => {
     const h = await start();
     const log: string[] = [];
     script = async (_input, ctx) => {
@@ -291,7 +291,7 @@ describe('runs.cancel', () => {
 });
 
 describe('the cancel of the runs of a suspended account', () => {
-  it('acceptance 21: queued, waiting and running runs all end cancelled with the reason account-suspended', async () => {
+  it('queued, waiting and running runs all end cancelled with the reason account-suspended', async () => {
     const h = await start();
     const log: string[] = [];
     const reasons: unknown[] = [];

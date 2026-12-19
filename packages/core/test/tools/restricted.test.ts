@@ -117,7 +117,7 @@ async function failure(fn: () => Promise<unknown>): Promise<{ code: string; mess
 const ask = (llm: LlmClient, name: string, model: string) => llm.generate(name, { model, instructions: 'Summarize.', input: 'Acme' });
 
 describe('a restricted data context', () => {
-  it('Tools acceptance 12 and LLM acceptance 3: the restriction commits before the operation returns, and default is refused', async () => {
+  it('the restriction commits before the operation returns, and default is refused', async () => {
     const t = await testing();
     script = async (ctx, llm) => {
       await ctx.step('lookup', () => ctx.tools.call('lookup_and_see', {}));
@@ -181,7 +181,7 @@ describe('a restricted data context', () => {
     expect(run.restrictedContexts).toBeNull();
   });
 
-  it('Tools acceptance 13: a run that touches contexts approving private and eu, and eu, may use only eu', async () => {
+  it('a run that touches contexts approving private and eu, and eu, may use only eu', async () => {
     const t = await testing();
     script = async (ctx) => {
       await ctx.step('wide', () => ctx.tools.call('read_wide', {}));
@@ -227,7 +227,7 @@ describe('a restricted data context', () => {
     ]);
   });
 
-  it('Tools acceptance 19: the restriction stays when the step fails after the operation', async () => {
+  it('the restriction stays when the step fails after the operation', async () => {
     const t = await testing();
     script = async (ctx) => {
       await ctx.step(
@@ -286,7 +286,7 @@ describe('restrictedError', () => {
 });
 
 describe('a restricted context in the tool loop', () => {
-  it('LLM acceptance 4: the first tool call reads crm, and the second turn on default is refused', async () => {
+  it('the first tool call reads crm, and the second turn on default is refused', async () => {
     const t = await testing({ default: scriptedLlm([{ toolCalls: [{ name: 'lookup_customer', input: { email: 'acme@example.com' } }] }, { text: 'Never.' }]) });
     script = async (_ctx, llm) =>
       failure(() => llm.generate('bill', { model: 'default', instructions: 'Find the customer.', input: 'acme@example.com', tools: ['lookup_customer'] }));

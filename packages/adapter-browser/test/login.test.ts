@@ -351,7 +351,7 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
     return { exit, text, prompts, browser: browser as Browser | null };
   }
 
-  it('acceptance 26: a scripted login sends the session, the status is active, and the admin entry names the creator of the code', async () => {
+  it('a scripted login sends the session, the status is active, and the admin entry names the creator of the code', async () => {
     expect(await status()).toBe('needs-login');
     const code = await newCode();
     const result = await run(code, async (page) => {
@@ -377,7 +377,7 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
     expect(all).not.toContain(site.lastCookie!);
   });
 
-  it('acceptance 27: a session that fails the check is invalid_input, and the stored session and the status stay', async () => {
+  it('a session that fails the check is invalid_input, and the stored session and the status stay', async () => {
     const before = await modules().browser.sessions.read('portal');
     expect(await status()).toBe('active');
     const code = await newCode();

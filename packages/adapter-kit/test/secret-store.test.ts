@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeSecretStore } from '@zelkovajs/adapter-kit/testing';
 
 describe('fakeSecretStore', () => {
-  it('acceptance 9: reads each reference, changes the revision at set, and fails each call while it is not reachable', async () => {
+  it('reads each reference, changes the revision at set, and fails each call while it is not reachable', async () => {
     const store = fakeSecretStore({ a: '1' });
     expect(store.status().state).toBe('unknown');
     const first = await store.revision();

@@ -118,7 +118,7 @@ describe('the routes of /v1/browser-connections', () => {
     expect((await call('GET', '/v1/browser-connections/nothing', { cookie: h.alice.cookie })).statusCode).toBe(404);
   });
 
-  it('acceptance 8: a member who is not the owner gets 403 on PUT .../session', async () => {
+  it('a member who is not the owner gets 403 on PUT .../session', async () => {
     const response = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied' } });
@@ -129,7 +129,7 @@ describe('the routes of /v1/browser-connections', () => {
     expect(saved.json()).toMatchObject({ status: 'active', session: { updatedBy: h.bob.id } });
   });
 
-  it('acceptance 9: an upload code works once, for one connection, for 10 minutes, and the table holds only its hash', async () => {
+  it('an upload code works once, for one connection, for 10 minutes, and the table holds only its hash', async () => {
     await setOwner(h.bob.id);
     const create = async (name: string): Promise<string> => {
       const response = await call('POST', `/v1/browser-connections/${name}/upload-codes`, { cookie: h.alice.cookie });
@@ -200,7 +200,7 @@ describe('the routes of /v1/browser-connections', () => {
     expect(entries).toContain(false);
   });
 
-  it('acceptance 9: a code of a creator that lost the right gets 401', async () => {
+  it('a code of a creator that lost the right gets 401', async () => {
     await setOwner(h.bob.id);
     const response = await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie });
     const { code } = response.json() as { code: string };
@@ -208,7 +208,7 @@ describe('the routes of /v1/browser-connections', () => {
     expect((await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') })).statusCode).toBe(401);
   });
 
-  it('acceptance 26: an upload with a code runs the session check under a check lease, and the admin entry names the creator of the code', async () => {
+  it('an upload with a code runs the session check under a check lease, and the admin entry names the creator of the code', async () => {
     await setOwner(h.bob.id);
     const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
     const leases: unknown[] = [];
@@ -227,7 +227,7 @@ describe('the routes of /v1/browser-connections', () => {
     expect(entry).toMatchObject({ kind: 'admin', accountId: h.bob.id, meta: { target: 'portal', via: 'cli' } });
   });
 
-  it('acceptance 27: a session that fails the check is invalid_input, the stored session and the status stay, and the code is used', async () => {
+  it('a session that fails the check is invalid_input, the stored session and the status stay, and the code is used', async () => {
     await setOwner(h.bob.id);
     await browser.connections.upload(session(h.bob.id), 'portal', sessionWith('stored'));
     const before = await browser.sessions.read('portal');
@@ -294,7 +294,7 @@ describe('the routes of /v1/browser-connections', () => {
     expect(checks).toBe(1);
   });
 
-  it('acceptance 11: PATCH with origins is invalid_input, and the origins do not change', async () => {
+  it('PATCH with origins is invalid_input, and the origins do not change', async () => {
     const response = await call('PATCH', '/v1/browser-connections/portal', { cookie: h.alice.cookie, body: { origins: ['https://evil.test'] } });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
@@ -302,7 +302,7 @@ describe('the routes of /v1/browser-connections', () => {
     expect(rows).toEqual([{ origins: ['https://portal.example.test'] }]);
   });
 
-  it('acceptance 13: a service account as the owner is invalid_input, and the owner does not change', async () => {
+  it('a service account as the owner is invalid_input, and the owner does not change', async () => {
     const response = await call('PATCH', '/v1/browser-connections/portal', { cookie: h.alice.cookie, body: { owner: service } });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { field: 'owner' } } });
@@ -343,7 +343,7 @@ describe('the routes of /v1/browser-connections', () => {
 });
 
 describe('the session at rest and the port', () => {
-  it('acceptance 2: the raw row holds no cookie value, and session_enc decrypts only with its own EncContext', async () => {
+  it('the raw row holds no cookie value, and session_enc decrypts only with its own EncContext', async () => {
     await browser.connections.upload(session(h.alice.id), 'portal', sessionWith(MARKER));
     const { rows } = await h.pg.query<Record<string, unknown>>('select * from browser_connections where name = $1', ['portal']);
     const raw = rows[0]!;
@@ -374,7 +374,7 @@ describe('the session at rest and the port', () => {
     expect(read.state?.origins.map((entry) => entry.origin)).toEqual(['https://portal.example.test']);
   });
 
-  it('acceptance 3: of two writes with version 4, the first one wins with version 5, and the second one gets conflict', async () => {
+  it('of two writes with version 4, the first one wins with version 5, and the second one gets conflict', async () => {
     await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('start'));
     await h.pg.query(`update browser_connections set session_version = 4 where name = 'portal'`);
     expect(await browser.sessions.write('portal', sessionWith('first'), 4)).toEqual({ version: 5 });
@@ -397,7 +397,7 @@ describe('the session at rest and the port', () => {
     expect(await status()).toEqual({ status: 'expired' });
     await browser.sessions.markActive('portal', 1);
     expect(await status()).toEqual({ status: 'active' });
-    // Acceptance 23 of #410: after a log out, markActive leaves needs-login.
+    // After a log out (#410), markActive leaves needs-login.
     await browser.sessions.markExpired('portal', 1);
     await browser.connections.logOut(session(h.alice.id), 'portal');
     await browser.sessions.markActive('portal', 1);
@@ -426,7 +426,7 @@ describe('the session at rest and the port', () => {
     await expect(browser.sessions.lease('portal', new AbortController().signal)).rejects.toMatchObject({ code: 'internal' });
   });
 
-  it('acceptance 10: no reply, admin entry or output line holds the session', async () => {
+  it('no reply, admin entry or output line holds the session', async () => {
     await setOwner(h.bob.id);
     const replies: string[] = [];
     const save = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith(MARKER) });
@@ -462,7 +462,7 @@ describe('the context leases', () => {
   };
   const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  it('acceptance 4: with maxContexts 1, a second lease waits for the release; without one, it fails after queueTimeout', async () => {
+  it('with maxContexts 1, a second lease waits for the release; without one, it fails after queueTimeout', async () => {
     // The test clock jumps, and the holder renews its lease on the timers of Node.js. So the
     // queue timeout is shorter than the lease TTL, and the jump does not end the live lease.
     await startBrowser({ queueTimeout: '30s', leaseTtl: '60s' });
@@ -484,7 +484,7 @@ describe('the context leases', () => {
     expect((await h.pg.query('select id from browser_leases')).rows).toEqual([]);
   });
 
-  it('acceptance 5: after browser.leaseTtl, the lease of an instance that stopped ends', async () => {
+  it('after browser.leaseTtl, the lease of an instance that stopped ends', async () => {
     await h.pg.query(
       `insert into browser_leases (id, connection, purpose, instance_id, expires_at) values ($1, 'portal', 'operation', 'stopped', $2)`,
       [ids('blz'), new Date(clock.now().getTime() + 60_000)],
@@ -499,8 +499,8 @@ describe('the context leases', () => {
     await lease.release();
   });
 
-  it('acceptance 6: while a login view is open, a lease waits past queueTimeout and then reads the new session', async () => {
-    // The lease TTL is longer than the jump of the test clock, as in acceptance 4.
+  it('while a login view is open, a lease waits past queueTimeout and then reads the new session', async () => {
+    // The lease TTL is longer than the jump of the test clock, so the lease does not expire.
     await startBrowser({ queueTimeout: '2m', leaseTtl: '5m', loginViewTimeout: '10m' });
     const view = await browser.acquire('portal', 'login-view', signal(), { accountId: h.alice.id });
     await expect(browser.acquire('portal', 'login-view', signal(), { accountId: h.bob.id })).rejects.toMatchObject({
@@ -555,7 +555,7 @@ describe('the context leases', () => {
     const rule = (name: string, version: number | null) => h.store.transaction((tx) => source!(name, version, tx));
 
     expect(await rule('not-declared', 0)).toBeNull();
-    // Acceptance 36: a connection with no owner sends its wait to the administrators.
+    // A connection with no owner sends its wait to the administrators.
     expect(await rule('portal', 0)).toEqual({ permission: 'zelkova:adapters', humanOnly: true });
     await h.pg.query(`update browser_connections set owner_id = $1 where name = 'portal'`, [carol]);
     expect(await rule('portal', 0)).toEqual({ account: carol, humanOnly: true });
@@ -567,7 +567,7 @@ describe('the context leases', () => {
     } finally {
       await h.pg.query(`update accounts set status = 'active' where id = $1`, [carol]);
     }
-    // Acceptance 37: a person saved version 1 after the check failed at version 0.
+    // A person saved version 1 after the check failed at version 0.
     await browser.connections.upload(session(h.alice.id), 'portal', sessionWith('x'));
     expect(await rule('portal', 0)).toBe('retry');
     expect(await rule('portal', 1)).toEqual({ account: carol, humanOnly: true });

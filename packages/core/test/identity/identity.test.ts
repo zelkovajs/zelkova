@@ -50,7 +50,7 @@ async function signIn(h: IdentityHarness, password: string, email = 'alice@examp
 }
 
 describe('identity acceptance tests', () => {
-  it('acceptance 1: an invited person accepts with a password, is active, has a session, and the URL then returns not_found', async () => {
+  it('an invited person accepts with a password, is active, has a session, and the URL then returns not_found', async () => {
     const h = await open();
     const { account, inviteUrl } = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
     expect(account.status).toBe('invited');
@@ -76,7 +76,7 @@ describe('identity acceptance tests', () => {
     expect(acceptAgain.status).toBe(404);
   });
 
-  it('acceptance 2: the sign-up endpoint is refused and no auth_users row exists', async () => {
+  it('the sign-up endpoint is refused and no auth_users row exists', async () => {
     const h = await open();
     const response = await send(h.identity, 'POST', '/auth/sign-up/email', {
       body: { email: 'mallory@example.com', password: 'a very long password', name: 'Mallory' },
@@ -109,7 +109,7 @@ describe('identity acceptance tests', () => {
     expect(await rows(h, 'select id from auth_users')).toEqual([]);
   });
 
-  it('acceptance 17: an invitation token appears in no table, log entry or API response after it is first returned', async () => {
+  it('an invitation token appears in no table, log entry or API response after it is first returned', async () => {
     const h = await open();
     const { account, inviteUrl } = await h.identity.createOwner({ email: 'alice@example.com', displayName: 'Alice' });
     const token = tokenOf(inviteUrl);

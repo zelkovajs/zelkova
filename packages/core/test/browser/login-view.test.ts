@@ -181,7 +181,7 @@ async function liveLeases(): Promise<number> {
 }
 
 describe('the login view WebSocket', () => {
-  it('acceptance 51: a member who is not the owner, and a page on a different origin, get 403', async () => {
+  it('a member who is not the owner, and a page on a different origin, get 403', async () => {
     expect(await refused(h.bob.cookie, PUBLIC_URL)).toBe('Unexpected server response: 403');
     await setOwner(h.bob.id);
     expect(await refused(h.bob.cookie, 'https://evil.example')).toBe('Unexpected server response: 403');
@@ -229,7 +229,7 @@ describe('the login view WebSocket', () => {
     await client.closed;
   });
 
-  it('acceptance 52: a second person gets busy; after the cancel, nothing is saved and no context stays open', async () => {
+  it('a second person gets busy; after the cancel, nothing is saved and no context stays open', async () => {
     await setOwner(h.bob.id);
     const first = await open(h.bob.cookie);
     await expect.poll(() => first.messages[0]?.type).toBe('ready');
@@ -471,7 +471,7 @@ describe('the login view WebSocket', () => {
     expect(await liveLeases()).toBe(0);
   });
 
-  it('acceptance 53: no log entry, output line or reply holds a frame, a key or the session', async () => {
+  it('no log entry, output line or reply holds a frame, a key or the session', async () => {
     await setOwner(h.bob.id);
     const client = await open(h.bob.cookie);
     await expect.poll(() => client.messages[0]?.type).toBe('ready');

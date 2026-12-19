@@ -84,7 +84,7 @@ async function adminEntries(h: IdentityHarness, actor: AccountId): Promise<Recor
 }
 
 describe('identity admin: acceptance tests', () => {
-  it('acceptance 1: a person that invite made accepts with a password, is active, has a session, and the URL then returns not_found', async () => {
+  it('a person that invite made accepts with a password, is active, has a session, and the URL then returns not_found', async () => {
     const h = await open();
     const { account, inviteUrl } = await h.identity.admin.invite(h.alice, { email: 'Bob@Example.com ', displayName: 'Bob' });
     expect(account).toMatchObject({ kind: 'person', email: 'bob@example.com', status: 'invited', systemRole: 'member' });
@@ -96,7 +96,7 @@ describe('identity admin: acceptance tests', () => {
     expect((await send(h.identity, 'GET', `/auth/invite/${tokenOf(inviteUrl)}`)).status).toBe(404);
   });
 
-  it('acceptance 5: a suspension ends the session of the account, and a new session works after reactivate', async () => {
+  it('a suspension ends the session of the account, and a new session works after reactivate', async () => {
     const h = await open();
     const { caller: bob, cookie } = await activePerson(h, 'bob');
     const events: AccountId[] = [];
@@ -121,7 +121,7 @@ describe('identity admin: acceptance tests', () => {
     expect(await h.identity.authenticate.session(new Headers({ cookie: cookiesOf(again) }))).toEqual(bob);
   });
 
-  it('acceptance 17: a token of invite or reissueInvite appears in no table, log entry or API response', async () => {
+  it('a token of invite or reissueInvite appears in no table, log entry or API response', async () => {
     const h = await open();
     const invited = await h.identity.admin.invite(h.alice, { email: 'bob@example.com', displayName: 'Bob', appRoles: ['analyst'] });
     const reissued = await h.identity.admin.reissueInvite(h.alice, invited.account.id);
@@ -394,7 +394,7 @@ describe('identity admin: the admin log', () => {
 });
 
 describe('identity admin: system roles', () => {
-  it('acceptance 13: refuses to demote the last active owner with conflict, and demotes her when a second owner exists', async () => {
+  it('refuses to demote the last active owner with conflict, and demotes her when a second owner exists', async () => {
     const h = await open();
     await expect(h.identity.admin.setSystemRole(h.alice, h.alice.accountId, 'admin')).rejects.toMatchObject({
       code: 'conflict',
@@ -407,7 +407,7 @@ describe('identity admin: system roles', () => {
     expect((await h.identity.accounts.get(carol.accountId)).systemRole).toBe('member');
   });
 
-  it('acceptance 14: refuses an administrator who is not an owner with permission_denied', async () => {
+  it('refuses an administrator who is not an owner with permission_denied', async () => {
     const h = await open();
     const { caller: dave } = await activePerson(h, 'dave', 'admin');
     const { caller: bob } = await activePerson(h, 'bob');

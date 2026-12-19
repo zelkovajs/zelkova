@@ -48,7 +48,7 @@ describe('Logger', () => {
     harness = undefined;
   });
 
-  it('acceptance 1: an admin change whose transaction rolls back leaves neither the change nor its admin entry', async () => {
+  it('an admin change whose transaction rolls back leaves neither the change nor its admin entry', async () => {
     harness = await newLoggerHarness();
     const { store, logger } = harness;
     // The admin entry goes in, and a later statement of the same transaction fails.
@@ -68,7 +68,7 @@ describe('Logger', () => {
     expect(entryLines(harness.lines)).toEqual([]);
   });
 
-  it('acceptance 2: an admin change whose transaction commits keeps the change and its admin entry', async () => {
+  it('an admin change whose transaction commits keeps the change and its admin entry', async () => {
     harness = await newLoggerHarness();
     const { store, logger } = harness;
 
@@ -97,7 +97,7 @@ describe('Logger', () => {
     expect(entryLines(harness.lines)).toEqual([expect.objectContaining({ id: row.id, kind: 'admin', accountId: admin })]);
   });
 
-  it('acceptance 3: write with kind admin stores no entry and prints an error', async () => {
+  it('write with kind admin stores no entry and prints an error', async () => {
     harness = await newLoggerHarness();
     const { store, logger } = harness;
 
@@ -109,7 +109,7 @@ describe('Logger', () => {
     expect(entryLines(harness.lines)).toEqual([]);
   });
 
-  it('acceptance 4: 500 entries written while the database is unreachable for 10 seconds all appear when it returns', async () => {
+  it('500 entries written while the database is unreachable for 10 seconds all appear when it returns', async () => {
     const clock = manualClock();
     harness = await newLoggerHarness({ clock, settings: { stdout: false } });
     const { store, logger } = harness;
@@ -141,7 +141,7 @@ describe('Logger', () => {
     expect(names).toEqual(Array.from({ length: 500 }, (_, i) => `step-${i}`));
   });
 
-  it('acceptance 5: a full buffer keeps the newest entries, counts the drops and reports degraded', async () => {
+  it('a full buffer keeps the newest entries, counts the drops and reports degraded', async () => {
     const clock = manualClock();
     let droppedTotal = 0;
     const metrics = { logsDropped: (count: number) => (droppedTotal += count) };
@@ -169,7 +169,7 @@ describe('Logger', () => {
     expect(logger.health()).toEqual({ status: 'ok', buffered: 0, droppedLast5m: 0, lastWriteError: null });
   });
 
-  it('core contracts acceptance 10: a failed write of the logs table shows on health until a later write succeeds', async () => {
+  it('a failed write of the logs table shows on health until a later write succeeds', async () => {
     const clock = manualClock();
     harness = await newLoggerHarness({ clock, settings: { stdout: false } });
     const { pg, store, logger } = harness;
@@ -195,7 +195,7 @@ describe('Logger', () => {
     expect(logger.health()).toEqual({ status: 'ok', buffered: 0, droppedLast5m: 0, lastWriteError: null });
   });
 
-  it('acceptance 6: a normal shutdown writes the buffered entries', async () => {
+  it('a normal shutdown writes the buffered entries', async () => {
     harness = await newLoggerHarness({ settings: { flushInterval: '1h' } });
     const { store, logger } = harness;
 
@@ -224,7 +224,7 @@ describe('Logger', () => {
     expect(errorLines(harness.lines)).toEqual([expect.objectContaining({ lost: 1 })]);
   });
 
-  it('acceptance 10: an entry with 70 KiB of data stores 64 KiB and sets meta.truncated', async () => {
+  it('an entry with 70 KiB of data stores 64 KiB and sets meta.truncated', async () => {
     harness = await newLoggerHarness();
     const { store, logger } = harness;
 
@@ -278,7 +278,7 @@ describe('Logger', () => {
     await expect(store.crypto.decrypt(row!.data_enc!, { ...context, rowId: 'log_other' })).rejects.toMatchObject({ code: 'internal' });
   });
 
-  it('acceptance 11: the standard output line of an entry has no data', async () => {
+  it('the standard output line of an entry has no data', async () => {
     harness = await newLoggerHarness();
     const { store, logger } = harness;
 

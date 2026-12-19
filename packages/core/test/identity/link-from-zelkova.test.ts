@@ -154,7 +154,7 @@ describe('the link from Zelkova', () => {
     expect(await rows(h, 'select id from linked_identities')).toEqual([]);
   });
 
-  it('acceptance 12: a Slack account with a link to Bob gives conflict for Alice, and the link of Bob stays', async () => {
+  it('a Slack account with a link to Bob gives conflict for Alice, and the link of Bob stays', async () => {
     const h = await open();
     const bobs = await link(h, h.bob);
     const error = await link(h, h.alice).catch((e: unknown) => e);
