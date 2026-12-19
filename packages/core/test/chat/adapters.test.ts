@@ -6,6 +6,7 @@ import { ConversationalAdapter } from '@zelkovajs/adapter-kit';
 import type { KitOptions, OutboxItem } from '@zelkovajs/adapter-kit';
 
 import { CHAT_ADAPTER_CHECK_MS, CHAT_ADAPTER_RETRY_MS, chatContributionFor, startChatAdapters } from '../../src/chat/index.js';
+import { safeErrorText } from '../../src/chat/adapters.js';
 import type { ChatAdapterDeps } from '../../src/chat/index.js';
 import { ZelkovaError } from '../../src/contracts/index.js';
 import type { HeldLock } from '../../src/store/index.js';
@@ -53,7 +54,7 @@ function setup() {
   const values = new Map<string, string>([['chat.slack.bot', 'xoxb-1']]);
   const listeners: ((name: string) => void)[] = [];
   const lines: string[] = [];
-  const deps = (): ChatAdapterDeps => ({
+  const deps = (instance = 'instance-1'): ChatAdapterDeps => ({
     entries: [{ registration: 'slack', package: '@zelkovajs/adapter-slack', secrets: { botToken: 'chat.slack.bot' } }],
     load: async () => FakeAdapter as never,
     async lock(name) {
@@ -83,6 +84,7 @@ function setup() {
     fetch: async () => new Response(null, { status: 204 }),
     clock,
     out: (line) => lines.push(line),
+    instance,
   });
   const advance = async (ms: number) => {
     const limit = clock.ms + ms;
@@ -203,6 +205,55 @@ function fakeOutbox(items: OutboxItem[]) {
   return { state, fetch };
 }
 
+describe('the state of an adapter in the instance process (#845)', () => {
+  const entry = { registration: 'slack', package: '@zelkovajs/adapter-slack' };
+
+  it('gives running on this instance, running on a different instance, and off after the close', async () => {
+    const t = setup();
+    const first = startChatAdapters(t.deps('instance-1'));
+    expect(first.states()).toEqual([{ ...entry, state: 'off', instance: null, error: null }]);
+    await vi.waitFor(() => expect(first.states()[0]!.state).toBe('running'));
+    expect(first.states()).toEqual([{ ...entry, state: 'running', instance: 'instance-1', error: null }]);
+    const second = startChatAdapters(t.deps('instance-2'));
+    await t.advance(0);
+    expect(second.states()).toEqual([{ ...entry, state: 'running', instance: null, error: null }]);
+    await first.close();
+    expect(first.states()[0]!.state).toBe('off');
+    await t.advance(CHAT_ADAPTER_CHECK_MS);
+    expect(second.states()[0]).toMatchObject({ state: 'running', instance: 'instance-2' });
+    await second.close();
+  });
+
+  it('gives failed with the last error, and refused after a refused token, without a token in the error', async () => {
+    const t = setup();
+    t.values.clear();
+    const adapters = startChatAdapters(t.deps());
+    await t.advance(0);
+    expect(adapters.states()[0]).toMatchObject({ state: 'failed', instance: null, error: 'The secret "chat.slack.bot" does not exist.' });
+    t.values.set('chat.slack.bot', 'xoxb-secret-1');
+    startError = new CredentialRefusedError('Slack refused xoxb-secret-1 for zka_local: invalid_auth.');
+    await t.advance(CHAT_ADAPTER_RETRY_MS);
+    expect(adapters.states()[0]).toMatchObject({ state: 'refused', instance: null, error: 'Slack refused [hidden] for [hidden]: invalid_auth.' });
+    // A new token starts the adapter again.
+    startError = null;
+    t.change('chat.slack.bot', 'xoxb-secret-2');
+    await vi.waitFor(() => expect(adapters.states()[0]).toMatchObject({ state: 'running', error: null }));
+    await adapters.close();
+  });
+
+  it('removes the known values, each URL query and each word that looks like a token from an error', () => {
+    const text = safeErrorText(
+      new Error('POST https://slack.com/api/chat.postMessage?token=abc failed for my-token. See wss://wss.slack.com/link/#ticket. Key T1234567890abcdefghijk.'),
+      ['my-token'],
+    );
+    expect(text).toBe('POST https://slack.com/api/chat.postMessage[hidden] failed for [hidden]. See wss://wss.slack.com/link/[hidden] Key [hidden]');
+    expect(safeErrorText('The adapter /home/user/node_modules/@zelkovajs/adapter-slack failed.', [])).toBe(
+      'The adapter /home/user/node_modules/@zelkovajs/adapter-slack failed.',
+    );
+    expect(safeErrorText(new Error('x'.repeat(600)), []).length).toBe(501);
+  });
+});
+
 describe('the outbox fence of an adapter in the instance process (#848)', () => {
   it('stops the posts of the old holder after a lost lock connection, and the new holder posts each item once', async () => {
     const t = setup();
@@ -255,9 +306,19 @@ describe('a chat service adapter in a started instance', () => {
     try {
       local.instances.length = 0;
       local.sent.length = 0;
+      const states = async () => {
+        const response = await h.modules.server.fastify.inject({ url: '/v1/admin/adapters', headers: { cookie: h.aliceCookie, origin: PUBLIC_URL } });
+        expect(response.body).not.toContain('xoxb-test');
+        return response.json<{ inProcess: { state: string; instance: string | null }[] }>().inProcess;
+      };
       // The registration exists only after the start, so the first try failed. A new secret starts the adapter at once.
+      await vi.waitFor(async () => expect((await states())[0]?.state).toBe('failed'), { timeout: 10_000 });
       await h.modules.store.secrets.put('chat.slack.bot', 'adapter', { value: 'xoxb-test' }, h.alice.accountId);
       await vi.waitFor(() => expect(local.instances).toHaveLength(1), { timeout: 10_000 });
+      // The page Chat services reads the state of the adapter in the list of the registrations (#845).
+      expect(await states()).toEqual([
+        { registration: 'slack-main', package: adapterFile, state: 'running', instance: expect.any(String), error: null },
+      ]);
       const adapter = local.instances[0]!;
       expect(adapter.options).toMatchObject({ botToken: 'xoxb-test', autoLinkByEmail: false });
       // A platform user without a link gets the link reply of the chat session manager.

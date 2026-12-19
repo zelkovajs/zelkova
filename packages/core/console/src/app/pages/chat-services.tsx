@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
-import type { AdapterRegistration, AdapterRegistrationList, RegisteredAdapter, RotatedAdapterCredential } from '../api.js';
+import type { AdapterRegistration, AdapterRegistrationList, ChatAdapterState, RegisteredAdapter, RotatedAdapterCredential } from '../api.js';
 import { LIST_REFRESH_MS, adaptersPath, api } from '../client.js';
 import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { formatTime } from '../format.js';
@@ -115,8 +115,55 @@ function RevokeDialog({
   );
 }
 
+/** The text of the state of an adapter in the instance process. */
+function stateText(adapter: ChatAdapterState): string {
+  if (adapter.state !== 'running') return t(`chatServices.inProcess.${adapter.state}` as MessageKey);
+  return adapter.instance === null
+    ? t('chatServices.inProcess.runningElsewhere')
+    : t('chatServices.inProcess.running', { instance: adapter.instance });
+}
+
+/** The state of each entry of `chat.adapters`. The page shows the table only if the configuration has an entry. */
+function InProcessAdapters({ adapters }: { adapters: readonly ChatAdapterState[] }) {
+  if (adapters.length === 0) return null;
+  return (
+    <section aria-labelledby="adapters-in-process">
+      <SectionTitle id="adapters-in-process">{t('chatServices.inProcess')}</SectionTitle>
+      <p className="mb-2 text-muted-foreground">{t('chatServices.inProcessIntro')}</p>
+      <Table className="mb-4">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">{t('chatServices.inProcess.registration')}</TableHead>
+            <TableHead scope="col">{t('chatServices.inProcess.package')}</TableHead>
+            <TableHead scope="col">{t('chatServices.inProcess.state')}</TableHead>
+            <TableHead scope="col">{t('chatServices.inProcess.error')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {adapters.map((adapter) => (
+            <TableRow key={adapter.registration} data-in-process={adapter.registration}>
+              <TableCell className="font-medium break-all">{adapter.registration}</TableCell>
+              <TableCell className="break-all">{adapter.package}</TableCell>
+              <TableCell>
+                <Badge
+                  variant={adapter.state === 'running' ? 'secondary' : adapter.state === 'off' ? 'outline' : 'destructive'}
+                  data-in-process-state={adapter.state}
+                >
+                  {stateText(adapter)}
+                </Badge>
+              </TableCell>
+              <TableCell className="break-all">{adapter.error ?? t('chatServices.inProcess.noError')}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </section>
+  );
+}
+
 /**
- * `/admin/chat-services`: the chat service adapter registrations, with add, rotate and revoke.
+ * `/admin/chat-services`: the chat service adapter registrations, with add, rotate and revoke,
+ * and the state of each adapter in the instance process.
  * The navigation shows the page only to a caller with `zelkova:adapters`. The API checks each
  * permission, and a `403` names the missing permission.
  */
@@ -129,7 +176,7 @@ export function ChatServicesPage() {
 
   const adapters = useQuery({
     queryKey: ADAPTERS_KEY,
-    queryFn: async ({ signal }) => (await api.request<AdapterRegistrationList>(adaptersPath(), { signal })).items,
+    queryFn: ({ signal }) => api.request<AdapterRegistrationList>(adaptersPath(), { signal }),
     refetchInterval: LIST_REFRESH_MS,
   });
 
@@ -246,7 +293,7 @@ export function ChatServicesPage() {
 
       <section aria-labelledby="adapters-registrations">
         <SectionTitle id="adapters-registrations">{t('chatServices.registrations')}</SectionTitle>
-        {adapters.data.length === 0 ? (
+        {adapters.data.items.length === 0 ? (
           <p className="text-muted-foreground">{t('chatServices.none')}</p>
         ) : (
           <Table className="mb-4">
@@ -262,7 +309,7 @@ export function ChatServicesPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {adapters.data.map((registration) => (
+              {adapters.data.items.map((registration) => (
                 <TableRow key={registration.id} data-adapter-id={registration.id}>
                   <TableCell className="font-medium break-all">{registration.name}</TableCell>
                   <TableCell>{registration.provider}</TableCell>
@@ -303,6 +350,8 @@ export function ChatServicesPage() {
           </Table>
         )}
       </section>
+
+      <InProcessAdapters adapters={adapters.data.inProcess} />
 
       {shown !== null && <CredentialDialog shown={shown} onClose={closeCredential} />}
       {revoking !== null && (

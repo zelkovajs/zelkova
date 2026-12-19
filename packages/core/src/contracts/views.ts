@@ -135,9 +135,30 @@ export interface AdapterRegistration {
   createdAt: Timestamp; lastUsedAt: Timestamp | null;
 }
 
-/** The body of `GET /v1/admin/adapters`: each registration, the newest first, revoked registrations included. */
+/**
+ * The state of one entry of `chat.adapters`, as the instance that answers the request sees it (#845).
+ * - `running`: an instance runs the adapter. `instance` is the ID of the instance that answers,
+ *   or `null` for a different instance. That instance holds the lock of the adapter.
+ * - `off`: no try ended yet, or the adapter stopped and waits for the next try.
+ * - `failed`: the last try or run in this instance failed. The instance tries again after a delay.
+ * - `refused`: the chat service refused a token. The adapter starts again after a change of its secrets.
+ *
+ * `error` is the last error of a `failed` or `refused` adapter. Zelkova removes from it each
+ * secret value, the credential, each URL query and each word that looks like a token.
+ */
+export interface ChatAdapterState {
+  registration: string; package: string;
+  state: 'running' | 'off' | 'failed' | 'refused';
+  instance: string | null; error: string | null;
+}
+
+/**
+ * The body of `GET /v1/admin/adapters`: each registration, the newest first, revoked registrations
+ * included. `inProcess` holds the state of each entry of `chat.adapters`, in the order of the configuration.
+ */
 export interface AdapterRegistrationList {
   items: AdapterRegistration[];
+  inProcess: ChatAdapterState[];
 }
 
 /**

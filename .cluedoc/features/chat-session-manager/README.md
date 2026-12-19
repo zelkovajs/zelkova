@@ -206,6 +206,16 @@ An adapter gets the notice items only if it asks with `kinds=notice`. An older a
 | A change of a secret of the entry | Stops the adapter and starts it again with the new value |
 | A lost lock | Stops the adapter. The next check takes the lock again, or a different instance takes it |
 
+Each runner keeps a state in memory: `running`, `off`, `failed` or `refused` (#845). `LocalChatAdapters.states()` gives it, and `GET /v1/admin/adapters` returns it as `inProcess`. A runner without the lock reports `running` with `instance: null`, because a different instance holds the lock. The holder releases the lock after each failure, so each instance gets its own error at its next try. The state has no table in the database. The error of a state goes through `safeErrorText`. That function removes the secret values and the credential of the last start. It also removes the query of each URL and each word that looks like a token.
+
+| Runner event | State |
+| --- | --- |
+| The adapter starts in this instance | `running`, with the ID of this instance |
+| A different instance holds the lock | `running`, with `instance: null` |
+| A failed start, or a run that ends by itself | `failed`, with the error |
+| `CredentialRefusedError` | `refused`, with the error |
+| A lost lock, a change of a secret, or the close | `off` |
+
 PostgreSQL frees the lock at once when its connection breaks. The runner finds the loss only at its next check, up to `CHAT_ADAPTER_CHECK_MS` later. So the `fetch` of the adapter has a fence (#848). After each outbox call, the fence checks the lock with `HeldLock.check`. After a lost lock, the call fails, and the kit posts no item from that page. The kit acknowledges each item after its post, so the fence also stops the rest of a page. A different instance then posts those items. Only the one item that the kit posts at the loss can go out twice. A separate service, such as `npx zelkova-slack`, has no lock and no fence.
 
 ## Conclusion

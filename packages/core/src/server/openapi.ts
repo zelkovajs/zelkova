@@ -551,7 +551,28 @@ const SCHEMAS: Json = {
       lastUsedAt: nullableTimestamp,
     },
   },
-  AdapterRegistrationList: list('AdapterRegistration'),
+  AdapterRegistrationList: {
+    type: 'object',
+    required: ['items', 'inProcess'],
+    properties: {
+      items: { type: 'array', items: { $ref: '#/components/schemas/AdapterRegistration' } },
+      inProcess: {
+        type: 'array',
+        description: 'The state of each entry of `chat.adapters`, as the instance that answers sees it.',
+        items: {
+          type: 'object',
+          required: ['registration', 'package', 'state', 'instance', 'error'],
+          properties: {
+            registration: { type: 'string' },
+            package: { type: 'string' },
+            state: { type: 'string', enum: ['running', 'off', 'failed', 'refused'] },
+            instance: { type: ['string', 'null'], description: 'The ID of the instance that answers, if it runs the adapter. `null` for a different instance.' },
+            error: { type: ['string', 'null'], description: 'The last error of a `failed` or `refused` adapter, without a token.' },
+          },
+        },
+      },
+    },
+  },
   RegisteredAdapter: {
     type: 'object',
     required: ['registration', 'credential'],

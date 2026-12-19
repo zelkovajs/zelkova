@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-import type { Clock, IdGenerator, Metrics } from '../contracts/index.js';
+import type { ChatAdapterState, Clock, IdGenerator, Metrics } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { BrowserConnections } from '../browser/index.js';
 import type { ChatSessionManager } from '../chat/index.js';
@@ -44,6 +44,8 @@ export interface ServerModules {
   schedules?: SchedulerAdmin | null;
   /** Milestone 7: the browser connections, for `/v1/browser-connections`. Without them, those routes answer `not_found`. */
   browser?: BrowserConnections | null;
+  /** The state of each entry of `chat.adapters` in this instance, for `GET /v1/admin/adapters`. Without it, the list is empty. */
+  chatAdapters?: () => ChatAdapterState[];
 }
 
 /**
