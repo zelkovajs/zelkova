@@ -248,7 +248,8 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
   let timer: NodeJS.Timeout | undefined;
   let queue: Promise<void> = Promise.resolve();
   // The setup applied the application migrations of the first revision if it read the module.
-  let migrated = setup.module !== null;
+  // The source can change while the browser worker starts, before the watch starts.
+  let migrated = setup.module !== null && worker === null;
 
   const stopChild = async (): Promise<void> => {
     const current = child;
