@@ -26,6 +26,8 @@ import { DEV_KEY_FILE, compileProject, devSetup, main, runDev } from '../src/ind
 import { DEV_WORKER_SECRET_FILE, startDevWorker } from '../src/browser-worker.js';
 import type { CliContext } from '../src/index.js';
 
+// zelkova dev reads each new revision in a child process. These hooks let it load the TypeScript sources.
+const TS_HOOKS = `--import=${pathToFileURL(join(import.meta.dirname, 'support', 'ts-hooks.mjs')).href}`;
 const FIXTURE = pathToFileURL(join(import.meta.dirname, 'fixtures', 'check-app.ts')).href;
 const CONFIG = `export default { server: { publicUrl: 'http://localhost:8080' } };\n`;
 
@@ -128,15 +130,19 @@ describe('zelkova dev with application migrations (#831)', () => {
   const ids = async (db: PGlite): Promise<string[]> =>
     (await db.query<{ id: string }>(`select id from schema_migrations where module = 'app' order by id`)).rows.map((r) => r.id);
 
-  /** Writes `src/main.ts`. The application process writes `run.txt`, and ends. zelkova dev reads `module` from it. */
+  /**
+   * Writes `src/main.ts`. The application process writes `run.txt`, and ends. zelkova dev
+   * reads `module` from it. Each read adds the ID of the process that reads to `read.txt`.
+   */
   async function entry(module: string): Promise<void> {
     await mkdir(join(dir, 'src'), { recursive: true });
     await writeFile(
       join(dir, 'src', 'main.ts'),
-      `import { writeFileSync } from 'node:fs';
+      `import { appendFileSync, writeFileSync } from 'node:fs';
 if (process.env.ZELKOVA_DEV === '1') {
   writeFileSync('run.txt', 'started');
 } else {
+  appendFileSync(${JSON.stringify(join(dir, 'read.txt'))}, process.pid + '\\n');
   const { Zelkova, ZelkovaModule } = await import('@zelkovajs/core');
   ${module}
 }
@@ -173,7 +179,7 @@ if (process.env.ZELKOVA_DEV === '1') {
       `class App {}\n  ZelkovaModule({ migrations: ${JSON.stringify(ids.map((id) => ({ id, sql: [`create table ${table}_${id.slice(-1)} (id int)`] })))} })(App);\n  await Zelkova.create(App);`;
     await entry(app(['202701010000_app_a']));
     const end = new AbortController();
-    const done = runDev(context(), { signal: end.signal });
+    const done = runDev(context({ env: { NODE_OPTIONS: TS_HOOKS } }), { signal: end.signal });
     await started();
     expect(await ids(pg)).toEqual(['202701010000_app_a']);
 
@@ -188,6 +194,11 @@ if (process.env.ZELKOVA_DEV === '1') {
     expect(await ids(pg)).toEqual(['202701010000_app_a', '202701020000_app_b']);
     end.abort();
     expect(await done).toBe(0);
+    // The setup reads the first revision in this process. A child process reads each new revision (#847).
+    const readers = (await readFile(join(dir, 'read.txt'), 'utf8')).trim().split('\n');
+    expect(readers[0]).toBe(String(process.pid));
+    expect(readers.length).toBeGreaterThanOrEqual(3);
+    expect(readers.slice(1)).not.toContain(String(process.pid));
   }, 60_000);
 });
 
@@ -268,7 +279,7 @@ if (process.env.ZELKOVA_DEV === '1') {
     await writeFile(join(bin, 'docker'), FAKE_DOCKER, { mode: 0o755 });
   });
 
-  const dockerEnv = (): Record<string, string> => ({ PATH: `${bin}:${process.env['PATH']}`, FAKE_DOCKER_LOG: log });
+  const dockerEnv = (): Record<string, string> => ({ PATH: `${bin}:${process.env['PATH']}`, FAKE_DOCKER_LOG: log, NODE_OPTIONS: TS_HOOKS });
 
   it('acceptance 25: starts a local worker with a new secret, gives the application its URL, and stops the worker at its end', async () => {
     await browserProject();

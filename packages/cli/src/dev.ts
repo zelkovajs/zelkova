@@ -4,13 +4,14 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, extname, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { transformFile } from '@swc/core';
 
 import { StartupError, readApplicationModule } from '@zelkovajs/core';
 import type { Configuration, StoreAccess, ZelkovaModuleOptions } from '@zelkovajs/core';
+import type { AppMigrations } from '@zelkovajs/core/internal';
 import {
   adapterMigrateConnection,
   appContributions,
@@ -54,8 +55,8 @@ export interface DevSetup {
   applied: string[];
   /** The application module of the source at the setup, or `null` if the setup did not read it. */
   module: ZelkovaModuleOptions | null;
-  /** Applies the application migrations of a module, and returns the IDs of the applied migrations. */
-  migrate(module: ZelkovaModuleOptions): Promise<string[]>;
+  /** Applies a set of application migrations, and returns the IDs of the applied migrations. */
+  migrate(app: AppMigrations): Promise<string[]>;
   /** The owner invitation URL, or `null` if the database has an active owner. */
   inviteUrl: string | null;
   config: Configuration;
@@ -89,9 +90,10 @@ export async function devSetup(context: CliContext, options: DevOptions = {}): P
     masterKeyProvider: context.masterKeyProvider ?? envMasterKeyProvider(key),
   };
   const { config, access } = await bootstrap(devContext);
-  const migrate = (module: ZelkovaModuleOptions): Promise<string[]> => migrateApp(devContext, config, access, module);
+  const migrate = (app: AppMigrations): Promise<string[]> => migrateApp(devContext, config, access, app);
   const module = await readSetupModule(context, options);
-  const applied = module === null ? (await applyMigrations(devContext, config, access)).applied : await migrate(module);
+  const applied =
+    module === null ? (await applyMigrations(devContext, config, access)).applied : await migrate(readApplicationMigrations(module, config));
   const owner = options.owner ?? DEV_OWNER;
   const inviteUrl = await withIdentity(devContext, config, access, async (identity) => {
     if (await identity.hasActiveOwner()) return null;
@@ -118,8 +120,7 @@ async function readSetupModule(context: CliContext, options: DevOptions): Promis
  * applies the migrations of each PostgreSQL adapter whose `ZELKOVA_MIGRATE_URL__<ADAPTER>`
  * is set. For a different adapter with migrations, it prints the variable to set.
  */
-async function migrateApp(context: CliContext, config: Configuration, access: StoreAccess, module: ZelkovaModuleOptions): Promise<string[]> {
-  const app = readApplicationMigrations(module, config);
+async function migrateApp(context: CliContext, config: Configuration, access: StoreAccess, app: AppMigrations): Promise<string[]> {
   const { applied } = await applyMigrations(context, config, access, undefined, { contributions: appContributions(app.store) });
   for (const target of app.adapters) {
     const variable = migrateUrlVariable(target.adapter);
@@ -151,6 +152,43 @@ export async function readSourceModule(cwd: string, src = 'src', entry = join(sr
     // A failure of the cleanup must not hide the error of the compile or of the read.
     await rm(outDir, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/** The reader script. Its extension is `.ts` in the source of the CLI, and `.js` in the build. */
+const READER = fileURLToPath(new URL(`./read-migrations${extname(fileURLToPath(import.meta.url))}`, import.meta.url));
+
+/**
+ * Reads the application migrations of the compiled entry in a child process. The child
+ * process ends after the read, so this process keeps no module of the application.
+ * @throws {Error} with the message of the failed read.
+ */
+async function readCompiledMigrations(context: CliContext, config: Configuration, compiledEntry: string): Promise<AppMigrations> {
+  const child = spawn(process.execPath, ['--enable-source-maps', READER], {
+    cwd: context.cwd,
+    env: context.env,
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    serialization: 'advanced',
+  });
+  return new Promise<AppMigrations>((done, fail) => {
+    let reply: { migrations?: AppMigrations; error?: string } | undefined;
+    child.once('message', (message) => {
+      reply = message as typeof reply;
+    });
+    child.once('error', fail);
+    child.once('exit', (code, signal) => {
+      if (reply?.migrations !== undefined) done(reply.migrations);
+      else fail(new Error(reply?.error ?? `The read of the module ended with the code ${code ?? signal}.`));
+    });
+    try {
+      child.send({ entry: pathToFileURL(compiledEntry).href, app: config.values.app }, (error) => {
+        if (error) child.kill();
+      });
+    } catch (error) {
+      // For example, an `app.*` value that the structured clone cannot copy.
+      child.kill();
+      fail(error);
+    }
+  });
 }
 
 /** The path of the compiled file of `entry` in `outDir`. */
@@ -281,7 +319,7 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
       // reports a pending migration of the system store itself.
       if (!skipMigrate) {
         try {
-          printApplied(context, await setup.migrate(await readSourceModule(context.cwd, src, entry)));
+          printApplied(context, await setup.migrate(await readCompiledMigrations(context, setup.config, compiledEntry)));
         } catch (error) {
           context.printError(`zelkova dev could not apply the application migrations of the new source. ${(error as Error).message}`);
         }
