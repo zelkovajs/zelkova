@@ -112,11 +112,15 @@ An application can declare SQL migrations of its own tables (#800). The applicat
 flowchart LR
     cmd["zelkova migrate"] -->|"Zelkova and app migrations, upgrade hooks"| store[("System store")]
     cmd -->|"ZELKOVA_MIGRATE_URL__ADAPTER, app migrations only"| crm[("Database of an adapter")]
+    dev["zelkova dev, at its start and before each restart"] -->|"Zelkova and app migrations"| store
+    dev -->|"only if ZELKOVA_MIGRATE_URL__ADAPTER is set"| crm
     inst["Instance"] -->|"startup check"| store
     inst -->|"open of the adapter reads schema_migrations"| crm
 ```
 
 The command uses the same lock, checksums and transactions in each database. It connects to the database of an adapter with a separate migration URL, so the role of the instance stays limited. Then it gives that role `select` on `schema_migrations`. A pending migration there makes the adapter unavailable, and `/readyz` reports it. `--baseline` records the migrations up to an ID as applied, for a database that has the tables already. The compatibility test does not cover an application migration.
+
+The dev command applies the application migrations too (#831), at its start and before each restart of the application. For the database of an adapter, it reads the same migration URL. Without that URL, it prints the name of the variable and skips that database. A failed migration stops the restart until the next change.
 
 The store also holds a session lock for a long time, on one connection of the pool. A check on that connection tells if the lock still exists. If the database ends such a connection, the process does not crash. The next query on the connection reports the failure.
 

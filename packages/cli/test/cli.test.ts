@@ -113,6 +113,84 @@ describe('zelkova dev', () => {
   });
 });
 
+describe('zelkova dev with application migrations (#831)', () => {
+  let crm: PGlite;
+  const MIGRATIONS_FIXTURE = pathToFileURL(join(import.meta.dirname, 'fixtures', 'migrations-app.ts')).href;
+
+  beforeEach(async () => {
+    crm = await newPglite();
+  }, HOOK_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await crm.close();
+  }, HOOK_TIMEOUT_MS);
+
+  const ids = async (db: PGlite): Promise<string[]> =>
+    (await db.query<{ id: string }>(`select id from schema_migrations where module = 'app' order by id`)).rows.map((r) => r.id);
+
+  /** Writes `src/main.ts`. The application process writes `run.txt`, and ends. zelkova dev reads `module` from it. */
+  async function entry(module: string): Promise<void> {
+    await mkdir(join(dir, 'src'), { recursive: true });
+    await writeFile(
+      join(dir, 'src', 'main.ts'),
+      `import { writeFileSync } from 'node:fs';
+if (process.env.ZELKOVA_DEV === '1') {
+  writeFileSync('run.txt', 'started');
+} else {
+  const { Zelkova, ZelkovaModule } = await import('@zelkovajs/core');
+  ${module}
+}
+`,
+    );
+  }
+
+  async function started(): Promise<void> {
+    const file = join(dir, 'run.txt');
+    for (let i = 0; i < 300 && !existsSync(file); i++) await new Promise((wait) => setTimeout(wait, 100));
+    expect(existsSync(file)).toBe(true);
+    await rm(file);
+  }
+
+  it('the setup applies the migrations of the system store and of an adapter with a migration connection', async () => {
+    await entry(`await Zelkova.create((await import('${MIGRATIONS_FIXTURE}')).MigrationsModule);`);
+    const setup = await devSetup(context({ migrateConnection: () => pgliteConnection(crm) }));
+    expect(setup.applied).toEqual(expect.arrayContaining(['202701010000_app_audit', '202701010100_crm_notes', '202701010200_crm_tags']));
+    expect(await ids(pg)).toEqual(['202701010000_app_audit']);
+    expect(await ids(crm)).toEqual(['202701010100_crm_notes', '202701010200_crm_tags']);
+    expect(errors).toEqual([]);
+  });
+
+  it('the setup names the variable of an adapter without ZELKOVA_MIGRATE_URL__<ADAPTER>, and does not change its database', async () => {
+    await entry(`await Zelkova.create((await import('${MIGRATIONS_FIXTURE}')).MigrationsModule);`);
+    const setup = await devSetup(context());
+    expect(setup.applied).toContain('202701010000_app_audit');
+    expect(printed).toContain('The adapter "crm-db" has migrations. Set ZELKOVA_MIGRATE_URL__CRM_DB to let zelkova dev apply them.');
+    expect((await crm.query<{ t: string | null }>(`select to_regclass('schema_migrations') as t`)).rows[0]?.t).toBeNull();
+  });
+
+  it('applies the migrations of each new revision before it starts the application again', async () => {
+    const app = (ids: string[], table = 't'): string =>
+      `class App {}\n  ZelkovaModule({ migrations: ${JSON.stringify(ids.map((id) => ({ id, sql: [`create table ${table}_${id.slice(-1)} (id int)`] })))} })(App);\n  await Zelkova.create(App);`;
+    await entry(app(['202701010000_app_a']));
+    const end = new AbortController();
+    const done = runDev(context(), { signal: end.signal });
+    await started();
+    expect(await ids(pg)).toEqual(['202701010000_app_a']);
+
+    await entry(app(['202701010000_app_a', '202701020000_app_b']));
+    await started();
+    expect(await ids(pg)).toEqual(['202701010000_app_a', '202701020000_app_b']);
+
+    // A changed migration stops the restart until the next change.
+    await entry(app(['202701010000_app_a', '202701020000_app_b'], 'u'));
+    for (let i = 0; i < 300 && !errors.some((line) => line.includes('zelkova dev waits for a change')); i++) await new Promise((wait) => setTimeout(wait, 100));
+    expect(errors.join('\n')).toContain('The migrations of the application failed. zelkova dev waits for a change.');
+    expect(existsSync(join(dir, 'run.txt'))).toBe(false);
+    end.abort();
+    expect(await done).toBe(0);
+  }, 60_000);
+});
+
 // A fake `docker` command. It writes each call to the file FAKE_DOCKER_LOG. `run` prints
 // the ready line of the worker, and waits for SIGTERM, as `docker run` of the worker does.
 // The first FAKE_DOCKER_BUSY calls of `run` fail, as Docker fails for a port in use.

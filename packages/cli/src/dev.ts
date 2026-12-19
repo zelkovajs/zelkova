@@ -3,15 +3,22 @@ import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
-import { chmod, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { transformFile } from '@swc/core';
 
 import { StartupError, readApplicationModule } from '@zelkovajs/core';
-import type { Configuration } from '@zelkovajs/core';
-import { envMasterKeyProvider } from '@zelkovajs/core/internal';
+import type { Configuration, StoreAccess, ZelkovaModuleOptions } from '@zelkovajs/core';
+import {
+  adapterMigrateConnection,
+  appContributions,
+  envMasterKeyProvider,
+  migrateAdapterDatabase,
+  migrateUrlVariable,
+  readApplicationMigrations,
+} from '@zelkovajs/core/internal';
 
 import { WORKER_SECRET_VARIABLE, startDevWorker } from './browser-worker.js';
 import type { CliContext } from './context.js';
@@ -45,6 +52,10 @@ export interface DevSetup {
   env: Record<string, string | undefined>;
   /** The IDs of the migrations that this run applied. */
   applied: string[];
+  /** The application module of the source at the setup, or `null` if the setup did not read it. */
+  module: ZelkovaModuleOptions | null;
+  /** Applies the application migrations of a module, and returns the IDs of the applied migrations. */
+  migrate(module: ZelkovaModuleOptions): Promise<string[]>;
   /** The owner invitation URL, or `null` if the database has an active owner. */
   inviteUrl: string | null;
   config: Configuration;
@@ -53,7 +64,8 @@ export interface DevSetup {
 /**
  * The setup of `zelkova dev`, before the first compile. It refuses `NODE_ENV=production`,
  * creates the development master key, applies the pending migrations, and invites an
- * owner if the database has no active owner. It uses the PostgreSQL that
+ * owner if the database has no active owner. If the entry file exists, it reads the
+ * application module and applies the application migrations too. It uses the PostgreSQL that
  * `ZELKOVA_DATABASE_URL` names, and it starts no database.
  * @throws {StartupError} with the exit code 2 for `NODE_ENV=production` or an invalid configuration.
  */
@@ -77,13 +89,73 @@ export async function devSetup(context: CliContext, options: DevOptions = {}): P
     masterKeyProvider: context.masterKeyProvider ?? envMasterKeyProvider(key),
   };
   const { config, access } = await bootstrap(devContext);
-  const { applied } = await applyMigrations(devContext, config, access);
+  const migrate = (module: ZelkovaModuleOptions): Promise<string[]> => migrateApp(devContext, config, access, module);
+  const module = await readSetupModule(context, options);
+  const applied = module === null ? (await applyMigrations(devContext, config, access)).applied : await migrate(module);
   const owner = options.owner ?? DEV_OWNER;
   const inviteUrl = await withIdentity(devContext, config, access, async (identity) => {
     if (await identity.hasActiveOwner()) return null;
     return (await identity.createOwner(owner)).inviteUrl;
   });
-  return { keyCreated: created, env, applied, inviteUrl, config };
+  return { keyCreated: created, env, applied, module, migrate, inviteUrl, config };
+}
+
+/** Reads the application module for the setup. It prints the error of a failed read, and returns `null`. */
+async function readSetupModule(context: CliContext, options: DevOptions): Promise<ZelkovaModuleOptions | null> {
+  const src = options.src ?? 'src';
+  const entry = options.entry ?? join(src, 'main.ts');
+  if (!existsSync(resolve(context.cwd, entry))) return null;
+  try {
+    return await readSourceModule(context.cwd, src, entry);
+  } catch (error) {
+    context.printError(`zelkova dev could not read the application module, so it applied no application migration. ${(error as Error).message}`);
+    return null;
+  }
+}
+
+/**
+ * Applies the migrations of Zelkova and of the application to the system store. Then it
+ * applies the migrations of each PostgreSQL adapter whose `ZELKOVA_MIGRATE_URL__<ADAPTER>`
+ * is set. For a different adapter with migrations, it prints the variable to set.
+ */
+async function migrateApp(context: CliContext, config: Configuration, access: StoreAccess, module: ZelkovaModuleOptions): Promise<string[]> {
+  const app = readApplicationMigrations(module, config);
+  const { applied } = await applyMigrations(context, config, access, undefined, { contributions: appContributions(app.store) });
+  for (const target of app.adapters) {
+    const variable = migrateUrlVariable(target.adapter);
+    const connection =
+      context.migrateConnection?.(target.adapter) ??
+      (context.env[variable] ? adapterMigrateConnection(target.adapter, context.env, config) : undefined);
+    if (connection === undefined) {
+      context.print(`The adapter "${target.adapter}" has migrations. Set ${variable} to let zelkova dev apply them.`);
+      continue;
+    }
+    applied.push(...(await migrateAdapterDatabase({ target, connection })).applied);
+  }
+  return applied;
+}
+
+/**
+ * Compiles `src` into a new directory in `.zelkova`, reads the application module of
+ * `entry` from there, and deletes the directory. The new directory gives each compiled
+ * file a new URL, so Node does not reuse a module of an earlier read.
+ */
+export async function readSourceModule(cwd: string, src = 'src', entry = join(src, 'main.ts')): Promise<ZelkovaModuleOptions> {
+  // The directory is in the project, so the compiled files resolve the packages of the project.
+  await mkdir(join(cwd, DEV_DIR), { recursive: true, mode: 0o700 });
+  const outDir = await mkdtemp(join(cwd, DEV_DIR, 'read-'));
+  try {
+    await compileProject(cwd, src, outDir);
+    return await readApplicationModule(() => import(pathToFileURL(compiledPath(cwd, src, entry, outDir)).href));
+  } finally {
+    // A failure of the cleanup must not hide the error of the compile or of the read.
+    await rm(outDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** The path of the compiled file of `entry` in `outDir`. */
+function compiledPath(cwd: string, src: string, entry: string, outDir: string): string {
+  return resolve(cwd, outDir, relative(resolve(cwd, src), resolve(cwd, entry))).replace(/\.(m?)ts$/, '.$1js');
 }
 
 /** Reads `.zelkova/dev.key`, or creates it with a new random key of 32 bytes. */
@@ -144,6 +216,10 @@ async function typescriptFiles(dir: string): Promise<string[]> {
   return files;
 }
 
+function printApplied(context: CliContext, applied: readonly string[]): void {
+  if (applied.length > 0) context.print(`Applied ${applied.length} migration(s).`);
+}
+
 /**
  * `zelkova dev`: the setup, then a loop. The loop compiles the source, runs the entry
  * in a child process, and restarts the child after each change to the source or to
@@ -152,22 +228,16 @@ async function typescriptFiles(dir: string): Promise<string[]> {
 export async function runDev(context: CliContext, options: DevOptions = {}): Promise<number> {
   const setup = await devSetup(context, options);
   if (setup.keyCreated) context.print(`Created the development master key in ${DEV_KEY_FILE}.`);
-  if (setup.applied.length > 0) context.print(`Applied ${setup.applied.length} migration(s).`);
+  printApplied(context, setup.applied);
   if (setup.inviteUrl !== null) {
     context.print(`The database has no active owner. Open this URL to set the owner's password: ${setup.inviteUrl}`);
   }
   const src = options.src ?? 'src';
   const entry = options.entry ?? join(src, 'main.ts');
-  const compiledEntry = resolve(context.cwd, DEV_BUILD_DIR, relative(resolve(context.cwd, src), resolve(context.cwd, entry))).replace(
-    /\.(m?)ts$/,
-    '.$1js',
-  );
+  const compiledEntry = compiledPath(context.cwd, src, entry, DEV_BUILD_DIR);
 
   // The read imports the entry in this process, as `zelkova check` does. The application does not start.
-  const worker = await startDevWorker(context, setup.config, async () => {
-    await compileProject(context.cwd, src);
-    return readApplicationModule(() => import(pathToFileURL(compiledEntry).href));
-  });
+  const worker = await startDevWorker(context, setup.config, async () => setup.module ?? readSourceModule(context.cwd, src, entry));
   if (worker !== null) {
     setup.env['ZELKOVA__BROWSER__WORKER_URL'] = worker.url;
     setup.env[WORKER_SECRET_VARIABLE] = worker.secret;
@@ -177,6 +247,8 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
   let child: ChildProcess | null = null;
   let timer: NodeJS.Timeout | undefined;
   let queue: Promise<void> = Promise.resolve();
+  // The setup applied the application migrations of the first revision if it read the module.
+  let migrated = setup.module !== null;
 
   const stopChild = async (): Promise<void> => {
     const current = child;
@@ -195,12 +267,23 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
   };
   const restart = (): void => {
     queue = queue.then(async () => {
+      const skipMigrate = migrated;
+      migrated = false;
       await stopChild();
       try {
         await compileProject(context.cwd, src);
       } catch (error) {
         context.printError(`The compile failed: ${(error as Error).message}`);
         return;
+      }
+      // Each new revision can add a migration. The child stops at a pending migration of the system store.
+      if (!skipMigrate) {
+        try {
+          printApplied(context, await setup.migrate(await readSourceModule(context.cwd, src, entry)));
+        } catch (error) {
+          context.printError(`The migrations of the application failed. zelkova dev waits for a change. ${(error as Error).message}`);
+          return;
+        }
       }
       // The child has its own process group. So a Ctrl-C at the terminal reaches only
       // this process, and the child gets one SIGTERM from stopChild, not two signals.

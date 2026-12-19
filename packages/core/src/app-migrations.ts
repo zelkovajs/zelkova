@@ -46,7 +46,7 @@ export function appContributions(migrations: readonly SqlMigration[]): StoreCont
 
 /**
  * The variable that holds the migration URL of an adapter, for example
- * `ZELKOVA_MIGRATE_URL__CRM_DB` for the adapter `crm-db`. Only `zelkova migrate` reads it.
+ * `ZELKOVA_MIGRATE_URL__CRM_DB` for the adapter `crm-db`. Only `zelkova migrate` and `zelkova dev` read it.
  */
 export function migrateUrlVariable(adapter: string): string {
   return `ZELKOVA_MIGRATE_URL__${adapter.toUpperCase().replace(/-/g, '_')}`;
