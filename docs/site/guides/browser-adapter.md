@@ -415,8 +415,8 @@ the worker browser:
 Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<major>.0.0.0 Safari/537.36
 ```
 
-The adapter changes only this text. It does not change the other properties of the
-browser. The browser of `zelkova-browser login` is not headless, and it sends its own
+The adapter sets only the user agent. It does not hide the other signs of
+automation. The browser of `zelkova-browser login` is not headless, and it sends its own
 user agent.
 
 Read the terms of service of the website before you automate it. If the site does not
