@@ -127,8 +127,12 @@ describe('zelkova-browser login: the arguments', () => {
     expect(text.err).toContain('The instance answered with the status 504. Create a new upload code on the Connections page, and run the command again.\n');
   });
 
-  /** Runs the command up to the launch, and returns the launch options. */
-  async function launchedWith(flags: string[]): Promise<{ options: LaunchOptions | undefined; err: string }> {
+  /** Runs the command up to the launch, and returns the launch options. By default, the launch fails. */
+  async function launchedWith(
+    flags: string[],
+    launch: (options: LaunchOptions) => Promise<Browser> = () => Promise.reject(new Error('no browser')),
+  ): Promise<{ options: LaunchOptions | undefined; err: string; launches: number }> {
+    let launches = 0;
     const { text, streams: s } = streams();
     let options: LaunchOptions | undefined;
     const connection: typeof fetch = async () =>
@@ -137,24 +141,73 @@ describe('zelkova-browser login: the arguments', () => {
       fetch: connection,
       launch: (given) => {
         options = given;
-        return Promise.reject(new Error('no browser'));
+        launches += 1;
+        return launch(given);
       },
     });
     s.in.write('zbu_abc\n');
     expect(await exit).toBe(1);
-    return { options, err: text.err };
+    return { options, err: text.err, launches };
   }
 
-  it('launches a headed Chromium of playwright-core with no argument of its own by default', async () => {
-    expect((await launchedWith([])).options).toEqual({ headless: false });
+  it('launches a headed Chromium of playwright-core with the sandbox and no argument of its own by default', async () => {
+    expect((await launchedWith([])).options).toEqual({ headless: false, chromiumSandbox: true });
+  });
+
+  it('refuses a launch argument that turns off a part of the Chromium sandbox', async () => {
+    for (const arg of ['--no-sandbox', '--disable-setuid-sandbox', '-no-sandbox', '--disable-features=NetworkServiceSandbox']) {
+      const { text, streams: s } = streams();
+      let launched = false;
+      const exit = await main(['login', 'portal', '--url', 'https://z.test', '--channel', 'chrome', '--browser-arg', '--lang=de', '--browser-arg', arg], s, {
+        fetch: () => Promise.reject(new Error('no request')),
+        launch: () => {
+          launched = true;
+          return Promise.reject(new Error('no browser'));
+        },
+      });
+      expect(exit).toBe(2);
+      expect(launched).toBe(false);
+      expect(text.err).toBe(`The command does not start the browser with the argument ${arg}, because the browser must use the Chromium sandbox.\n`);
+    }
+  });
+
+  it('gives a sandbox error when the browser cannot start with the sandbox, and does not start it without the sandbox', async () => {
+    // The start of the message of playwright-core 1.65.1 on Ubuntu 24.04 without an AppArmor profile.
+    const failure = new Error('browserType.launch: Target page, context or browser has been closed\nBrowser logs:\nChromium sandboxing failed!\n');
+    for (const flags of [[], ['--channel', 'chrome']]) {
+      const { options, err, launches } = await launchedWith(flags, () => Promise.reject(failure));
+      expect(launches).toBe(1);
+      expect(options!.chromiumSandbox).toBe(true);
+      expect(err).toContain('The browser cannot start with the Chromium sandbox on this computer, and the command does not start it without the sandbox.');
+      expect(err).not.toContain('install chromium');
+    }
+  });
+
+  it.skipIf(!hasChromium())('starts the Chromium of playwright-core without --no-sandbox, or gives the sandbox error', async () => {
+    // A computer without a usable sandbox, for example Ubuntu 23.10 and later, gives the
+    // error. Each other computer starts Chromium with the sandbox.
+    let commandLine: string[] | undefined;
+    const { err } = await launchedWith([], async (given) => {
+      const browser = await chromium.launch({ ...given, headless: true, channel: 'chromium' });
+      try {
+        const page = await browser.newPage();
+        await page.goto('chrome://version');
+        commandLine = (await page.textContent('#command_line'))!.split(' ');
+      } finally {
+        await browser.close();
+      }
+      throw new Error('stop after the check');
+    });
+    if (commandLine === undefined) expect(err).toContain('The browser cannot start with the Chromium sandbox on this computer');
+    else expect(commandLine).not.toContain('--no-sandbox');
   });
 
   it('gives the channel, the executable path and each launch argument of the flags to the launch', async () => {
     const chrome = await launchedWith(['--channel', 'chrome', '--browser-arg', '--lang=de', '--browser-arg', '--window-size=800,600']);
-    expect(chrome.options).toEqual({ headless: false, channel: 'chrome', args: ['--lang=de', '--window-size=800,600'] });
+    expect(chrome.options).toEqual({ headless: false, chromiumSandbox: true, channel: 'chrome', args: ['--lang=de', '--window-size=800,600'] });
     expect(chrome.err).toContain('The command cannot start the browser of --channel or --executable-path.');
     expect(chrome.err).not.toContain('install chromium');
-    expect((await launchedWith(['--executable-path', '/opt/chrome/chrome'])).options).toEqual({ headless: false, executablePath: '/opt/chrome/chrome' });
+    expect((await launchedWith(['--executable-path', '/opt/chrome/chrome'])).options).toEqual({ headless: false, chromiumSandbox: true, executablePath: '/opt/chrome/chrome' });
   });
 
   it('turns off DBSC with --no-device-bound-sessions, and merges each --disable-features list into one switch', async () => {
@@ -192,7 +245,9 @@ describe('zelkova-browser login: the arguments', () => {
 describe.skipIf(!hasChromium())('zelkova-browser login: the launch of Chromium', () => {
   async function lastFeatures(options: LaunchOptions, switchName: '--disable-features=' | '--enable-features='): Promise<string[]> {
     // The headless shell has no chrome://version page, so the test uses the full Chromium.
-    const browser = await chromium.launch({ ...options, channel: 'chromium', headless: true });
+    // This test checks only the features. A computer without a usable sandbox, for
+    // example Ubuntu 23.10 and later, cannot start Chromium with the sandbox.
+    const browser = await chromium.launch({ ...options, channel: 'chromium', headless: true, chromiumSandbox: false });
     try {
       const page = await browser.newPage();
       await page.goto('chrome://version');

@@ -317,6 +317,11 @@ zelkova-browser command](../reference/zelkova-browser.md) states each flag.
 npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com --channel chrome
 ```
 
+The command starts each browser with the Chromium sandbox. On Ubuntu 23.10 and later,
+the Chromium of `playwright-core` cannot start with the sandbox. Use `--channel chrome`
+there. [The Chromium sandbox](../reference/zelkova-browser.md#the-chromium-sandbox)
+states each limit.
+
 ### Device-bound sessions
 
 Chrome can bind a session to a key on your computer. This is device-bound session
