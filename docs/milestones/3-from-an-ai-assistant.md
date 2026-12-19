@@ -2,7 +2,7 @@
 
 This checklist runs the milestone 3 scenario against a real instance, a real
 PostgreSQL server, a real model and Claude Code. The source of the scenario is
-`WHITEPAPER.md`, section Milestones, part "3. From an AI assistant". The automated
+`WHITEPAPER.md` (tag `v0.11.0`), section Milestones, part "3. From an AI assistant". The automated
 form of the same scenario is `examples/monthly-sales-report/test/mcp-scenario.test.ts`.
 
 A person does each step. Record the result as a comment on issue #345.
