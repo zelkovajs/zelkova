@@ -6,6 +6,7 @@ export {
   SWEEP_INTERVAL_MS,
   answerInstructionsFor,
   chatContribution,
+  chatContributionFor,
   createChat,
   instructionsFor,
 } from './manager.js';

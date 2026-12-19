@@ -35,7 +35,11 @@ export async function applyMigrations(
     config,
     access,
     contributions: [
-      ...moduleContributions({ databaseUrl: access.databaseUrl, ...(upgrade !== undefined ? { upgrade, out } : {}) }),
+      ...moduleContributions({
+        databaseUrl: access.databaseUrl,
+        chatAdapters: config.values.chat.adapters ?? [],
+        ...(upgrade !== undefined ? { upgrade, out } : {}),
+      }),
       ...(app.contributions ?? []),
     ],
     ...(app.baseline !== undefined ? { baseline: app.baseline } : {}),

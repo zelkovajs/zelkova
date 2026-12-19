@@ -3,7 +3,7 @@ import { Kysely, sql } from 'kysely';
 import type { Clock, OutputLine } from './contracts/index.js';
 import { accessContribution } from './access/index.js';
 import { browserContribution } from './browser/index.js';
-import { chatContribution } from './chat/index.js';
+import { chatContributionFor } from './chat/index.js';
 import type { ConnectionBinding } from './access/index.js';
 import { identityContributionFor } from './identity/index.js';
 import { llmContribution } from './llm/index.js';
@@ -107,6 +107,8 @@ export interface ContributionOptions {
   models?: Readonly<Record<string, ConfiguredModel>>;
   /** `identity.linkProviders`, for the secret references of identity. */
   linkProviders?: readonly { provider: string; clientSecret: string }[];
+  /** `chat.adapters`, for the secret references of the chat session manager. */
+  chatAdapters?: readonly { registration: string; secrets?: Readonly<Record<string, string>> }[];
   /**
    * The workflows of the new code, for `zelkova migrate`. With it, the upgrade hook of
    * the runtime cancels each unfinished run of a workflow version that the new code does
@@ -140,7 +142,7 @@ export function moduleContributions(options: ContributionOptions): StoreContribu
     accessContribution(options.bindings ?? []),
     runtimeContributionOf(options),
     llmContribution(options.models ?? {}),
-    chatContribution,
+    chatContributionFor(options.chatAdapters ?? []),
     schedulerContribution,
     browserContribution,
   ];
