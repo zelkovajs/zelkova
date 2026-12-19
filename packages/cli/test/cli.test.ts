@@ -178,6 +178,8 @@ if (process.env.ZELKOVA_DEV === '1') {
     const app = (ids: string[], table = 't'): string =>
       `class App {}\n  ZelkovaModule({ migrations: ${JSON.stringify(ids.map((id) => ({ id, sql: [`create table ${table}_${id.slice(-1)} (id int)`] })))} })(App);\n  await Zelkova.create(App);`;
     await entry(app(['202701010000_app_a']));
+    // A structured clone cannot copy a function. The read of a new revision still works (#847).
+    await writeFile(join(dir, 'zelkova.config.ts'), `export default { server: { publicUrl: 'http://localhost:8080' }, app: { format: (s: string) => s.trim() } };\n`);
     const end = new AbortController();
     const done = runDev(context({ env: { NODE_OPTIONS: TS_HOOKS } }), { signal: end.signal });
     await started();

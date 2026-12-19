@@ -162,7 +162,7 @@ const READER = fileURLToPath(new URL(`./read-migrations${extname(fileURLToPath(i
  * process ends after the read, so this process keeps no module of the application.
  * @throws {Error} with the message of the failed read.
  */
-async function readCompiledMigrations(context: CliContext, config: Configuration, compiledEntry: string): Promise<AppMigrations> {
+async function readCompiledMigrations(context: CliContext, compiledEntry: string): Promise<AppMigrations> {
   const child = spawn(process.execPath, ['--enable-source-maps', READER], {
     cwd: context.cwd,
     env: context.env,
@@ -179,15 +179,9 @@ async function readCompiledMigrations(context: CliContext, config: Configuration
       if (reply?.migrations !== undefined) done(reply.migrations);
       else fail(new Error(reply?.error ?? `The read of the module ended with the code ${code ?? signal}.`));
     });
-    try {
-      child.send({ entry: pathToFileURL(compiledEntry).href, app: config.values.app }, (error) => {
-        if (error) child.kill();
-      });
-    } catch (error) {
-      // For example, an `app.*` value that the structured clone cannot copy.
-      child.kill();
-      fail(error);
-    }
+    child.send({ entry: pathToFileURL(compiledEntry).href }, (error) => {
+      if (error) child.kill();
+    });
   });
 }
 
@@ -319,7 +313,7 @@ export async function runDev(context: CliContext, options: DevOptions = {}): Pro
       // reports a pending migration of the system store itself.
       if (!skipMigrate) {
         try {
-          printApplied(context, await setup.migrate(await readCompiledMigrations(context, setup.config, compiledEntry)));
+          printApplied(context, await setup.migrate(await readCompiledMigrations(context, compiledEntry)));
         } catch (error) {
           context.printError(`zelkova dev could not apply the application migrations of the new source. ${(error as Error).message}`);
         }
