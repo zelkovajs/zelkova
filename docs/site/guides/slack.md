@@ -105,7 +105,10 @@ first, so a reply in progress finishes. These rules also apply:
   again only after a change of one of its secrets.
 - With two or more instances, only one instance at a time runs the adapter. It holds a
   lock in the database. When it stops, a different instance takes the lock within
-  10 seconds. So two instances never post one reply two times.
+  10 seconds. So two instances do not post one reply two times.
+- If the database connection of the lock breaks, the database frees the lock at once.
+  The instance finds the loss within 10 seconds, and then it stops the adapter. In that
+  time, a different instance can also run the adapter and post a reply a second time.
 - The instance never writes a token to a log line.
 
 The instance gives the adapter a credential of its own, in memory only. A rotation of the

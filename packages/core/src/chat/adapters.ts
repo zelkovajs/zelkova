@@ -135,10 +135,11 @@ function startRunner(deps: ChatAdapterDeps, entry: ChatAdapterEntry): LocalChatA
       return schedule(CHAT_ADAPTER_CHECK_MS);
     }
     if (refused) return;
-    lock ??= await deps.lock(lockName);
-    // A different instance runs the adapter.
-    if (lock === null) return schedule(CHAT_ADAPTER_CHECK_MS);
     try {
+      // A failure of the database here also comes to the catch, so the checks go on.
+      lock ??= await deps.lock(lockName);
+      // A different instance runs the adapter.
+      if (lock === null) return schedule(CHAT_ADAPTER_CHECK_MS);
       await start();
       schedule(CHAT_ADAPTER_CHECK_MS);
     } catch (error) {

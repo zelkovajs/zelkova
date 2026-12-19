@@ -145,6 +145,20 @@ describe('the chat service adapters in the instance process', () => {
     await adapters.close();
   });
 
+  it('goes on with the checks after a failure of the lock call', async () => {
+    const t = setup();
+    const deps = t.deps();
+    const lock = deps.lock;
+    let failures = 1;
+    deps.lock = (name) => (failures-- > 0 ? Promise.reject(new Error('The database is not available.')) : lock(name));
+    const adapters = startChatAdapters(deps);
+    await t.advance(0);
+    expect(made).toHaveLength(0);
+    await t.advance(CHAT_ADAPTER_RETRY_MS);
+    expect(made).toHaveLength(1);
+    await adapters.close();
+  });
+
   it('stops the adapter when the instance loses the lock', async () => {
     const t = setup();
     const adapters = startChatAdapters(t.deps());
