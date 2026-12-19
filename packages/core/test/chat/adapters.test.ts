@@ -2,6 +2,9 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { ConversationalAdapter } from '@zelkovajs/adapter-kit';
+import type { KitOptions, OutboxItem } from '@zelkovajs/adapter-kit';
+
 import { CHAT_ADAPTER_CHECK_MS, CHAT_ADAPTER_RETRY_MS, startChatAdapters } from '../../src/chat/index.js';
 import type { ChatAdapterDeps } from '../../src/chat/index.js';
 import { ZelkovaError } from '../../src/contracts/index.js';
@@ -45,7 +48,8 @@ function setup() {
   made.length = 0;
   startError = null;
   const clock = new TestClock(Date.parse('2026-12-01T00:00:00Z'));
-  const held = new Set<string>();
+  /** The held locks, with a token for each holder. A lost lock that a different runner takes again stays lost for its old holder. */
+  const held = new Map<string, symbol>();
   const values = new Map<string, string>([['chat.slack.bot', 'xoxb-1']]);
   const listeners: ((name: string) => void)[] = [];
   const lines: string[] = [];
@@ -54,8 +58,14 @@ function setup() {
     load: async () => FakeAdapter as never,
     async lock(name) {
       if (held.has(name)) return null;
-      held.add(name);
-      const lock: HeldLock = { release: async () => void held.delete(name), check: async () => held.has(name) };
+      const token = Symbol(name);
+      held.set(name, token);
+      const lock: HeldLock = {
+        release: async () => {
+          if (held.get(name) === token) held.delete(name);
+        },
+        check: async () => held.get(name) === token,
+      };
       return lock;
     },
     secrets: {
@@ -170,6 +180,71 @@ describe('the chat service adapters in the instance process', () => {
     await t.advance(CHAT_ADAPTER_CHECK_MS);
     expect(made).toHaveLength(2);
     await adapters.close();
+  });
+});
+
+/**
+ * A fake outbox for the kit: `GET` gives each item after the cursor that has no ack, and an
+ * empty page after a short wait. `POST .../ack` acknowledges the items up to its `upTo`.
+ */
+function fakeOutbox(items: OutboxItem[]) {
+  const state = { acked: 0 };
+  const fetch: ChatAdapterDeps['fetch'] = async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === '/v1/adapter/outbox/ack') {
+      state.acked = Math.max(state.acked, Number((JSON.parse(init.body as string) as { upTo: string }).upTo));
+      return new Response(null, { status: 204 });
+    }
+    const after = Math.max(state.acked, Number(searchParams.get('after') ?? 0));
+    const page = items.filter((item) => Number(item.id) > after);
+    if (page.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    return Response.json({ items: page, cursor: page.at(-1)?.id ?? null });
+  };
+  return { state, fetch };
+}
+
+describe('the outbox fence of an adapter in the instance process (#848)', () => {
+  it('stops the posts of the old holder after a lost lock connection, and the new holder posts each item once', async () => {
+    const t = setup();
+    const item = (id: string): OutboxItem => ({ id, thread: `T${id}`, runId: `run_${id}` as never, kind: 'result', text: `Result ${id}.` });
+    const outbox = fakeOutbox([item('1'), item('2'), item('3')]);
+    const sent: { by: number; thread: string }[] = [];
+    const kits: Kit[] = [];
+    /** Runs at each post. */
+    let onSend: () => void = () => {};
+    class Kit extends ConversationalAdapter {
+      readonly n = kits.push(this) - 1;
+      constructor(options: KitOptions) {
+        super({ ...options, outboxWait: '1s' });
+      }
+      async start(): Promise<void> {}
+      async send(thread: string): Promise<void> {
+        sent.push({ by: this.n, thread });
+        onSend();
+      }
+    }
+    // PostgreSQL frees the lock of the first instance during its post of the first item.
+    onSend = () => {
+      onSend = () => {};
+      t.held.clear();
+    };
+    const deps = { ...t.deps(), load: async () => Kit as never, fetch: outbox.fetch };
+    const first = startChatAdapters(deps);
+    await vi.waitFor(() => expect(outbox.state.acked).toBe(1));
+    // The second instance takes the free lock before the first instance finds the loss.
+    const second = startChatAdapters(deps);
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    await vi.waitFor(() => expect(outbox.state.acked).toBe(3));
+    expect(sent).toEqual([
+      { by: 0, thread: 'T1' },
+      { by: 1, thread: 'T2' },
+      { by: 1, thread: 'T3' },
+    ]);
+    // The first instance finds the loss at its next check, and stops its adapter.
+    await t.advance(CHAT_ADAPTER_CHECK_MS);
+    expect(t.lines.join('\n')).toContain('lost the lock');
+    await Promise.all([first.close(), second.close()]);
+    expect(sent).toHaveLength(3);
   });
 });
 

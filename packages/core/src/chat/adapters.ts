@@ -9,6 +9,11 @@ import type { ChatAdapterEntry } from './settings.js';
 // The chat service adapters in the instance process (#832). One instance at a time runs each
 // adapter: the holder of the advisory lock `zelkova.chat.adapter.<registration>`. The outbox has
 // no lease on an item, so two adapters of one registration would post each item twice.
+//
+// PostgreSQL frees the lock at once when its connection breaks, but the runner finds the loss
+// only at its next check. So a fence checks the lock after each outbox call of the adapter
+// (#848). After a lost lock, the call fails: the kit posts no item from it and no item after
+// its current item. The new holder posts those items.
 
 /** The time between two checks of the lock, and between two tries of a free lock. */
 export const CHAT_ADAPTER_CHECK_MS = 10_000;
@@ -112,12 +117,12 @@ function startRunner(deps: ChatAdapterDeps, entry: ChatAdapterEntry): LocalChatA
     });
   };
 
-  const start = async (): Promise<void> => {
+  const start = async (held: HeldLock): Promise<void> => {
     const Adapter = await deps.load(entry.package);
     const options: Record<string, unknown> = {};
     for (const [option, secret] of Object.entries(secrets)) options[option] = await deps.secrets.use(secret);
     const { credential, autoLinkByEmail } = await deps.credential(entry.registration);
-    const instance = new Adapter({ ...options, autoLinkByEmail, url: LOCAL_URL, credential, fetch: deps.fetch });
+    const instance = new Adapter({ ...options, autoLinkByEmail, url: LOCAL_URL, credential, fetch: fenceOutbox(deps.fetch, held) });
     adapter = instance;
     instance.run().then(
       () => ended(instance, new Error('The adapter stopped by itself.')),
@@ -140,7 +145,7 @@ function startRunner(deps: ChatAdapterDeps, entry: ChatAdapterEntry): LocalChatA
       lock ??= await deps.lock(lockName);
       // A different instance runs the adapter.
       if (lock === null) return schedule(CHAT_ADAPTER_CHECK_MS);
-      await start();
+      await start(lock);
       schedule(CHAT_ADAPTER_CHECK_MS);
     } catch (error) {
       log('error', `The chat service adapter did not start. It tries again in ${CHAT_ADAPTER_RETRY_MS / 1_000} seconds.`, error);
@@ -170,6 +175,17 @@ function startRunner(deps: ChatAdapterDeps, entry: ChatAdapterEntry): LocalChatA
       await current;
       await stopAdapter();
     },
+  };
+}
+
+/** A `fetch` that fails each outbox call after which `lock` is lost. The outbox call itself ran. */
+function fenceOutbox(fetch: ChatAdapterDeps['fetch'], lock: HeldLock): ChatAdapterDeps['fetch'] {
+  return async (url, init) => {
+    const response = await fetch(url, init);
+    if (new URL(url).pathname.startsWith('/v1/adapter/outbox') && !(await lock.check())) {
+      throw new Error('The instance lost the lock of the chat service adapter.');
+    }
+    return response;
   };
 }
 

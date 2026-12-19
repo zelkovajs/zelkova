@@ -204,6 +204,8 @@ An adapter gets the notice items only if it asks with `kinds=notice`. An older a
 | A change of a secret of the entry | Stops the adapter and starts it again with the new value |
 | A lost lock | Stops the adapter. The next check takes the lock again, or a different instance takes it |
 
+PostgreSQL frees the lock at once when its connection breaks. The runner finds the loss only at its next check, up to `CHAT_ADAPTER_CHECK_MS` later. So the `fetch` of the adapter has a fence (#848). After each outbox call, the fence checks the lock with `HeldLock.check`. After a lost lock, the call fails, and the kit posts no item from that page. The kit acknowledges each item after its post, so the fence also stops the rest of a page. A different instance then posts those items. Only the one item that the kit posts at the loss can go out twice. A separate service, such as `npx zelkova-slack`, has no lock and no fence.
+
 ## Conclusion
 
 The chat session manager lets a model pick a workflow, but the model cannot start a run. The router, the [permission](../../terms/permission/README.md) check and the yes of the person stay between the model and the run.
