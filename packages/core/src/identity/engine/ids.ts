@@ -18,8 +18,8 @@ export const AUTH_ID_PREFIXES: Readonly<Record<string, string>> = {
 };
 
 /**
- * The `generateId` function for Better Auth. Each ID is a prefix and a ULID, as the
- * conventions of the core contracts state.
+ * The `generateId` function for Better Auth. Each ID is a prefix and a ULID, as
+ * `contracts/ids.ts` states.
  *
  * A user row takes the ID of its account, and identity always passes that ID. So a
  * request for a new user ID is a bug, and the function throws.

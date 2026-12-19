@@ -27,9 +27,8 @@ export interface Restriction {
 /**
  * What the tools module, with the tool loop of a model, needs from the runtime.
  * Only that module may use it. The executor (issue #15) implements it.
- * `markUnsafe` takes the tool name, for the `tool` column of `run_unsafe_calls`. The
- * spec gives it no parameter, so the parameter is an addition. `approval` takes the
- * name of the wait, and returns the account that answered it. That is an addition too.
+ * `markUnsafe` takes the tool name, for the `tool` column of `run_unsafe_calls`.
+ * `approval` takes the name of the wait, and returns the account that answered it.
  * `current` returns the workflow name, which the tool loop gives to the LLM provider
  * for the usage records.
  */

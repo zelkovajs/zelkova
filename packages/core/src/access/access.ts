@@ -173,7 +173,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
   // Read each credential and open each adapter. Startup waits at most
   // ADAPTER_OPEN_WAIT_MS for the opens. An adapter whose open has not ended then is
   // unavailable until the open ends. A change of a credential later opens a fresh
-  // adapter, as part "Connection credentials" states.
+  // adapter.
   const drainTimeoutMs = positiveDuration(
     'access.credentialDrainTimeout',
     options.settings?.credentialDrainTimeout ?? ACCESS_SETTING_DEFAULTS.credentialDrainTimeout,

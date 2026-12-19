@@ -466,7 +466,7 @@ describe('metrics', () => {
   });
 });
 
-describe('conventions of /v1', () => {
+describe('the common rules of /v1', () => {
   it('sends the request ID and Cache-Control: no-store on each response', async () => {
     const h = await open();
     const ok = await send(h, '/v1/workflows', { cookie: h.alice.cookie });

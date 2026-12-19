@@ -96,7 +96,7 @@ export function createAdapterAuth(deps: IdentityDeps): Pick<Authenticator, 'adap
   };
 
   /**
-   * Flow 3 of "Linking a channel account": the automatic link by email. The account
+   * The link by email of a channel account: the automatic link. The account
    * email is unique, so at most one active person account matches.
    */
   const linkByEmail = async (
