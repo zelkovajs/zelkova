@@ -119,6 +119,8 @@ export class PostgresAdapter implements DataAdapter {
   #pool: PostgresPool | null = null;
   /** True after a check found each migration in the database, or for an adapter without migrations. */
   #migrated = false;
+  /** The migrations that the last check found missing. */
+  #pending: readonly string[] = [];
 
   constructor(config: PostgresConfig, options: PostgresAdapterOptions = {}) {
     const problems: string[] = [];
@@ -220,7 +222,11 @@ export class PostgresAdapter implements DataAdapter {
       if ((error as { code?: unknown }).code !== UNDEFINED_TABLE) throw toPostgresError(error, null);
       applied = new Set();
     }
+    // A concurrent check that ended first can have found each migration. Then this older
+    // result must not set the list again, because no later call runs the check (#837).
+    if (this.#migrated) return;
     const missing = (this.#config.migrations ?? []).map((m) => m.id).filter((id) => !applied.has(id));
+    this.#pending = missing;
     if (missing.length > 0) {
       throw new ZelkovaError(
         'conflict',
@@ -229,6 +235,10 @@ export class PostgresAdapter implements DataAdapter {
       );
     }
     this.#migrated = true;
+  }
+
+  pendingMigrations(): readonly string[] {
+    return this.#pending;
   }
 
   async close(): Promise<void> {

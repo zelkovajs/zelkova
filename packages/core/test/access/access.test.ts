@@ -262,6 +262,25 @@ describe('an adapter whose database lacks a migration (#800)', () => {
     expect(f.access.pendingMigrations()).toEqual(['crm-db']);
     await f.access.close();
   });
+
+  it('reports an open adapter while a call has found a missing migration (#837)', async () => {
+    let pending: string[] = [];
+    const crm = fakeBinding('crm-db');
+    const open = crm.open.bind(crm);
+    crm.open = async (credential) => Object.assign((await open(credential)) as object, { pendingMigrations: () => pending });
+    const f = await startAccess({
+      roles,
+      declared: declaredPermissions,
+      bindings: [crm, fakeBinding('warehouse')],
+      secrets: fakeSecrets({ 'connection.crm-db': 'pw', 'connection.warehouse': 'pw' }),
+    });
+    expect(f.access.pendingMigrations()).toEqual([]);
+    pending = ['x'];
+    expect(f.access.pendingMigrations()).toEqual(['crm-db']);
+    pending = [];
+    expect(f.access.pendingMigrations()).toEqual([]);
+    await f.access.close();
+  });
 });
 
 describe('the open of an adapter whose host gives no answer (#690)', () => {

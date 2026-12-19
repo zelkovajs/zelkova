@@ -83,8 +83,9 @@ export interface AccessManagement extends AccessCheck {
 /** Access management that `createAccess` started. */
 export interface RunningAccess extends AccessManagement {
   /**
-   * The names of the unavailable adapters whose last open failed because their database
-   * lacks a migration: the reason `pending_migrations`. `/readyz` reads it.
+   * The names of the adapters whose database lacks a migration. An unavailable adapter
+   * counts if its last open failed with the reason `pending_migrations`. An open adapter
+   * counts while its `pendingMigrations()` is not empty. `/readyz` reads it.
    */
   pendingMigrations(): string[];
   /** Closes each adapter instance that startup opened. Used at shutdown. */

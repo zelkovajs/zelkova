@@ -15,6 +15,11 @@ export interface AdapterLifecycle {
   /** Called with the secret named in the adapter's `credentials`, or null; again on every replacement, on a fresh instance. */
   open(credential: string | null): Promise<void>;
   close(): Promise<void>;
+  /**
+   * The IDs of the migrations that the last check found missing in the database. `/readyz`
+   * answers 503 while the list is not empty. An adapter without migrations omits it.
+   */
+  pendingMigrations?(): readonly string[];
 }
 
 export interface AdapterOperation { input: z.ZodTypeAny; output?: z.ZodTypeAny; effect: 'read' | 'write' }

@@ -362,12 +362,15 @@ describe('migrations (#800)', () => {
       { driver: pgliteDriver(own, options).driver },
     );
     await adapter.open('secret');
+    expect(adapter.pendingMigrations()).toEqual([]);
     options.unreachable = false;
     const error = await adapter.execute('one', {}, ctx()).catch((reason: unknown) => reason);
     expect((error as ZelkovaError).code).toBe('conflict');
     expect((error as ZelkovaError).details?.reason).toBe('pending_migrations');
+    expect(adapter.pendingMigrations()).toEqual(['202702010000_crm_later']);
     await own.exec(`insert into schema_migrations (id, module, checksum) values ('202702010000_crm_later', 'app', 'x')`);
     expect(await adapter.execute('one', {}, ctx())).toEqual([{ one: 1 }]);
+    expect(adapter.pendingMigrations()).toEqual([]);
     await adapter.close();
   });
 

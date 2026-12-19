@@ -50,6 +50,9 @@ Each adapter implements `AdapterLifecycle`: `open(credential)` and `close()`.
 - `open` receives the value of the stored secret, or `null` if the configuration has
   no `credentials`. Connect here, and check the credential.
 - `close` releases each connection. Zelkova calls it before it drops the instance.
+- `pendingMigrations()` is optional. It returns the IDs of the migrations that the
+  last check found missing in the database. `/readyz` answers `503` while the list is
+  not empty.
 
 The application gives the secret name in the `credentials` field of the configuration.
 Zelkova reads the secret, and gives its value to `open`. The adapter never reads the

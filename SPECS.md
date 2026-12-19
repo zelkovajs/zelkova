@@ -715,7 +715,7 @@ So the test refuses each `drop`, `rename`, change of a column type, `set not nul
 - The command connects to an adapter target with `ZELKOVA_MIGRATE_URL__<ADAPTER>`. The adapter name is in capital letters, with `_` in place of `-`. The command reads each variable before it changes a database. Only the command reads it, and no message holds its value.
 - After the migrations, the command gives `select` on `schema_migrations` to the `user` of the adapter.
 - `--status` lists each target. `--baseline <id>` records each pending application migration up to the ID as applied, in the target that holds the ID. It runs no statement, no other migration and no upgrade hook.
-- The startup check of the system store covers its application migrations. The open of a PostgreSQL adapter with migrations reads `schema_migrations`. If the database lacks a migration, the open fails with `conflict`, reason `pending_migrations`. Then the adapter is unavailable, and `/readyz` reports `migrations: pending`. If the server is not reachable at the open, the first call does the check. Each call then fails with the same error, and `/readyz` does not report it.
+- The startup check of the system store covers its application migrations. The open of a PostgreSQL adapter with migrations reads `schema_migrations`. If the database lacks a migration, the open fails with `conflict`, reason `pending_migrations`. Then the adapter is unavailable, and `/readyz` reports `migrations: pending`. If the server is not reachable at the open, the first call does the check. Each call then fails with the same error and does the check again. The adapter gives the missing migrations of the last check through `pendingMigrations()` of `AdapterLifecycle`. `/readyz` reports `migrations: pending` while the list is not empty (#837).
 - The compatibility test above does not cover an application migration. The guide gives the rule: add first, remove in a later release.
 
 **Encryption.** `encrypt` serializes the value to JSON, encrypts it with the active data key and a fresh random nonce, and returns a blob in the format above. `decrypt` reads the data key ID from the blob, finds that key in memory, and checks the tag. Unwrapped data keys stay in memory for the life of the process and are never written to disk or logs.
@@ -2516,6 +2516,11 @@ export interface AdapterLifecycle {
   /** Called with the secret named in the adapter's `credentials`, or null; again on every replacement, on a fresh instance. */
   open(credential: string | null): Promise<void>;
   close(): Promise<void>;
+  /**
+   * The IDs of the migrations that the last check found missing in the database. `/readyz`
+   * answers 503 while the list is not empty. An adapter without migrations omits it.
+   */
+  pendingMigrations?(): readonly string[];
 }
 
 export interface AdapterOperation { input: z.ZodTypeAny; output?: z.ZodTypeAny; effect: 'read' | 'write' }
