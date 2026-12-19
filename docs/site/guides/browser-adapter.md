@@ -397,12 +397,27 @@ Zelkova applies these rules to each browser connection:
 ## What Zelkova does not do
 
 The browser adapter automates a site for a person who may use it. It does not hide
-the automation. Zelkova has:
+the automation from an anti-bot check. Zelkova has:
 
 - no stealth mode;
+- no user agent option for each connection;
+- no launch arguments for the worker browser from a connection or an adapter;
 - no bypass of an anti-bot check;
 - no CAPTCHA solver;
 - no AI browsing: no model drives the browser.
+
+The worker runs Chromium in headless mode. Headless Chromium sends `HeadlessChrome` in
+its user agent, and some sites refuse that browser. So the adapter gives each browser
+context the user agent of a normal Chrome on Linux. `<major>` is the major version of
+the worker browser:
+
+```text
+Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<major>.0.0.0 Safari/537.36
+```
+
+The adapter sets only the user agent. It does not hide the other signs of
+automation. The browser of `zelkova-browser login` is not headless, and it sends its own
+user agent.
 
 Read the terms of service of the website before you automate it. If the site does not
 allow automated access, do not use a browser adapter.
