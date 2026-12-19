@@ -70,21 +70,21 @@ lines, shortened:
 PASS check 1: 0 2 * * * in Asia/Seoul is 17:00Z on the day before ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z","2027-01-03T17:00:00.000Z"]
 PASS check 1: 30 2 * * * in Europe/Berlin fires once at 03:00 local (01:00Z) on the spring day ["2027-03-28T01:00:00.000Z","2027-03-29T00:30:00.000Z"]
 PASS check 1: 30 2 * * * in Europe/Berlin fires once (02:30 CEST, 00:30Z) on the autumn day ["2027-10-31T00:30:00.000Z","2027-11-01T01:30:00.000Z"]
-PASS check 1: croner fires */30 * * * * on both 02:00 and both 02:30 of the autumn day (rule: once) ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T01:00:00.000Z","2027-10-31T01:30:00.000Z"]
-PASS check 1: croner skips 02:15 of 15 * * * * on the spring day (rule: 03:00) ["2027-03-28T00:15:00.000Z","2027-03-28T01:15:00.000Z"]
+PASS check 1: croner fires */30 * * * * on both 02:00 and both 02:30 of the autumn day (SPECS: once) ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T01:00:00.000Z","2027-10-31T01:30:00.000Z"]
+PASS check 1: croner skips 02:15 of 15 * * * * on the spring day (SPECS: 03:00) ["2027-03-28T00:15:00.000Z","2027-03-28T01:15:00.000Z"]
 PASS check 1: croner fires 30 1,2 * * * twice at 02:30 by default, and once with fixedTimeRule no-wildcard {...}
 PASS check 1: croner throws on an unknown time zone at the first nextRun "CronDate: Failed to convert date to timezone 'Mars/Base'. Th"
 PASS check 1: mode '5-part' refuses a pattern with seconds "CronPattern: mode '5-part' requires exactly 5 parts, but pat"
-PASS check 1: nextDue of the scheduler gives the time rule for 0 2 * * * in Asia/Seoul from 2027-01-01T00:00:00Z ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z"]
-PASS check 1: nextDue of the scheduler gives the time rule for 30 2 * * * in Europe/Berlin from 2027-03-27T12:00:00Z ["2027-03-28T01:00:00.000Z","2027-03-29T00:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives the time rule for 30 2 * * * in Europe/Berlin from 2027-10-30T12:00:00Z ["2027-10-31T00:30:00.000Z","2027-11-01T01:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives the time rule for */30 * * * * in Europe/Berlin from 2027-10-30T23:45:00Z ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T02:00:00.000Z"]
-PASS check 1: nextDue of the scheduler gives the time rule for 15 * * * * in Europe/Berlin from 2027-03-28T00:00:00Z ["2027-03-28T00:15:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:15:00.000Z"]
-PASS check 1: nextDue of the scheduler gives the time rule for */30 * * * * in Europe/Berlin from 2027-03-28T00:15:00Z ["2027-03-28T00:30:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives the time rule for 30 2 * * * in Europe/Berlin from 2027-10-31T01:10:00Z ["2027-11-01T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 0 2 * * * in Asia/Seoul from 2027-01-01T00:00:00Z ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-03-27T12:00:00Z ["2027-03-28T01:00:00.000Z","2027-03-29T00:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-10-30T12:00:00Z ["2027-10-31T00:30:00.000Z","2027-11-01T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for */30 * * * * in Europe/Berlin from 2027-10-30T23:45:00Z ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T02:00:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 15 * * * * in Europe/Berlin from 2027-03-28T00:00:00Z ["2027-03-28T00:15:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:15:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for */30 * * * * in Europe/Berlin from 2027-03-28T00:15:00Z ["2027-03-28T00:30:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-10-31T01:10:00Z ["2027-11-01T01:30:00.000Z"]
 PASS check 2: DBOS cronTimezone gives 0 2 * * * in Asia/Seoul ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z"]
-INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the spring day (rule: 2027-03-28T01:00Z) ["2027-03-29T00:30:00.000Z","2027-03-30T00:30:00.000Z"]
-INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the autumn day (rule: once on 2027-10-31) ["2027-10-31T00:30:00.000Z","2027-10-31T01:30:00.000Z","2027-11-01T01:30:00.000Z"]
+INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the spring day (SPECS: 2027-03-28T01:00Z) ["2027-03-29T00:30:00.000Z","2027-03-30T00:30:00.000Z"]
+INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the autumn day (SPECS: once on 2027-10-31) ["2027-10-31T00:30:00.000Z","2027-10-31T01:30:00.000Z","2027-11-01T01:30:00.000Z"]
 INFO check 3: PGlite {"package":"0.6.0","version":"PostgreSQL 19.0 (PGlite 0.6.0) on wasm32-unknown-emscripten, ..."}
 PASS check 3: select ... for update skip locked runs on PGlite and claims the due rows in order {"name":"first","ids":["sch_1","sch_2"]}
 PASS check 3: a second tick at the same moment waits for the first, and then claims nothing {"name":"second","ids":[]}

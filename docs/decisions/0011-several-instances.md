@@ -101,7 +101,7 @@ INFO step 1b: the times from the kill, s {"toRecoveredAt":57.4,"toStepStartAgain
 INFO step 2: the time from the spawn of zelkova start to the control server, s {"s":4}
 INFO step 2a: SIGTERM with no run: the time to the exit, s {"s":0.1,"code":0}
 INFO step 2b: SIGTERM while a run waits: the time to the exit, s {"s":30.1,"code":0,"grace":"30s"}
-GAP #645 step 2b: the shutdown does not wait runtime.shutdownGrace for a run at a wait (rule: "until runs reach a step boundary or a wait") {"ms":30117}
+GAP #645 step 2b: the shutdown does not wait runtime.shutdownGrace for a run at a wait (SPECS: "until runs reach a step boundary or a wait") {"ms":30117}
 INFO step 2b: the DBOS line at the end of the drain {"line":"Shutting down while 1 workflows are still running: run_01M9F37EM3QN2MABB45WA6PSJ8"}
 PASS step 2b: the instance sets stopped_at
 PASS step 2b: the other instance recovers the runs of the stopped instance
@@ -116,7 +116,7 @@ PASS step 2c: after the answer, the run finishes on the other instance
 PASS step 2c: the step before the wait does not run again after the kill
 INFO step 2d: SIGTERM 2 s into a step of 8 s, instanceTimeout 5s: the time to the exit, s {"s":7.1,"code":0}
 INFO step 2d: the step started on the other instance during the drain {"again":false}
-GAP #648 step 2d: the run succeeds when both executions end the step (rule: a slow instance keeps the outcome single) {"status":"failed","cancelReason":"","errorCode":"internal","version":1,"dbosStatus":"SUCCESS","executor":" ...
+GAP #648 step 2d: the run succeeds when both executions end the step (SPECS: a slow instance keeps the outcome single) {"status":"failed","cancelReason":"","errorCode":"internal","version":1,"dbosStatus":"SUCCESS","executor":" ...
 INFO step 2e: SIGTERM 2 s into a step of 8 s, instanceTimeout 60s: the time to the exit, s {"s":6,"code":0}
 PASS step 2e: the drain lets the step and the rest of the run finish on the stopped instance
 == step 3
@@ -127,7 +127,7 @@ INFO step 3: a run that the old B admits after the migrate {"status":"waiting","
 INFO step 3: a run that the new A admits {"status":"waiting","version":2,"dbosStatus":"PENDING","executor":"trial-a","queue":"trial-wait@2","ranOn":"trial-a"}
 PASS step 3: the old instance admits and runs a version 1 run after the migrate
 PASS step 3: only the new instance runs the version 2 run
-GAP #613 step 3: the sweeper of the new A cancels the version 1 run that the old B admitted (rule: Upgrades) {"status":"waiting","version":1,"dbosStatus":"PENDING","executor":"trial-b","queue":"trial-wait@1"}
+GAP #613 step 3: the sweeper of the new A cancels the version 1 run that the old B admitted (SPECS: Upgrades) {"status":"waiting","version":1,"dbosStatus":"PENDING","executor":"trial-b","queue":"trial-wait@1"}
 INFO step 3: SIGTERM of the old B with its version 1 run waiting: the time to the exit, s {"s":30.1}
 INFO step 3: the version 1 run after the new B starts with the same instance ID {"status":"waiting","version":1,"dbosStatus":"ENQUEUED","executor":"trial-b","queue":"trial-wait@1"}
 INFO step 3: so the version 1 run stays waiting, and DBOS keeps its workflow in the queue trial-wait@1, which no instance reads {"stuck":true}
@@ -139,14 +139,14 @@ INFO step 4: the version 1 run before the kill {"status":"waiting","version":1,"
 PASS step 4: the version 2 instance recovers the killed version 1 instance
 PASS step 4: a run of a workflow version that both instances have runs its step again and finishes on the version 2 instance
 INFO step 4: the version 1 run 35 s after the recovery (sweeper task 5 checks runs older than 30 s) {"status":"waiting","version":1,"dbosStatus":"ENQUEUED","executor":"trial-a","queue":"trial-wait@1"}
-GAP #613 step 4: the version 2 instance resumes the run or cancels it (rule: Recovery without Conductor, sweeper task 4) {"status":"waiting","version":1,"dbosStatus":"ENQUEUED","executor":"trial-a","queue":"trial-wait@1"}
+GAP #613 step 4: the version 2 instance resumes the run or cancels it (SPECS: Recovery without Conductor, sweeper task 4) {"status":"waiting","version":1,"dbosStatus":"ENQUEUED","executor":"trial-a","queue":"trial-wait@1"}
 INFO step 4: so the run stays waiting in Zelkova, and DBOS keeps it ENQUEUED in a queue that no instance reads {"stuck":true}
 INFO step 4: the lines of the version 2 instance that name trial-wait@1 {"count":0,"first":null}
 PASS step 4: a new instance with the version 1 code takes the run from the queue
 PASS step 4: the run then finishes after its answer
 == step 5
 INFO step 5a: two migrate commands on an empty database [{"code":0,"s":35,"applied":33,"none":false},{"code":1,"s":33.9,"applied":0,"none":false}]
-GAP #646 step 5a: both commands end with exit code 0 (rule: a second migrate waits for the lock)
+GAP #646 step 5a: both commands end with exit code 0 (SPECS: a second migrate waits for the lock)
 INFO step 5a: the last line of the command that failed {"line":"canceling statement due to statement timeout"}
 PASS step 5a: each migration is applied once
 INFO step 5a: the DBOS tables after the two commands {"tables":14}

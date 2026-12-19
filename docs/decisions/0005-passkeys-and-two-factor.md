@@ -71,7 +71,7 @@ PASS check 1: twoFactor is in better-auth itself (better-auth/plugins)
 PASS check 1: the generator of Better Auth gives the committed migration.sql for the auth_ names
 PASS check 1: after migration.sql, the generator finds no table or column to add {"toBeCreated":0,"toBeAdded":0}
 PASS check 1: the tables are auth_passkeys and auth_two_factors, and auth_users has two_factor_enabled ["auth_passkeys","auth_two_factors"]
-PASS check 8: the trial sends the CSP of the console unchanged "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+PASS check 8: the trial sends the CSP of SPECS.md unchanged "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'"
 PASS check 3: an owner accepts an invitation with a passkey as the first credential, and gets a session "Signed in as alice@example.com."
 PASS check 3: the user row has the account ID, one auth_passkeys row, no password, and the invitation is used {...}
 PASS check 2: on http://localhost the RP ID is localhost, and the passkey is a discoverable credential {"rpId":"localhost","resident":true}

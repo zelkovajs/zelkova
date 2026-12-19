@@ -326,7 +326,8 @@ Identity serves the OAuth metadata under `/.well-known`.
 A custom console must serve the pages that identity sends a person to: `/sign-in`,
 `/invite/<token>`, `/consent` and `/link/<token>`.
 [Build a custom console](../guides/custom-console.md) states the values and the
-calls of each page. To serve no console, set `console.enabled` to `false`. The API
+calls of the first three pages. [Link a chat account](#link-a-chat-account) states the
+last page. To serve no console, set `console.enabled` to `false`. The API
 stays.
 
 The `/v1` API can change in a minor version before 1.0. The release notes name each
