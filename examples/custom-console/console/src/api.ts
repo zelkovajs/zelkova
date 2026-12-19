@@ -3,7 +3,7 @@ import type { Me, RunStatus, RunView, StartableWorkflow, StartableWorkflowList, 
 
 // The client of the example console. It calls only `/auth` and `/v1` on its own
 // origin, with the session cookie that the browser keeps. It stores no token.
-// SPECS.md, section "Console", part 2, states the contract.
+// docs/site/guides/custom-console.md states the contract.
 
 // `@zelkovajs/core/contracts` exports the response type of each `/v1` route. The
 // example imports them, so it keeps no copy. A type-only import adds no code to the bundle.

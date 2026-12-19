@@ -290,7 +290,7 @@ passed in both modes. Finding 1 below states the result.
 added capability. It worked with `CAP_SYS_ADMIN`, `DAC_READ_SEARCH` and an unconfined
 AppArmor profile. A container platform seldom gives that. So the mount belongs on the
 host, a VM with Tailscale in kernel mode. The container then gets the mount as a
-volume. Each host needs its own mount, and SPECS.md states none of this.
+volume. Each host needs its own mount, and the specification states none of this.
 
 **WebDAV through `adapter-http`.** `adapter-http` is a database adapter for JSON APIs.
 It allows only `GET`, `POST`, `PUT`, `PATCH` and `DELETE`, sends
@@ -478,26 +478,26 @@ PASS check acl: fetch reads hello.txt on port 8081, which the ACL does not allow
 RESULT: all checks passed
 ```
 
-## Gaps in SPECS
+## Gaps in the specification
 
-1. **Deployment.** SPECS.md has no part for the network path to the office in
+1. **Deployment.** The specification has no part for the network path to the office in
    arrangement A. It must state the sidecar, the mode, the tags, the grants, the route
    approval and the auth key or OAuth client.
 2. **Shipped adapters, PostgreSQL.** The configuration has no proxy setting. In
    userspace mode, `pg` needs a SOCKS5 stream for the pool and for the cancel client.
-3. **Shipped adapters, HTTP API.** SPECS.md states `NODE_USE_ENV_PROXY=1` only for the
+3. **Shipped adapters, HTTP API.** The specification states `NODE_USE_ENV_PROXY=1` only for the
    key service and 1Password. In userspace mode, `adapter-http` needs it too.
-4. **Shipped adapters, file system.** SPECS.md does not state where a NAS mount comes
+4. **Shipped adapters, file system.** The specification does not state where a NAS mount comes
    from. Question 5 shows that a container needs `CAP_SYS_ADMIN` for its own mount.
 5. **Shipped adapters.** No storage adapter reads WebDAV. In userspace mode, an SMB
    share is then not reachable.
 6. **Errors.** In userspace mode, `fetch` gets the answer of the proxy. A refused or
    closed path can give a `5xx` status from tailscaled, not from the API. The manual
-   run shows the status, and SPECS.md must state its error code.
+   run shows the status, and the specification must state its error code.
 7. **Instance identity.** A sidecar with no state makes a new device at each restart.
-   SPECS.md states `ZELKOVA_INSTANCE_ID` for a container deployment, but not the name
+   The specification states `ZELKOVA_INSTANCE_ID` for a container deployment, but not the name
    or the state of its tailnet device.
-8. **Browser connections.** SPECS.md does not state how the browser worker reaches an
+8. **Browser connections.** The specification does not state how the browser worker reaches an
    office site on the tailnet. In userspace mode, the filter proxy needs an upstream
    proxy setting.
 
@@ -534,8 +534,8 @@ The user was away during the trial. The agent made these choices.
 
 ## Consequences
 
-- SPECS.md gets the gaps above in a later issue.
+- The specification gets the gaps above in a later issue.
 - `adapter-postgres` gets a proxy setting only if a deployment must use userspace
   mode.
-- The manual run on 2026-12-11 met item 2 of #610. SPECS.md and the Tailscale guide
+- The manual run on 2026-12-11 met item 2 of #610. The specification and the Tailscale guide
   keep a mark on each part that the run did not check.

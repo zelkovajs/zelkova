@@ -42,7 +42,7 @@ function ScopeField({ value, accounts, onChange }: { value: RunScope; accounts: 
 /**
  * `/runs`: the runs of the person, newest first. A person with `zelkova:runs-all` also
  * chooses All runs or the runs of one account. Those lists show the account and the
- * trigger of each run. SPECS.md, section "Console".
+ * trigger of each run.
  */
 export function RunsPage() {
   const permissions = useQuery(meQuery).data?.access.permissions ?? [];

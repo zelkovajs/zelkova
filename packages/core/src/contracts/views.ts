@@ -4,8 +4,8 @@ import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
 // The response types of the `/v1` routes. A console, the built-in one or a custom one,
-// reads these types. The rule of SPECS.md, section "Compatibility of the public
-// interfaces", covers each of them. The module that owns each type exports it again.
+// reads these types. The compatibility rule of the public interfaces covers each of
+// them. The module that owns each type exports it again.
 // `LogView` and `LogPage` are in `log.ts`.
 
 /** The status of a run. The runtime owns it. */
@@ -13,7 +13,7 @@ export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed
 
 /**
  * A run as a caller sees it: the body of `GET /v1/runs/{id}` and of
- * `POST /v1/workflows/{name}/runs`. SPECS.md, section "Router and runs".
+ * `POST /v1/workflows/{name}/runs`.
  */
 export interface RunView {
   id: RunId; workflow: string; workflowVersion: number; status: RunStatus;
@@ -53,8 +53,7 @@ export interface RunPage {
 export type StepStatus = 'retrying' | 'completed' | 'failed';
 
 /**
- * One step of a run, with its attempts grouped under its name. SPECS.md, section
- * "Router and runs", part "4. Behavior" (Steps of a run).
+ * One step of a run, with its attempts grouped under its name.
  */
 export interface StepView {
   name: string;
@@ -97,7 +96,7 @@ export interface StartableWorkflowList {
 export type SystemRole = 'owner' | 'admin' | 'member';
 export type AccountStatus = 'invited' | 'active' | 'suspended';
 
-/** An account. Identity owns it. SPECS.md, section "Identity". */
+/** An account. Identity owns it. */
 export interface Account {
   id: AccountId;
   kind: 'person' | 'service';
@@ -423,8 +422,8 @@ export interface ListedAdminAccount extends AdminAccount {
 }
 
 /**
- * The second factors of a person, as counts and flags only (SPECS.md, Identity, "The
- * factors in the account list"). It holds no secret, no passkey ID and no TOTP data.
+ * The second factors of a person, as counts and flags only. It holds no secret, no
+ * passkey ID and no TOTP data.
  */
 export interface AccountFactors {
   /** The count of the passkeys of the person. */
@@ -510,7 +509,7 @@ export interface ModelCapabilities {
 
 /**
  * One registered model, in `GET /v1/admin/models`. `capabilities` is `null` for a model
- * whose adapter did not open. The spec gives no `null` there, so the `null` is an addition.
+ * whose adapter did not open.
  */
 export interface ModelView {
   name: string;

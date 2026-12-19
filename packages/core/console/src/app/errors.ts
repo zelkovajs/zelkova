@@ -26,8 +26,7 @@ export function inputIssues(error: ApiError): string[] {
 }
 
 /**
- * The text that the console shows for an error. It follows SPECS.md, section "Console",
- * part "5. Errors and edge cases". The text never holds HTML: React shows it as text.
+ * The text that the console shows for an error. The text never holds HTML: React shows it as text.
  */
 export function describeError(error: unknown): string {
   if (!(error instanceof ApiError)) return t('error.unknown');

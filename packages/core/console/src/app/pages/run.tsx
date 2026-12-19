@@ -100,8 +100,8 @@ function cancelReasonText(reason: string): string {
 }
 
 /**
- * The models that the run can use after it read a restricted data context. SPECS.md,
- * section "Console", part 4. An empty list states that the run can use no model.
+ * The models that the run can use after it read a restricted data context.
+ * An empty list states that the run can use no model.
  */
 function RestrictedModels({ models }: { models: readonly string[] }) {
   return (
@@ -349,7 +349,7 @@ export function RunPage({ id }: { id: string }) {
     queryClient.setQueryData(['run', id], next);
     void queryClient.invalidateQueries({ queryKey: ['runs'] });
   };
-  // SPECS.md, section "Console", part 5: a 409 on an answer reloads the run and tells the person.
+  // A 409 on an answer reloads the run and tells the person.
   const conflicted = (): void => {
     noticeRef.current = 'conflict';
     setNotice('conflict');

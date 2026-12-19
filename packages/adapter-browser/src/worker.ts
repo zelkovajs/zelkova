@@ -75,7 +75,7 @@ interface SharedConnection {
 }
 
 // One connection for each worker URL and secret in the process. The adapters of an
-// instance share it, as SPECS.md, section "Browser connections", part 4, states.
+// instance share it.
 // After browser.workerMaxAge, a new connection replaces it, and the old one closes
 // after its last call. So for a short time, two connections can be open (#807).
 const connections = new Map<string, SharedConnection>();

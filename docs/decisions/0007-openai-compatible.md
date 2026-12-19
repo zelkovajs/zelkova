@@ -9,9 +9,9 @@
 
 ## Question
 
-SPECS.md, section "Shipped adapters", names `@zelkovajs/model-openai` as an
+The specification, section "Shipped adapters", names `@zelkovajs/model-openai` as an
 "OpenAI-compatible" model adapter. How can one adapter serve the OpenAI API and the
-self-hosted runtimes that copy it? #488 builds the adapter, and #479 changes SPECS
+self-hosted runtimes that copy it? #488 builds the adapter, and #479 changes the specification
 from this record.
 
 1. Chat Completions or Responses. Which one the self-hosted runtimes support.
@@ -205,7 +205,7 @@ with a keyword such as `minLength` or `default`.
 The adapter maps each such `400` to `invalid_input`. The error does not tell the tool
 loop to stop the use of tools, so the administrator must set `tools: false` for that
 model (item 3). The LLM provider then refuses a request with tools before the call
-(SPECS.md, section "LLM provider", check 7).
+(the specification, section "LLM provider", check 7).
 
 ## Item 3: capabilities of a self-hosted model
 
@@ -387,21 +387,21 @@ Anthropic adapter uses its SDK, because the Anthropic API is one vendor.
 - The fake of the test is an in-process HTTP server, as in `checks.mjs`. The
   conformance reply `overloaded` becomes `503`, because Chat Completions has no `529`.
 
-## Gaps in SPECS
+## Gaps in the specification
 
-#479 makes these changes in SPECS.md.
+#479 makes these changes in the specification.
 
 1. Section "Shipped adapters", part "Model adapters", does not name the API. It must
    name Chat Completions.
 2. The configuration of the OpenAI-compatible adapter has only `model`,
    `credentials`, `price` and `baseUrl`. It needs `tools`, `structuredOutput`,
    `contextTokens` and possibly `tokenField` (item 3).
-3. SPECS does not state the default of `baseUrl`, or `credential_missing` without a key
+3. The specification does not state the default of `baseUrl`, or `credential_missing` without a key
    for OpenAI (item 6).
-4. SPECS states that `429` is `rate_limited`. `429` with `insufficient_quota` must be
+4. The specification states that `429` is `rate_limited`. `429` with `insufficient_quota` must be
    `source_unavailable` with `quota_exceeded` (item 4).
-5. SPECS states that a too-long request is `invalid_input` with `context_too_long`.
-   Ollama cannot give that error. SPECS must state the limit and the setup of
+5. The specification states that a too-long request is `invalid_input` with `context_too_long`.
+   Ollama cannot give that error. The specification must state the limit and the setup of
    `num_ctx` (item 4).
 6. `ModelResponse.usage` does not state that `inputTokens` excludes
    `cachedInputTokens`. `costOf` depends on that rule (item 4).
@@ -412,27 +412,27 @@ Anthropic adapter uses its SDK, because the Anthropic API is one vendor.
 9. A refusal of the model is `non_retryable` with `model_refused` in the Anthropic
    adapter. The error rules of "Model adapters" do not list it. They also do not list
    a reply that a content filter stopped: `non_retryable` with `content_filtered`.
-10. A `temperature` that a model refuses gives `invalid_input`. SPECS lets each
+10. A `temperature` that a model refuses gives `invalid_input`. The specification lets each
     workflow give a temperature, and does not state this case (item 3).
 11. WHITEPAPER.md, milestone 5, puts the restricted CRM context on a self-hosted
     model. The manual checklist must set the context of that model, and the
     `contextTokens` of its configuration (item 4).
 
 **Gaps that the manual run shows.** The manual run confirms the error rules, the usage
-rule and the reasoning rule of SPECS. It shows these gaps:
+rule and the reasoning rule of the specification. It shows these gaps:
 
 12. Section "Shipped adapters", part "OpenAI-compatible", states that the manual run is
     still to do. The run is complete. This change corrects that sentence.
 13. The same part states that #488 drops `tokenField` if each runtime obeys
     `max_completion_tokens`. Ollama does not obey it, so `tokenField` stays. This change
     corrects that sentence.
-14. SPECS does not state that Ollama ignores `max_completion_tokens`. With the default
+14. The specification does not state that Ollama ignores `max_completion_tokens`. With the default
     `tokenField`, an Ollama model has no output limit. PR #550 closed this gap (#546).
-15. SPECS does not state that a small model on vLLM can give only whitespace for
+15. The specification does not state that a small model on vLLM can give only whitespace for
     `json_schema`. The vLLM server then needs `disable_any_whitespace` with a named
     backend. PR #556 closed this gap (#548).
 16. The default `contextTokens` of 128,000 does not fit an Ollama model. Ollama 0.40.21
-    used 4096 tokens for `qwen3:1.7b`. SPECS already tells the administrator to set
+    used 4096 tokens for `qwen3:1.7b`. The specification already tells the administrator to set
     `num_ctx` and `contextTokens`. Without them, the default is 31 times the real
     context.
 
@@ -441,7 +441,7 @@ rule and the reasoning rule of SPECS. It shows these gaps:
 17. The rule "Structured output" of the part "OpenAI-compatible" states that strict
     mode refuses `minLength` and `default`. OpenAI, Ollama and vLLM accepted each of
     these keywords with `strict: true`. #562 removed `minLength` and `default` from the
-    keyword list of the adapter and corrected SPECS.
+    keyword list of the adapter and corrected the specification.
 
 ## The manual run
 
@@ -722,7 +722,7 @@ the first run.
 
 - #488 builds `packages/model-openai` on the adapter kit, with `fetch` and Chat
   Completions. It copies the mapping of `chat.mjs` and its cases from `checks.mjs`.
-- #479 makes the SPECS changes of the list above.
+- #479 makes the specification changes of the list above.
 - The manual checklist of milestone 5 sets `num_ctx` for the self-hosted model.
 - `tokenField` stays. PR #550 (#546) decided the output limit of an Ollama model.
   Without `tokenField`, the adapter chooses the field from `baseUrl`, so an Ollama
@@ -730,8 +730,8 @@ the first run.
 - #547 ran the manual run with the package, and checked two keywords of strict mode.
   The tool call and the structured output passed through the package on each runtime.
 - #562 removed `minLength` and `default` from `NOT_STRICT_KEYWORDS`, and corrected
-  SPECS (gap 17). The adapter now sends a schema with these keywords with
+  the specification (gap 17). The adapter now sends a schema with these keywords with
   `strict: true`. If a runtime accepts `minLength` but does not obey it, the schema
   check of the tool loop still refuses a bad reply. The other keywords of the list
   stay, because no run tested them.
-- #548 states the vLLM whitespace setting in SPECS and in the guide.
+- #548 states the vLLM whitespace setting in the specification and in the guide.

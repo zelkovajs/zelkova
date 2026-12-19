@@ -77,8 +77,7 @@ function digestOf(value: string): string {
  * The secret store of milestone 7. A secret store adapter holds each value: the
  * `database` store of the core, or a store outside Zelkova. The table `secret_refs`
  * keeps the name, the kind and the reference of each secret. The store keeps the last good value of each name in memory, and reads the
- * values again after a change, as SPECS.md, section "System store", part "The watch of
- * the secrets", states.
+ * values again after a change.
  */
 export function createSecretStore(options: SecretStoreOptions): SecretStoreInternals {
   const { db, adapter, clock, out } = options;

@@ -30,7 +30,7 @@ interface PublicClient {
 
 /**
  * `/consent`: a signed-in person approves an MCP client and chooses its permissions.
- * SPECS.md, section "Console", part 2, states the query and the calls of the page.
+ * docs/site/guides/custom-console.md states the query and the calls of the page.
  * The name and the URLs of a client are text from the client. React shows them as
  * text, and the page loads no logo and shows no link of the client.
  */

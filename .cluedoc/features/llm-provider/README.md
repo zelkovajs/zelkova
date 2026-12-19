@@ -5,7 +5,6 @@ sources:
   - packages/core/src/tools/model-loop.ts  # the tool loop around the turns of the provider
   - packages/core/src/application.ts  # builds the model clients from the provider and the tools module
   - packages/core/src/runtime/hooks.ts  # the run hooks save the turns and open the approval waits
-  - SPECS.md  # section "LLM provider"
 ---
 
 # LLM provider

@@ -30,7 +30,7 @@ async function call(method, path, body) {
   return { status: response.status, data };
 }
 
-/** The signed query of an OAuth authorization, or undefined. SPECS.md: `/sign-in` with `sig`. */
+/** The signed query of an OAuth authorization, or undefined. The page `/sign-in` gets it with `sig`. */
 const oauthQuery = new URLSearchParams(location.search).has('sig') ? location.search.slice(1) : undefined;
 
 /** After a sign-in: the OAuth redirect, else /account. */

@@ -6,8 +6,7 @@ import type { SystemStore } from '../store/index.js';
 import type { ReloginRuleSource, Relogins } from './types.js';
 import { waitEncContext, waitTopic } from './waits.js';
 
-// The re-login waits of SPECS.md, section "Router and runs", part "4. Behavior"
-// (Re-login waits), and section "Browser connections", part 4. The wrapper opens each
+// The re-login waits of the runtime and of the browser connections. The wrapper opens each
 // wait. This file answers the waits of a connection and wakes their runs.
 
 /** The question of a re-login wait. */

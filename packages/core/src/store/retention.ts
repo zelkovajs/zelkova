@@ -56,7 +56,7 @@ export interface RetentionRunOptions {
 }
 
 /**
- * Runs the retention job once, as SPECS.md states. The job takes the advisory lock
+ * Runs the retention job once. The job takes the advisory lock
  * `zelkova.retention`, and it does not wait for it. Then, for each target, it deletes
  * the rows with `purge_after` before now, in batches. Each batch commits on its own,
  * so an interrupted run keeps its deleted batches, and the next run continues.

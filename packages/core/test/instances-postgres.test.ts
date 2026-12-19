@@ -16,8 +16,8 @@ import { createIdGenerator, systemClock } from '../src/contracts/index.js';
 import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.js';
 
 // The opt-in test of milestone 6 (#618): two or three instance processes of `zelkova start`
-// on a real PostgreSQL server with the real DBOS. It runs router acceptance tests 3, 4, 5,
-// 32 and 45 of SPECS.md, and a `zelkova migrate` and a rolling restart while runs wait for
+// on a real PostgreSQL server with the real DBOS. It runs the recovery tests of the router,
+// and a `zelkova migrate` and a rolling restart while runs wait for
 // an approval. Two last cases check that a cancelled waiting run on a live instance ends
 // CANCELLED in DBOS, also when the run ends before the engine cancel (#679).
 // `support/postgres-report-instance.mjs` is the entry file of each instance.

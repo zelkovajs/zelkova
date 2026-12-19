@@ -25,8 +25,6 @@ function parse(args: readonly string[], options: { out?: { type: 'string' }; for
 /**
  * `zelkova secrets <command>`: `export` and `purge`, for a move of the values of the
  * table `secrets` to a different store, from v0.8.0 or from the `database` store.
- * SPECS.md, section "System store", parts "Upgrade from v0.8.0" and "A move to a
- * different store", state the steps.
  */
 export async function secretsCommand(args: readonly string[], context: CliContext): Promise<number> {
   const [sub, ...rest] = args;

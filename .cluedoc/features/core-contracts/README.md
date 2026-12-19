@@ -4,7 +4,6 @@ sources:
   - packages/core/src/contracts/
   - packages/adapter-kit/src/errors.ts
   - packages/adapter-kit/src/duration.ts
-  - SPECS.md  # section "Core contracts"
 ---
 
 # Core contracts

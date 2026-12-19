@@ -1,8 +1,16 @@
 #!/usr/bin/env node
 // Check the licence of each dependency of the repository against an allow-list.
 // Usage: node scripts/check-licences
-// SPECS.md, section "Deployment", part "The licence check", states the rules.
+//
+// The script reads `pnpm licenses list --json --recursive`, which holds the
+// production and the dev dependencies of each package of the workspace. In an SPDX
+// expression, each part of an `AND` must pass, and one part of an `OR` must pass.
+// A package with no licence, an unknown licence or a licence outside ALLOWED fails.
+// The check also fails when `pnpm-lock.yaml` installs a package of FORBIDDEN.
 // The script prints each package that fails and exits with code 1.
+//
+// The pre-push hook runs this script first in `CHECK_CMD`. The `pack` job of
+// `.github/workflows/release.yml` runs it before `pnpm build`.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -106,7 +114,7 @@ for (const [group, packages] of Object.entries(groups)) {
 if (failures.length) {
   console.error('check-licences: these packages fail the licence check:');
   for (const line of failures) console.error(`  ${line}`);
-  console.error('check-licences: SPECS.md, section "Deployment", states the allow-list.');
+  console.error('check-licences: scripts/check-licences states the allow-list.');
   process.exit(1);
 }
 console.log(`check-licences: ${count} package versions pass.`);

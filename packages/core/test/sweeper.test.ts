@@ -308,7 +308,7 @@ describe('the row of an instance', () => {
   });
 });
 
-// The shutdown drain of SPECS.md, section "Router and runs", part "Shutdown" (#645).
+// The shutdown drain (#645).
 describe('the shutdown drain', () => {
   it('test 18: stops after the grace with two runs in steps, and another instance resumes both', async () => {
     blocked = 2;

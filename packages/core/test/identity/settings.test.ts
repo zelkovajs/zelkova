@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveIdentitySettings } from '../../src/identity/index.js';
 
 describe('resolveIdentitySettings', () => {
-  it('applies the defaults of SPECS.md', () => {
+  it('applies the defaults', () => {
     expect(resolveIdentitySettings({ publicUrl: 'https://zelkova.example.com/' })).toEqual({
       publicUrl: 'https://zelkova.example.com',
       sessionLifetimeMs: 7 * 86_400_000,

@@ -12,8 +12,8 @@ import { FakeDbos } from './support/fake-dbos.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness, HarnessOptions } from './support/harness.js';
 
-// The waits of SPECS.md, section "Router and runs", part "4. Behavior" (Waits, Answering
-// a wait, The instance limit, Reading and listing), on the in-memory engine.
+// The waits: the answer, the instance limit, the read and the list, on the in-memory
+// engine.
 
 type Script = (input: { marker?: string }, ctx: WorkflowContext) => Promise<unknown>;
 let script: Script = async () => null;

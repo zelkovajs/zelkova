@@ -36,8 +36,7 @@ export function isDatabaseSecretStore(adapter: SecretStoreAdapter | undefined): 
 
 /**
  * The `database` secret store. It keeps each value in `secrets.value_enc`, encrypted
- * with the data keys. A reference is the name of the secret. SPECS.md, section "System
- * store", part "The `database` secret store", states the rules.
+ * with the data keys. A reference is the name of the secret.
  */
 export function databaseSecretStore(db: Kysely<Database>, crypto: Crypto, now: () => Date): DatabaseSecretStore {
   let last: { state: 'ok' | 'unavailable' | 'unknown'; code: ErrorCode | null; at: string | null } = { state: 'unknown', code: null, at: null };

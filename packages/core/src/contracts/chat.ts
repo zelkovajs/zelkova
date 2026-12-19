@@ -1,7 +1,7 @@
 import type { AccountId, AdapterRegistrationId, ChatSessionId, RunId, WaitId } from './ids.js';
 
-// The wire types of the chat endpoint and the outbox, copied from SPECS.md, section "Chat session
-// manager", part "2. Public interface". The adapter kit checks its own copies against them.
+// The wire types of the chat endpoint and the outbox of the chat session manager. The
+// adapter kit checks its own copies against them.
 
 /** A thread is scoped to one adapter registration, or to the web for session callers. */
 export type ThreadRef = { adapterId: AdapterRegistrationId | null; thread: string };

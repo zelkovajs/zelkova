@@ -1,8 +1,6 @@
 import type { z } from 'zod';
 
-// The contracts of a database adapter and a storage adapter. SPECS.md, section "Tools,
-// data contexts, and adapters", part "2. Public interface", file `adapters.ts`, states
-// them. `@zelkovajs/core` imports the decorators from here, so `defineAdapters` of the
+// The contracts of a database adapter and a storage adapter. `@zelkovajs/core` imports the decorators from here, so `defineAdapters` of the
 // core reads the kind that each decorator records.
 
 export interface AdapterCallContext {

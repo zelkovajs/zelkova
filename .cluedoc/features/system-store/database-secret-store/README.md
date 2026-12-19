@@ -6,7 +6,6 @@ sources:
   - packages/core/src/store/legacy-secrets.ts  # the upgrade hook, export and purge
   - packages/core/src/store/secret-store.ts  # the choice of the store, and its default
   - docs/site/concepts/secrets-and-connections.md  # the page for users
-  - SPECS.md  # section "System store", part "The `database` secret store"
 ---
 
 # Database secret store

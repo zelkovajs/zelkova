@@ -78,7 +78,7 @@ const LISTEN_RETRY_MS = 5_000;
 const KEY_SERVICE_PROBE_TTL_MS = 60_000;
 
 /**
- * Opens the system store, as the startup steps of SPECS.md state:
+ * Opens the system store in these startup steps:
  *
  * 1. Refuses the `env` master key provider when `NODE_ENV` is `production`. This
  *    check runs before the store opens a connection.

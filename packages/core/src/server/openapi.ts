@@ -9,7 +9,7 @@ import type { ApiResponses } from './api.js';
 import { ROUTE_DOCS } from './routes.js';
 import type { RouteDoc } from './routes.js';
 
-// The OpenAPI description of SPECS.md, section "Entry points", part "4. Behavior" (OpenAPI).
+// The OpenAPI description of the web server.
 
 /** An OpenAPI 3.1 document, as JSON. */
 export type OpenApiDocument = { openapi: '3.1.1' } & Record<string, unknown>;

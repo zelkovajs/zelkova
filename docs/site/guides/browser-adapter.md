@@ -400,6 +400,7 @@ The browser adapter automates a site for a person who may use it. It does not hi
 the automation. Zelkova has:
 
 - no stealth mode;
+- no change to the user agent;
 - no bypass of an anti-bot check;
 - no CAPTCHA solver;
 - no AI browsing: no model drives the browser.

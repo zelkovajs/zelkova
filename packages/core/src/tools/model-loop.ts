@@ -17,7 +17,7 @@ import type { RunHooks } from '../runtime/index.js';
 
 import type { ModelToolResult, ModelToolSet, ToolsModule } from './types.js';
 
-// The tool loop of a model: SPECS.md, section "LLM provider", part "4. Behavior". The
+// The tool loop of a model. The
 // runtime group runs it. The LLM provider checks and sends one model turn at a time.
 
 /** What the tool loop needs from the LLM provider. */

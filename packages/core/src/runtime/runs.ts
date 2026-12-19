@@ -67,7 +67,7 @@ export interface RunServiceOptions {
 
 /**
  * Makes the view of a run for a caller. With `full`, the view holds the result and
- * the error message. SPECS.md gives those only to the starter and to administrators.
+ * the error message. Only the starter and the administrators get those.
  */
 export async function viewOf(records: RunRecords, row: RunRow, full: boolean): Promise<RunView> {
   const view: RunView = {
@@ -84,7 +84,7 @@ export async function viewOf(records: RunRecords, row: RunRow, full: boolean): P
     // Context names come from the code, so they are not organization data either.
     restrictedContexts: row.restricted_contexts,
   };
-  // SPECS.md, section System store, part "A lost master key": a lost value does not fail the view.
+  // A lost master key: a lost value does not fail the view.
   const lost: NonNullable<RunView['lost']> = [];
   if (full && row.result_enc !== null) {
     const result = await unlessLost(records.result(row));
@@ -121,7 +121,7 @@ export interface RunService extends Runs {
   cancelRun(row: RunRow, reason: string): Promise<boolean>;
 }
 
-/** The run service of SPECS.md, section "Router and runs": reads, lists, answers, cancels and settles runs. */
+/** The run service: reads, lists, answers, cancels and settles runs. */
 export function createRunService(options: RunServiceOptions): RunService {
   const { store, records, access, clock, subscribe } = options;
   const { db, crypto } = store;
@@ -201,7 +201,7 @@ export function createRunService(options: RunServiceOptions): RunService {
   const get = async (caller: Caller, id: RunId): Promise<RunView> => render(await visible(caller, id));
 
   /**
-   * SPECS.md, section "Router and runs", part "4. Behavior" (Cancellation). The guarded
+   * Cancellation. The guarded
    * update moves the run to `cancelled` and cancels its open wait in one transaction. If
    * the status changed first, the update reads the run again and tries again. Then the
    * engine cancels its workflow.

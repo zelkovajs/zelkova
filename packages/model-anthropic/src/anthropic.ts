@@ -15,8 +15,7 @@ import type {
   ModelUsage,
 } from '@zelkovajs/adapter-kit/contracts';
 
-// SPECS.md, section "Shipped adapters", part "Model adapters", states the rules of this
-// adapter. It sends text, structured output and tool calls.
+// The Anthropic model adapter. It sends text, structured output and tool calls.
 //
 // A thinking block of the vendor goes into a `vendor` part with the vendor `anthropic`.
 // The tool loop sends each such part back in the next request, at the same place.
@@ -140,7 +139,7 @@ export class AnthropicModel implements ModelAdapter {
 
   /**
    * Sends one request to the Messages API.
-   * @throws {ZelkovaError} with the code of the error table in SPECS.md. An aborted
+   * @throws {ZelkovaError} with the code of `mapError`. An aborted
    *   signal rejects with the reason of the signal, or with `cancelled`.
    */
   async complete(request: ModelRequest, ctx: AdapterCallContext): Promise<ModelResponse> {
@@ -363,8 +362,7 @@ function toStopReason(reason: Anthropic.StopReason | Anthropic.Beta.BetaStopReas
 const CONTEXT_TOO_LONG = /prompt is too long|context window|too many (input )?tokens/i;
 
 /**
- * Maps an error of the SDK to a `ZelkovaError` with the rules of SPECS.md, section
- * "Shipped adapters": `429` is `rate_limited` with the retry delay, overload and `5xx`
+ * Maps an error of the SDK to a `ZelkovaError` with these rules: `429` is `rate_limited` with the retry delay, overload and `5xx`
  * are `source_unavailable`, a rejected key is `source_unavailable` with
  * `credential_rejected`, and a too long request is `invalid_input` with `context_too_long`.
  */

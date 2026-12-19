@@ -2,7 +2,7 @@ import type { ColumnType, Generated } from 'kysely';
 
 import type { Migration, RetentionTarget } from '../store/index.js';
 
-/** A row of the `schedules` table of SPECS.md, section "Scheduled tasks", part "3. Data". */
+/** A row of the `schedules` table. */
 export interface SchedulesTable {
   id: string;
   name: string;
@@ -18,7 +18,7 @@ export interface SchedulesTable {
   paused_reason: 'account-suspended' | null;
   next_due_at: Date | null;
   last_run_id: string | null;
-  /** The due time that waits for the previous run, for `overlap: 'queue'`. An addition to the spec. */
+  /** The due time that waits for the previous run, for `overlap: 'queue'`. */
   queued_due_at: Date | null;
   /** Milestone 7: the module that keeps the record, or null for a record of a person. */
   managed_by: ColumnType<'browser' | null, 'browser' | null | undefined, 'browser' | null>;

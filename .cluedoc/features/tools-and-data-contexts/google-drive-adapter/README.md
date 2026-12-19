@@ -4,7 +4,6 @@ sources:
   - packages/adapter-gdrive/src/  # the adapter, the error map and the login command
   - packages/adapter-gdrive/test/  # the conformance run and the in-process fake of Drive
   - packages/core/src/testing/storage.ts  # the storage conformance suite
-  - SPECS.md  # section "Shipped adapters", part "Google Drive"
 ---
 
 # Google Drive adapter

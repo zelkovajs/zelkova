@@ -7,8 +7,8 @@ import { encodeBlob, runRetention } from '../../src/store/index.js';
 import { PUBLIC_URL, newChatHarness, say, script } from './support/harness.js';
 import type { ChatHarness } from './support/harness.js';
 
-// SPECS.md, section "Chat session manager": the relays, the outbox and the answer flow.
-// Acceptance tests 9, 10 and 11. The model is scripted.
+// The chat session manager: the relays, the outbox and the answer flow. The model is
+// scripted.
 
 const DAY_MS = 24 * 60 * 60_000;
 // PGlite and the application start in each test, which takes several seconds on a busy machine.

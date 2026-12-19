@@ -6,7 +6,7 @@ import { newIdentityHarness, send, stepClock, tokenOf } from './support/harness.
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { API, CLIENT_ID, MCP, PASSWORD, attachAccess, claimsOf, flow, testTransport } from './support/oauth.js';
 
-// SPECS.md, section Identity, part "Authenticating a request": `Authenticator.bearer`
+// Identity: `Authenticator.bearer`
 // for the access tokens of client grants.
 
 const ROLES = { analyst: ['crm:read', 'reports:run'] } as const;

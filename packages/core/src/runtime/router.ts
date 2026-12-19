@@ -50,8 +50,7 @@ function canonicalJson(value: unknown): string {
 }
 
 /**
- * The router of SPECS.md, section "Router and runs". `submit` runs the checks 1 to 5
- * of "Admitting a request".
+ * The router. `submit` runs the checks 1 to 5 for the admission of a request.
  */
 export function createRouter(options: RouterOptions): Router {
   const { store, records, workflows, access, logger, settings, clock, ids, out } = options;

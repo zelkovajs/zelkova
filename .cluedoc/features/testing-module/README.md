@@ -7,7 +7,6 @@ sources:
   - packages/core/src/scheduler/scheduler.ts  # the admin method that schedules.create calls
   - packages/core/src/config.ts               # configuration values in place of the file
   - packages/core/src/application.ts          # the wrapper of the tool set of each model call, the CIMD transport
-  - SPECS.md  # section "Testing module"
   - docs/decisions/0001-dbos-on-pglite.md
   - examples/custom-console/test/  # a browser test that uses the test instance
   - examples/custom-adapter/test/  # the three conformance suites against the database, storage and model adapters of the example

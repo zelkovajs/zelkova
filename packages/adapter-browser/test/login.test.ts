@@ -26,7 +26,7 @@ import type { FakeSite } from './support/site.js';
 import { hasChromium, startLocalWorker } from './support/worker.js';
 import type { LocalWorker } from './support/worker.js';
 
-// The acceptance tests 26 and 27 of SPECS.md, section "Browser connections" (#412). The
+// The tests of the CLI login (#412). The
 // command `zelkova-browser login` runs against `startTestInstance`, a local browser
 // worker and a fake site on 127.0.0.1. A headless Chromium and a scripted login take
 // the place of the person.

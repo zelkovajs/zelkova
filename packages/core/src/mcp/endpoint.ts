@@ -94,7 +94,7 @@ interface RequestContext {
 }
 
 /**
- * Registers `/mcp`: the MCP server of SPECS.md, section "Entry points", part "4. Behavior".
+ * Registers `/mcp`: the MCP server.
  * The scope reads the raw body, because the SDK parses and checks the JSON-RPC request.
  */
 export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions): void {
@@ -205,7 +205,7 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
     }
   };
 
-  /** `tools/call`: steps 2 to 4 of SPECS.md. The capability check of step 1 runs before it. */
+  /** `tools/call`: steps 2 to 4 of a tool call. The capability check of step 1 runs before it. */
   const callTool = async (context: RequestContext, name: string, args: Record<string, unknown> | undefined): Promise<CallToolResult> => {
     const { caller, requestId } = context;
     return access.scope(async () => {
@@ -320,7 +320,7 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
   scope.removeAllContentTypeParsers();
   scope.addContentTypeParser('*', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
 
-  /** The 401 of SPECS.md: its header starts the OAuth flow of the client. */
+  /** The 401 of the MCP server: its header starts the OAuth flow of the client. */
   const challenge = (request: FastifyRequest, reply: FastifyReply, message: string): FastifyReply =>
     reply
       .code(401)

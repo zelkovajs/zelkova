@@ -8,9 +8,9 @@ import type { Listener, StoreConnection, SystemStore } from '../store/index.js';
 import type { BrowserSettings } from './settings.js';
 import type { BrowserLease } from '@zelkovajs/adapter-kit/contracts';
 
-// The context limit and its queue of SPECS.md, section "Browser connections", part
-// "4. Behavior". A lease is a row of `browser_leases`. The advisory lock of the
-// connection makes the count and the insert one step across all instances.
+// The context limit of a browser connection, and its queue. A lease is a row of
+// `browser_leases`. The advisory lock of the connection makes the count and the insert
+// one step across all instances.
 
 /** The channel of the `NOTIFY` that `release` sends, with the connection name. */
 export const LEASES_CHANNEL = 'zelkova_browser_leases';

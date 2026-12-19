@@ -4,7 +4,7 @@ import type { JWK, JWTHeaderParameters, KeyObject } from 'jose';
 import type { IdentityDeps } from '../deps.js';
 import type { VerifiedAccessToken } from './port.js';
 
-/** The clock leeway of SPECS.md for the expiry of an access token. */
+/** The clock leeway for the expiry of an access token. */
 export const ACCESS_TOKEN_LEEWAY_SECONDS = 60;
 
 /**

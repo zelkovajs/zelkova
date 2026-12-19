@@ -14,8 +14,7 @@ import type { RuntimeSettings } from './settings.js';
 import { UPGRADE_REASON } from './upgrade.js';
 
 /**
- * One task of the sweeper. SPECS.md, section "Router and runs", part "Sweeper", numbers
- * the tasks. Each task must be idempotent, because each instance runs each task.
+ * One task of the sweeper. Each task must be idempotent, because each instance runs each task.
  */
 export interface SweeperTask {
   /** The number and a short name, for the log lines: for example `1 recover-instances`. */
@@ -32,7 +31,7 @@ export interface Sweeper {
 }
 
 export interface SweeperOptions {
-  /** The tasks in the order of the spec. A later task joins the list. */
+  /** The tasks, in a fixed order. A later task joins the list. */
   tasks: readonly SweeperTask[];
   intervalMs: number;
   clock: Clock;
@@ -412,10 +411,10 @@ export function failEndedRunsTask(options: {
 export const OLD_INSTANCE_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Sweeper task 6: deletes the rows of old instances. SPECS.md, section "Router and runs",
- * part "3. Data", states that a row goes a day after its instance stops or another
- * instance recovers it. A platform that gives each deploy a new instance ID adds one
- * row at each deploy, so without this task the table grows without a limit.
+ * Sweeper task 6: deletes the rows of old instances. A row goes a day after its
+ * instance stops or another instance recovers it. A platform that gives each deploy a new
+ * instance ID adds one row at each deploy, so without this task the table grows without a
+ * limit.
  *
  * If the engine can recover runs, a stopped row stays until task 1 sets `recovered_at`.
  * Without its row, task 1 cannot find the instance, and its runs never resume. If the

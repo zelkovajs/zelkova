@@ -3,8 +3,7 @@ import type { ReactNode } from 'react';
 import { RuleType, compiler, sanitizer } from 'markdown-to-jsx/react';
 import type { MarkdownToJSX } from 'markdown-to-jsx/react';
 
-// This module renders the question of a wait as Markdown. SPECS.md, section "Console",
-// part "Security". A model can write part of the question, so the text is not trusted.
+// This module renders the question of a wait as Markdown. A model can write part of the question, so the text is not trusted.
 // The module is plain TypeScript without JSX, so a unit test can import it.
 
 /** The URL schemes that a link may use. A URL without a scheme is relative, and it may stay. */

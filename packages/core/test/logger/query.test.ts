@@ -9,7 +9,7 @@ import { manualClock } from './support/clock.js';
 import { newLoggerHarness } from './support/harness.js';
 import type { LoggerHarness } from './support/harness.js';
 
-// SPECS.md, section "Logger", part "4. Behavior", the paragraph "Reading". Access
+// The read rules of the logger. Access
 // management is a fake here. The server tests read the logs through the real modules.
 
 const alice = 'acc_01JD3Q0000000000000000000A' as AccountId; // a member who starts a run
@@ -31,7 +31,7 @@ function session(accountId: AccountId): Caller {
   return { accountId, accountKind: 'person', via: { kind: 'session' } };
 }
 
-/** Access management as the spec states it: `zelkova:` permissions need a session. */
+/** A fake access management: `zelkova:` permissions need a session. */
 function fakeReader(denials: { caller: Caller; missing: Permission[] }[]): LogReader {
   const effective = async (caller: Caller): Promise<ReadonlySet<Permission>> =>
     new Set((permissions.get(caller.accountId) ?? []).filter((p) => caller.via.kind === 'session' || !p.startsWith('zelkova:')));

@@ -6,7 +6,7 @@ import { firingKey } from '../../src/scheduler/index.js';
 import { PUBLIC_URL, newSchedulerHarness } from './support/harness.js';
 import type { SchedulerHarness } from './support/harness.js';
 
-// SPECS.md, section "Scheduled tasks". Each test creates its schedules at 10:30 UTC on a
+// The scheduler. Each test creates its schedules at 10:30 UTC on a
 // winter day, so an hourly schedule is due at 11:00, 12:00 and so on.
 
 const START = '2027-01-10T10:30:00.000Z';

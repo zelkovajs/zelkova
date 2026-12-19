@@ -25,8 +25,7 @@ import { totpCode } from '../identity/support/factors.js';
 import { FAKE_CLIENT_SECRET } from '../identity/support/oidc.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
-// instance on the embedded PostgreSQL. SPECS.md, section "Console", part "7.
-// Acceptance tests". Run `pnpm exec playwright install chromium` once on a new machine.
+// instance on the embedded PostgreSQL. Run `pnpm exec playwright install chromium` once on a new machine.
 
 const BROWSER_TIMEOUT_MS = 120_000;
 
@@ -3075,8 +3074,7 @@ describe('console in the browser: the factor rule for administrators', () => {
   }, BROWSER_TIMEOUT_MS);
 });
 
-// SPECS.md, section "Browser connections", part "7. Acceptance tests", tests 47 to 49, and
-// section "Console". No browser adapter runs. The tests set each status through the
+// The pages of browser connections in the console. No browser adapter runs. The tests set each status through the
 // browser module of the instance.
 describe('console in the browser: browser connections', () => {
   let alice: Caller;
@@ -3322,8 +3320,7 @@ describe('console in the browser: browser connections', () => {
   }, BROWSER_TIMEOUT_MS);
 });
 
-// The login view of SPECS.md, section "Browser connections", part 4 (#417), and section
-// "Console". The driver of the connection opens a page in a local Chromium, so the test
+// The login view in the console (#417). The driver of the connection opens a page in a local Chromium, so the test
 // sees each key and each click that reaches the site. The test in
 // packages/adapter-browser/test/login-view.test.ts runs the view on the test worker.
 describe('console in the browser: the login view', () => {
@@ -3431,7 +3428,7 @@ describe('console in the browser: the login view', () => {
   }, BROWSER_TIMEOUT_MS);
 });
 
-// SPECS.md, section "Console", part "Secrets": with the `database` secret store, the form
+// The page Secrets: with the `database` secret store, the form
 // has a write-only value field (#712). Test 6 of the console: no page and no response
 // holds a value after the save.
 describe('console in the browser: the database secret store', () => {

@@ -1,8 +1,7 @@
 import type { AccountId, RunId, ScheduleId, Timestamp } from './ids.js';
 
-// The types of SPECS.md, section "Scheduled tasks", part "2. Public interface". The
-// console reads them, so the core contracts hold them. `FiringPage` and `ScheduleList`
-// are the bodies of `/v1/admin/schedules`.
+// The types of the scheduled tasks. The console reads them, so the core contracts hold
+// them. `FiringPage` and `ScheduleList` are the bodies of `/v1/admin/schedules`.
 
 export interface ScheduleInput {
   /** Unique, for example `nightly-sales-kr`. */

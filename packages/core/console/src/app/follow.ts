@@ -25,8 +25,7 @@ export interface FollowOptions {
 }
 
 /**
- * Follows a run until it finishes. SPECS.md, section "Console", part "Following a
- * run": the page loops on `GET /v1/runs/<id>?wait=30&status=<status>` while the run is
+ * Follows a run until it finishes. The page loops on `GET /v1/runs/<id>?wait=30&status=<status>` while the run is
  * unfinished. `status` is the status that the page knows, so the server answers as soon
  * as the status changes, also when a queued run starts.
  * The loop ends when the run finishes, when `onError` returns `'stop'`, or when the

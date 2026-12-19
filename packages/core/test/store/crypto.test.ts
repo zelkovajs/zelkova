@@ -9,7 +9,7 @@ import { newHarness, openMigrated } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
 describe('blob format', () => {
-  it('writes the layout of the spec byte by byte', () => {
+  it('writes the blob layout byte by byte', () => {
     const nonce = Buffer.from('000102030405060708090a0b', 'hex');
     const ciphertext = Buffer.from('c0ffee', 'hex');
     const tag = Buffer.from('f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff', 'hex');

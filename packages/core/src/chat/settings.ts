@@ -1,7 +1,7 @@
 import { ZelkovaError, isValidName, positiveDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
-/** The settings of SPECS.md, section "Chat session manager", part "6. Configuration". */
+/** The settings of the chat session manager. */
 export interface ChatSettingsInput {
   /** `chat.model`: a registered model name. The default is `llm.defaultModel`. */
   model?: string;

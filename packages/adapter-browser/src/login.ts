@@ -7,8 +7,7 @@ import type { Browser, BrowserContext, LaunchOptions } from 'playwright-core';
 
 import { INSTALL_CHROMIUM } from './install-chromium.js';
 
-// The command `zelkova-browser login` of SPECS.md, section "Browser connections",
-// part 4, "The CLI login". The person logs in on their own computer, and the command
+// The command `zelkova-browser login`. The person logs in on their own computer, and the command
 // sends the session to the instance with a one-time upload code. The command keeps no
 // copy of the session in a file. No error and no output line holds a cookie, a storage
 // value or the code.

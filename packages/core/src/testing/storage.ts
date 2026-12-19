@@ -12,8 +12,8 @@ import { ABORT_LIMIT_MS } from './database.js';
 export type StorageCall = (adapter: FileAdapter, ctx: AdapterCallContext) => Promise<unknown>;
 
 /**
- * The options of `storageAdapterConformance`. SPECS.md, section "Testing module", gives
- * the suite one argument, `make`. These options are additions.
+ * The options of `storageAdapterConformance`. The first argument of the suite is
+ * `make`. These options are additions.
  */
 export interface StorageConformanceOptions {
   /** The credential that opens the adapter. Default `null`. */

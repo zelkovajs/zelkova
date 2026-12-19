@@ -4,8 +4,7 @@ import type { BrowserSessions, StorageState } from '@zelkovajs/adapter-kit/contr
 
 import type { LoginView } from './login-view.js';
 
-// The types in this file are copied from SPECS.md, section "Browser connections", part
-// "2. Public interface".
+// The types in this file are the public interface of browser connections.
 // The core contracts hold `BrowserConnection`, because the console reads it.
 
 export type { BrowserConnection };
@@ -19,7 +18,7 @@ export interface BrowserConnections {
   setCheck(caller: Caller, name: string, check: { cron: string; timezone?: string } | null): Promise<BrowserConnection>;
   /**
    * `setOwner` and `setCheck` in one transaction, for `PATCH /v1/browser-connections/{name}`.
-   * A change of both fields changes both or neither. The spec names no such method, so it is an addition.
+   * A change of both fields changes both or neither.
    */
   update(
     caller: Caller,

@@ -324,7 +324,8 @@ The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
 Identity serves the OAuth metadata under `/.well-known`.
 
 A custom console must serve the pages that identity sends a person to: `/sign-in`,
-`/invite/<token>`, `/consent` and `/link/<token>`. The section "Console" of `SPECS.md` states the values and the
+`/invite/<token>`, `/consent` and `/link/<token>`.
+[Build a custom console](../guides/custom-console.md) states the values and the
 calls of each page. To serve no console, set `console.enabled` to `false`. The API
 stays.
 

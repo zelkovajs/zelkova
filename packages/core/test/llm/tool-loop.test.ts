@@ -10,9 +10,7 @@ import type { ScriptedTurn, TestRun, TestingModule } from '../../src/testing/ind
 
 import { InvoiceCustomer, InvoiceCustomerNow } from './support/model-tools.js';
 
-// SPECS.md, section "LLM provider", part "4. Behavior" (The tool loop), and section
-// "Tools, data contexts, and adapters", part "4. Behavior" (A model calls a tool). Each
-// test uses a scripted model. No test calls the API of a model vendor.
+// The tool loop of the LLM provider, and a tool call of a model. Each test uses a scripted model. No test calls the API of a model vendor.
 
 @DataContext('crm')
 class CrmContext {

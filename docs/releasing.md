@@ -275,7 +275,7 @@ Delete each one on npmjs.com, in the "Trusted Publisher" section of the package.
 ## The licence check
 
 The script `scripts/check-licences` checks the licence of each dependency against an
-allow-list. SPECS.md, section "Deployment", states the allow-list and the rules. The
+allow-list. The script holds the allow-list, and its first comment states the rules. The
 pre-push hook runs the script first in `CHECK_CMD`. The `Pack` job runs it before
 `pnpm build`.
 
@@ -306,11 +306,16 @@ The body of the release pull request and the GitHub release hold the release not
 The Releases section of `AGENTS.md` states the four groups: breaking changes, added,
 changed and fixed.
 
-SPECS.md, section "Compatibility of the public interfaces", states the rule for a
-breaking change to the `/v1` API, to `@zelkovajs/core/contracts` and to the identity
-contract of a console. Before 1.0, a minor version can hold such a change, and the
-release notes name each one. From 1.0, no breaking change comes inside one major
-version.
+These rules apply to a breaking change to the four public interfaces: the `/v1` API,
+the identity contract of a console, `@zelkovajs/core/contracts` and
+`@zelkovajs/adapter-kit/contracts`. Before 1.0, a minor version can hold such a change,
+and the release notes name each one. A patch version holds no breaking change. From
+1.0, no breaking change comes inside one major version.
+
+A breaking change removes or renames an endpoint, a page path, a field, a query value,
+an error code or an exported name. A change to the type or the meaning of one of them
+is also a breaking change. So is a new required input. An added endpoint, an added
+optional input, an added response field and an added export are not breaking changes.
 
 So before 1.0, start the notes with a group "Breaking changes" if the release holds
 one. In that group, write one item for each change:

@@ -16,7 +16,7 @@ import type { LogScope } from './scope.js';
 import { resolveLogSettings } from './settings.js';
 import type { LogSettingsInput } from './settings.js';
 
-/** The logger of SPECS.md, section "Logger". */
+/** The logger. */
 export interface Logger {
   /** Best effort. Never throws and never waits for the database. Refuses kind 'admin'. */
   write(entry: NewLogEntry): void;
@@ -35,7 +35,6 @@ export interface Logger {
   /**
    * Gives the query access management and the starters of the runs. The logger starts
    * before those modules, so the application calls this method after it starts them.
-   * The spec does not name this method, so it is an addition.
    */
   attachReader(reader: LogReader): void;
   /** Writes everything buffered; used at shutdown and in tests. */

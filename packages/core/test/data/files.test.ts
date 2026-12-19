@@ -155,7 +155,7 @@ describe('the path checks', () => {
 });
 
 describe('the data settings', () => {
-  it('fills the defaults of the spec', () => {
+  it('fills the defaults', () => {
     expect(resolveDataSettings()).toEqual({ maxFileBytes: 100 * 1024 * 1024, list: { defaultLimit: 100, maxLimit: 1000 } });
   });
 

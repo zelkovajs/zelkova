@@ -2,7 +2,6 @@
 title: Adapter kit
 sources:
   - packages/adapter-kit/
-  - SPECS.md  # section "Adapter kit"
   - packages/core/src/data/adapters.ts
   - docs/site/guides/chat-service-adapter.md
 ---

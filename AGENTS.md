@@ -516,8 +516,7 @@ page. The `docs` workflow publishes the site from `main` to
 The pre-push hook builds the site. A dead internal link or a missing code file fails
 that build.
 
-`SPECS.md`, `docs/decisions/` and `.cluedoc/` are for the
-contributors. They are not user documentation.
+`docs/decisions/` and `.cluedoc/` are for the contributors. They are not user documentation.
 
 ## Claude Code
 

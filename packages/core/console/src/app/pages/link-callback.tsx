@@ -11,8 +11,7 @@ import { t } from '../messages.js';
 /**
  * `/account/link-callback`: the sign-in of a chat service returns here with `state`
  * and `code`. The page sends both to `POST /v1/me/links/callback` once. After the link,
- * it opens My account, which shows the new link. SPECS.md, section Identity, part 4,
- * "Linking a channel account", flow 1.
+ * it opens My account, which shows the new link.
  */
 export function LinkCallbackPage({ state, code }: { state?: string; code?: string }) {
   const queryClient = useQueryClient();

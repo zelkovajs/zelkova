@@ -28,8 +28,7 @@ interface ErrorBody {
 }
 
 /**
- * Turns an error of the Drive client into a contract error, with the rules of SPECS.md,
- * section "Shipped adapters", part "Google Drive".
+ * Turns an error of the Drive client into a contract error.
  *
  * - A rejected credential is `source_unavailable` with `details.reason = 'credential_rejected'`.
  *   A revoked refresh token is one.

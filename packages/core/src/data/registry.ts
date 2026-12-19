@@ -62,8 +62,7 @@ export interface DefineContextsOptions {
 }
 
 /**
- * Runs the startup checks for the contexts of SPECS.md, section "Tools, data contexts,
- * and adapters", part "4. Behavior", and returns the registry. It also runs the
+ * Runs the startup checks for the contexts, and returns the registry. It also runs the
  * placement rule for `@DataSource`.
  * @throws {ZelkovaError} with the code `invalid_input` if a check finds a problem.
  *   `details.problems` lists each problem. The instance then does not start.

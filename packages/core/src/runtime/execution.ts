@@ -299,7 +299,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       return;
     }
 
-    // SPECS.md, "Cancellation": the notification of a cancel reaches each instance. On the
+    // Cancellation: the notification of a cancel reaches each instance. On the
     // instance that executes the run, it aborts `ctx.signal`, so a step can stop early.
     const cancel = new AbortController();
     const unsubscribe = host.subscribe?.((id, status) => {
@@ -449,7 +449,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         const retryable = rule === 'always' || (rule === 'step-timeout' && failure.scope === 'step');
         // A step that started a `repeatSafe: false` tool never retries, whatever its error.
         if (failure.unsafe === true && failure.code !== 'non_retryable') {
-          // SPECS.md, "Router and runs", "Errors and edge cases": the run fails with
+          // After an unsafe step fails, the run fails with
           // `non_retryable`. `details.cause` keeps the code of the step's own error.
           const error = new ZelkovaError('non_retryable', message, { ...failure.details, step: name, cause: failure.code });
           errorSteps.set(error, name);
@@ -590,7 +590,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     let unnamedWaits = 0;
 
     /**
-     * A wait: SPECS.md, section "Router and runs", part "4. Behavior" (Waits). The run
+     * A wait. The run
      * waits in `Durable.recv`, and it keeps its place in its queue and in the instance
      * limit (decision 0002). The engine names of its steps start with `$wait:`. A user
      * step always has `#<attempt>` after its name, so the names never collide.
@@ -693,8 +693,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     let reloginWaits = 0;
 
     /**
-     * A re-login wait: SPECS.md, section "Router and runs", part "4. Behavior" (Re-login
-     * waits). The step `#open` asks the rule source of the browser module in the
+     * A re-login wait. The step `#open` asks the rule source of the browser module in the
      * transaction of the insert. The wait then ends when a person saves a session.
      * @returns true after the login, or at once if the source gives 'retry'; false if no
      *   source or no rule exists, so the error stays an ordinary error.
@@ -761,9 +760,9 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     };
 
     /**
-     * SPECS.md, section "Router and runs", part "4. Behavior" (Tools that must never
-     * repeat). The insert commits before the tool runs. If the row exists already, an
-     * earlier attempt started the tool, so the tool does not run again.
+     * A tool that must never repeat. The insert commits before the tool runs. If the row
+     * exists already, an earlier attempt started the tool, so the tool does not run
+     * again.
      */
     const markUnsafe = async (tool: string): Promise<void> => {
       const current = frames.getStore()?.current;
@@ -789,8 +788,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     };
 
     /**
-     * SPECS.md, section "Tools, data contexts, and adapters", part "4. Behavior" (The
-     * commit of a restriction). The update commits at once, outside each step, so the
+     * The commit of a restriction. The update commits at once, outside each step, so the
      * restriction stays when the step fails later. The first restriction sets the models.
      * Each later one keeps only the models in both lists, in their order. One `UPDATE`
      * also adds the context, with the models after the read, at its first read. So the

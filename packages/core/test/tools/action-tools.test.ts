@@ -15,9 +15,7 @@ import type { FakeSystem } from './support/fixtures.js';
 import { newHarness, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
-// SPECS.md, section "Tools, data contexts, and adapters": class tools, the effect check
-// and `repeatSafe` (acceptance tests 2, 9 and 17). Section "Router and runs": tools that
-// must never repeat (acceptance test 8).
+// Class tools, the effect check and `repeatSafe`, and the tools that must never repeat.
 
 type Script = (ctx: WorkflowContext) => Promise<unknown>;
 let script: Script = async () => null;
@@ -257,7 +255,7 @@ describe('a tool with repeatSafe: false', () => {
     crm.failure = { error: unavailable(), times: 1 };
     const run = await runScript(h, (ctx) => ctx.step('send', () => ctx.tools.call('probe_note', { note: 'Hello' })));
     // source_unavailable retries by default. After an unsafe call, the step does not retry,
-    // and the run fails with non_retryable (SPECS.md, "Router and runs", "Errors and edge cases").
+    // and the run fails with non_retryable.
     expect(run).toMatchObject({ status: 'failed', error_code: 'non_retryable', error_step: 'send' });
     expect(probe.calls).toHaveLength(1);
     expect(crm.calls).toHaveLength(1);

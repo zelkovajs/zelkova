@@ -1,7 +1,7 @@
 import { ZelkovaError, isValidName, positiveDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
-/** The settings of SPECS.md, section "LLM provider", part "6. Configuration", that milestone 1 reads. */
+/** The settings of the LLM provider that milestone 1 reads. */
 export interface LlmSettingsInput {
   /** `llm.defaultModel`: a registered model name. */
   defaultModel?: string;

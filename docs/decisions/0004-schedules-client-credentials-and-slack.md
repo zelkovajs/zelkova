@@ -7,10 +7,10 @@
 ## Question
 
 Milestone 4 depends on three libraries and one choice of design. Do they do what
-SPECS.md expects?
+the specification expects?
 
 1. A cron library with IANA time zones and clock changes, for the scheduler (#320).
-2. The scheduled workflows of DBOS, or the tick of SPECS.md, section "Scheduled
+2. The scheduled workflows of DBOS, or the tick of the specification, section "Scheduled
    tasks", part "The tick".
 3. The `client_credentials` grant of `@better-auth/oauth-provider`, for service
    accounts (#389).
@@ -20,8 +20,8 @@ SPECS.md expects?
 
 | Check | Result |
 | --- | --- |
-| 1. croner: due times in a time zone and on the two clock changes | **Pass** for acceptance test 7. croner 11.0.1 does not give the rule of SPECS for a schedule with a wildcard, a step, a list or a range in the minute or the hour. The scheduler adds about 45 lines. The trial has them, and they pass. |
-| 2. DBOS scheduled workflows against the tick of SPECS | **The tick of SPECS.** DBOS has schedules at run time and time zones. It has no `missed` policy with a limit, no `overlap` policy and no firing record. It does not run in the testing module. |
+| 1. croner: due times in a time zone and on the two clock changes | **Pass** for acceptance test 7. croner 11.0.1 does not give the rule of the specification for a schedule with a wildcard, a step, a list or a range in the minute or the hour. The scheduler adds about 45 lines. The trial has them, and they pass. |
+| 2. DBOS scheduled workflows against the tick of the specification | **The tick of the specification.** DBOS has schedules at run time and time zones. It has no `missed` policy with a limit, no `overlap` policy and no firing record. It does not run in the testing module. |
 | 3. `select ... for update skip locked` on PGlite with one connection | **Pass.** |
 | 4. `client_credentials` with `@better-auth/oauth-provider` 1.7.29 for `<url>/v1` | **Pass.** The server creates the client with `auth.api.adminCreateOAuthClient`. That endpoint is server-only, and it needs the session of an administrator and `clientPrivileges`. |
 | 5. A Slack app in Socket Mode: a direct message, a mention, a thread reply, two buttons, a button press | **Pass** in the manual run of 2026-12-05 (parts `5a` to `5e`). |
@@ -70,21 +70,21 @@ lines, shortened:
 PASS check 1: 0 2 * * * in Asia/Seoul is 17:00Z on the day before ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z","2027-01-03T17:00:00.000Z"]
 PASS check 1: 30 2 * * * in Europe/Berlin fires once at 03:00 local (01:00Z) on the spring day ["2027-03-28T01:00:00.000Z","2027-03-29T00:30:00.000Z"]
 PASS check 1: 30 2 * * * in Europe/Berlin fires once (02:30 CEST, 00:30Z) on the autumn day ["2027-10-31T00:30:00.000Z","2027-11-01T01:30:00.000Z"]
-PASS check 1: croner fires */30 * * * * on both 02:00 and both 02:30 of the autumn day (SPECS: once) ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T01:00:00.000Z","2027-10-31T01:30:00.000Z"]
-PASS check 1: croner skips 02:15 of 15 * * * * on the spring day (SPECS: 03:00) ["2027-03-28T00:15:00.000Z","2027-03-28T01:15:00.000Z"]
+PASS check 1: croner fires */30 * * * * on both 02:00 and both 02:30 of the autumn day (rule: once) ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T01:00:00.000Z","2027-10-31T01:30:00.000Z"]
+PASS check 1: croner skips 02:15 of 15 * * * * on the spring day (rule: 03:00) ["2027-03-28T00:15:00.000Z","2027-03-28T01:15:00.000Z"]
 PASS check 1: croner fires 30 1,2 * * * twice at 02:30 by default, and once with fixedTimeRule no-wildcard {...}
 PASS check 1: croner throws on an unknown time zone at the first nextRun "CronDate: Failed to convert date to timezone 'Mars/Base'. Th"
 PASS check 1: mode '5-part' refuses a pattern with seconds "CronPattern: mode '5-part' requires exactly 5 parts, but pat"
-PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 0 2 * * * in Asia/Seoul from 2027-01-01T00:00:00Z ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-03-27T12:00:00Z ["2027-03-28T01:00:00.000Z","2027-03-29T00:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-10-30T12:00:00Z ["2027-10-31T00:30:00.000Z","2027-11-01T01:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for */30 * * * * in Europe/Berlin from 2027-10-30T23:45:00Z ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T02:00:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 15 * * * * in Europe/Berlin from 2027-03-28T00:00:00Z ["2027-03-28T00:15:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:15:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for */30 * * * * in Europe/Berlin from 2027-03-28T00:15:00Z ["2027-03-28T00:30:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:30:00.000Z"]
-PASS check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for 30 2 * * * in Europe/Berlin from 2027-10-31T01:10:00Z ["2027-11-01T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives the time rule for 0 2 * * * in Asia/Seoul from 2027-01-01T00:00:00Z ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z"]
+PASS check 1: nextDue of the scheduler gives the time rule for 30 2 * * * in Europe/Berlin from 2027-03-27T12:00:00Z ["2027-03-28T01:00:00.000Z","2027-03-29T00:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives the time rule for 30 2 * * * in Europe/Berlin from 2027-10-30T12:00:00Z ["2027-10-31T00:30:00.000Z","2027-11-01T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives the time rule for */30 * * * * in Europe/Berlin from 2027-10-30T23:45:00Z ["2027-10-31T00:00:00.000Z","2027-10-31T00:30:00.000Z","2027-10-31T02:00:00.000Z"]
+PASS check 1: nextDue of the scheduler gives the time rule for 15 * * * * in Europe/Berlin from 2027-03-28T00:00:00Z ["2027-03-28T00:15:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:15:00.000Z"]
+PASS check 1: nextDue of the scheduler gives the time rule for */30 * * * * in Europe/Berlin from 2027-03-28T00:15:00Z ["2027-03-28T00:30:00.000Z","2027-03-28T01:00:00.000Z","2027-03-28T01:30:00.000Z"]
+PASS check 1: nextDue of the scheduler gives the time rule for 30 2 * * * in Europe/Berlin from 2027-10-31T01:10:00Z ["2027-11-01T01:30:00.000Z"]
 PASS check 2: DBOS cronTimezone gives 0 2 * * * in Asia/Seoul ["2027-01-01T17:00:00.000Z","2027-01-02T17:00:00.000Z"]
-INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the spring day (SPECS: 2027-03-28T01:00Z) ["2027-03-29T00:30:00.000Z","2027-03-30T00:30:00.000Z"]
-INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the autumn day (SPECS: once on 2027-10-31) ["2027-10-31T00:30:00.000Z","2027-10-31T01:30:00.000Z","2027-11-01T01:30:00.000Z"]
+INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the spring day (rule: 2027-03-28T01:00Z) ["2027-03-29T00:30:00.000Z","2027-03-30T00:30:00.000Z"]
+INFO check 2: DBOS 30 2 * * * in Europe/Berlin from the autumn day (rule: once on 2027-10-31) ["2027-10-31T00:30:00.000Z","2027-10-31T01:30:00.000Z","2027-11-01T01:30:00.000Z"]
 INFO check 3: PGlite {"package":"0.6.0","version":"PostgreSQL 19.0 (PGlite 0.6.0) on wasm32-unknown-emscripten, ..."}
 PASS check 3: select ... for update skip locked runs on PGlite and claims the due rows in order {"name":"first","ids":["sch_1","sch_2"]}
 PASS check 3: a second tick at the same moment waits for the first, and then claims nothing {"name":"second","ids":[]}
@@ -109,7 +109,7 @@ The 2027 dates are the next clock changes in `Europe/Berlin`. Summer time starts
 28 March at 02:00 local time (01:00Z). Winter time starts on 31 October at 03:00
 local time (01:00Z).
 
-## Check 1: croner and the rule of SPECS (Scheduled tasks, Time)
+## Check 1: croner and the rule of the specification (Scheduled tasks, Time)
 
 #320 installs `croner` 11.0.1. croner reads five fields with `mode: '5-part'`, and it
 refuses a pattern with seconds. An unknown time zone throws at the first `nextRun`. So
@@ -119,7 +119,7 @@ croner joins the day of the month and the day of the week with OR, as Vixie cron
 croner sorts each schedule into one of two kinds for a clock change:
 
 - A fixed-time job has one value in the minute and one value in the hour, for example
-  `30 2 * * *`. croner gives the rule of SPECS for it. A local time in a gap fires at
+  `30 2 * * *`. croner gives the rule of the specification for it. A local time in a gap fires at
   the end of the gap, and a local time that occurs twice fires once.
 - An interval job has a wildcard, a step, a list or a range in the minute or the hour,
   for example `*/30 * * * *` or `15 * * * *`. croner skips a local time in a gap. It
@@ -128,7 +128,7 @@ croner sorts each schedule into one of two kinds for a clock change:
 The option `fixedTimeRule: 'no-wildcard'` moves a list and a range to the fixed-time
 kind. A wildcard and a step stay in the interval kind.
 
-So croner does not give these two rules of SPECS (Scheduled tasks, Time) for an interval job:
+So croner does not give these two rules of the specification (Scheduled tasks, Time) for an interval job:
 
 1. "When a clock change skips a local time, that firing happens at the next valid
    minute." croner skips the firing.
@@ -147,25 +147,25 @@ the zone. UTC has no clock change, so croner applies no rule of its own. Then
 #320 copies `wallOf`, `instantOf` and `nextDue` into the scheduler, with their test
 cases. The tick then lists the due times with `nextDue`.
 
-## Check 2: DBOS scheduled workflows against the tick of SPECS
+## Check 2: DBOS scheduled workflows against the tick of the specification
 
 DBOS 5.7.0 has scheduled workflows of a new form. `DBOS.createSchedule`,
 `updateSchedule`, `pauseSchedule` and `deleteSchedule` change a schedule at run time,
 and DBOS keeps each schedule in its system database. The scheduler loop of one leader
 instance fires each due time as an enqueued workflow.
 
-| SPECS needs | DBOS 5.7.0 |
+| The specification needs | DBOS 5.7.0 |
 | --- | --- |
 | A schedule that an administrator creates at run time | **Yes:** `DBOS.createSchedule`. |
-| A time zone | **Yes:** `cronTimezone`. The clock changes do not follow SPECS: the trial shows that `30 2 * * *` in `Europe/Berlin` skips the spring day and fires twice on the autumn day. |
+| A time zone | **Yes:** `cronTimezone`. The clock changes do not follow the specification: the trial shows that `30 2 * * *` in `Europe/Berlin` skips the spring day and fires twice on the autumn day. |
 | `missed: 'skip'` with a `skipped-missed` record for each due time | **Partly.** With no backfill, a starting scheduler fires the due times of the last 30 seconds and drops the others. It records nothing. |
 | `missed: 'catch-up'` up to `scheduler.maxCatchUp` | **Partly.** `automaticBackfill` enqueues each missed due time since `lastFiredAt`, with no limit. |
 | `overlap`: `skip`, `queue` and `parallel` | **No.** Each due time enqueues a new workflow. That is `parallel` only. |
 | A `schedule_firings` row with the outcome and the error code | **No.** |
 | A firing as `runAs`, through `router.submit` with its checks | **No.** The scheduled function gets the due time and a context. A bridge to `router.submit` is still necessary. |
-| The in-memory engine of the testing module, with `clock.advance` | **No.** DBOS does not run in the testing module (SPECS.md, section "Testing module", and decision 0001). So no test can fire a DBOS schedule. |
+| The in-memory engine of the testing module, with `clock.advance` | **No.** DBOS does not run in the testing module (the specification, section "Testing module", and decision 0001). So no test can fire a DBOS schedule. |
 
-**Decision: the scheduler uses the tick of SPECS, not DBOS scheduled workflows.** DBOS
+**Decision: the scheduler uses the tick of the specification, not DBOS scheduled workflows.** DBOS
 does not give the overlap policies, the limit on catch-up, the firing records or the
 clock-change rule. Also, no test can run a DBOS schedule. A bridge that adds these
 parts on DBOS has more code than the tick.
@@ -222,7 +222,7 @@ response has no refresh token. A request with `offline_access` fails with
 `invalid_scope`. A request with no `resource` gets an opaque token, and
 `Authenticator.bearer` refuses it. The client cannot use the `authorization_code`
 grant. Better Auth also issues a token for `<publicUrl>/mcp`, because `/mcp` is the
-default resource of `mcp()`. SPECS allows both resources for a service account.
+default resource of `mcp()`. The specification allows both resources for a service account.
 
 Better Auth stores the secret hashed: base64url of SHA-256 of the secret. The default
 `storeClientSecret` is `hashed` while `jwt()` is on.
@@ -271,13 +271,13 @@ posts in a direct message come back as such events.
 
 The user object has `is_email_confirmed`. The Slack documentation of `profile.email`
 does not state that Slack verified it. So the adapter passes `verifiedEmail` only if
-`is_email_confirmed` is true. This pull request adds that rule to SPECS.md.
+`is_email_confirmed` is true. This pull request adds that rule to the specification.
 
 ### Check 7: the value of a button
 
 The Block Kit button allows a `value` of 2000 characters. The other limits are 75
 characters for `text`, 255 for `action_id` and 3000 for `url`. An action token of 200
-characters (SPECS.md, section "Adapter kit", part "Action tokens") fits. The manual
+characters (the specification, section "Adapter kit", part "Action tokens") fits. The manual
 run sends a value of 200 characters, and part `5f` checks that it comes back
 unchanged.
 
@@ -306,7 +306,7 @@ already makes a second press harmless, because an answer to a wait applies once.
 - WHITEPAPER.md, section "Writing adapters", already has the sample with these two
   packages.
 
-This pull request changes SPECS.md, section "Shipped adapters" (Slack), and the row
+This pull request changes the specification, section "Shipped adapters" (Slack), and the row
 "First adapters" of WHITEPAPER.md, section "Tech stack".
 
 **The test seam.** The Slack adapter takes its two clients from a factory, for
@@ -368,7 +368,7 @@ within seconds.
 
 ## Consequences
 
-- #320 installs `croner` 11.0.1 and uses the tick of SPECS. It copies `nextDue` from
+- #320 installs `croner` 11.0.1 and uses the tick of the specification. It copies `nextDue` from
   `checks.mjs` for the clock-change rule.
 - #389 adds `client_credentials` and `clientPrivileges` to `mcp()`, and it creates each
   credential with `auth.api.adminCreateOAuthClient`.

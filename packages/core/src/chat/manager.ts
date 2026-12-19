@@ -37,7 +37,7 @@ import { chatMigrations, chatRetention } from './migrations.js';
 import { resolveChatSettings } from './settings.js';
 import type { ChatAdapterEntry, ChatSettingsInput } from './settings.js';
 
-// The chat session manager of SPECS.md, section "Chat session manager".
+// The chat session manager.
 
 /** The name of the store contribution of the chat session manager. */
 export const CHAT_MODULE = 'chat';
@@ -126,7 +126,6 @@ export interface ChatSessionManager {
   /**
    * Compares each `chat_runs` row of an unfinished run with the run, and adds each
    * missing outbox item. A timer runs a pass every `SWEEP_INTERVAL_MS`. Tests call it.
-   * The spec does not name this method, so it is an addition.
    */
   sweep(): Promise<void>;
   /** Stops the sweep and the relays, and ends each open outbox wait. An addition, for the shutdown. */

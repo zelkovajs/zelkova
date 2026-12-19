@@ -495,7 +495,7 @@ The proxy ignores the scheme of an origin. So `https://portal.example` also allo
    `Input.dispatchKeyEvent` or `Input.insertText`.
 
 The view draws each frame on a canvas with `createImageBitmap`. It runs under
-the exact Content-Security-Policy of the console (SPECS.md, section Console), and the
+the exact Content-Security-Policy of the console (the specification, section Console), and the
 browser reported no violation. That policy allows no `blob:` or `data:` image, so the
 view does not use an `<img>` element.
 
@@ -745,7 +745,7 @@ The core has no Playwright dependency. Only `@zelkovajs/adapter-browser` depends
 
 ## Consequences
 
-- #408 writes the section "Browser connections" of SPECS from this record. It states
+- #408 writes the section "Browser connections" of the specification from this record. It states
   the filter proxy, the version rule, the seam above, and the rule for
   `repeatSafe: false`.
 - #409 runs the filter of check 4 before it saves a session.

@@ -15,7 +15,7 @@ import { abortError, connectionFailed, credentialRejected, scriptError } from '.
 import { WORKER_PROXY_SERVER, useWorker, workerProxy } from './worker.js';
 import type { WorkerHold, WorkerUse } from './worker.js';
 
-// The browser adapter of SPECS.md, section "Browser connections". `@BrowserAdapter`
+// The browser adapter. `@BrowserAdapter`
 // turns a class with `isLoggedIn(page)` and `@BrowserOperation` methods into a data
 // adapter. The core gives each instance the port and the worker through `bind`.
 

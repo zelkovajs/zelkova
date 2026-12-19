@@ -17,8 +17,7 @@ import { z } from 'zod';
 import { useWorker } from '../src/worker.js';
 import { hasChromium } from './support/worker.js';
 
-// The login view of SPECS.md, section "Browser connections", part 4 (#417), on the test
-// worker and the fake site of #418: acceptance test 50, a link to a different origin,
+// The login view (#417), on the test worker and the fake site of #418: the login, a link to a different origin,
 // and a cancel. The test plays the console: it sends the keys of the person through the
 // login view WebSocket, as the page /connections/<name>/login does. The console browser
 // tests in packages/core check that page.

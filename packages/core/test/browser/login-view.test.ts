@@ -15,8 +15,7 @@ import type { BrowserDriver, LoginViewPage, StorageState } from '@zelkovajs/adap
 
 import { MARKER, sessionWith } from './support.js';
 
-// The login view of SPECS.md, section "Browser connections", part 4 (#417), on a fake
-// page: acceptance tests 51 to 53, and the relay of the frames and the input. The test
+// The login view (#417) on a fake page: the limits of the view, and the relay of the frames and the input. The test
 // in packages/adapter-browser/test/login-view.test.ts runs the view on a real worker.
 
 let h: ServerHarness;

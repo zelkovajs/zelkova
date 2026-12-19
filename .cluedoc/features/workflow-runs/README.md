@@ -11,7 +11,6 @@ sources:
   - docs/decisions/0011-several-instances.md  # a crash, a shutdown, a rolling upgrade and two migrate commands on several instances
   - trials/0011-several-instances/
   - packages/core/test/instances-postgres.test.ts  # the opt-in test of milestone 6 (#618)
-  - SPECS.md  # section "Router and runs", section "Core contracts", part "Run record"
 ---
 
 # Workflow runs
@@ -313,7 +312,7 @@ sequenceDiagram
 - **A slow instance.** A heartbeat clears `recovered_at`, so an instance that was only slow can be recovered again after its next loss.
 - **A fenced execution.** A slow instance can still execute a run that a different instance recovered. DBOS then gives the workflow to the new execution, and the next DBOS call of the old execution throws `DBOSWorkflowConflictError`. The DBOS executor aborts the `abandoned` signal of that execution, so the wrapper stops at once and changes no run record. The workflow function then throws the error again, and DBOS waits for the outcome that the owner records (#648).
 
-The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a list of tasks, numbered as in the spec. It has six tasks:
+The sweeper runs every `runtime.sweepInterval` (10 seconds by default). It holds a numbered list of six tasks:
 
 | Task | Work |
 | --- | --- |

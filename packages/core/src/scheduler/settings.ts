@@ -1,7 +1,7 @@
 import { ZelkovaError, positiveDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
-/** The settings of SPECS.md, section "Scheduled tasks", part "6. Configuration". */
+/** The settings of the scheduler. */
 export interface SchedulerSettingsInput {
   /** `scheduler.tick`: the time between two ticks of one instance. */
   tick?: Duration;

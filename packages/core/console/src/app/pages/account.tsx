@@ -411,8 +411,7 @@ function Links() {
 
 /**
  * `/account`: the profile of the person, their permissions by namespace, the linked
- * chat accounts with a removal, and the client grants with a revoke. SPECS.md, section
- * "Console", part 2. Each person sees the page. The API gives each person only their
+ * chat accounts with a removal, and the client grants with a revoke. Each person sees the page. The API gives each person only their
  * own links and grants.
  */
 export function AccountPage() {

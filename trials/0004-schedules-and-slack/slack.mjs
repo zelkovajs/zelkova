@@ -54,7 +54,7 @@ process.on('SIGINT', finish);
 const web = new WebClient(botToken, { logLevel: LogLevel.ERROR });
 const socket = new SocketModeClient({ appToken, logLevel: LogLevel.ERROR });
 
-// The button value has 200 characters, the largest action token of SPECS (Adapter kit, Action tokens).
+// The button value has 200 characters, the largest action token of the adapter kit.
 const token = (choice) => `${choice}.`.padEnd(200, 'x');
 
 async function reachZelkova() {
@@ -95,7 +95,7 @@ async function readEmail(userId) {
   const { user } = await web.users.info({ user: userId });
   // The script prints only whether the email exists, not the email.
   const detail = { hasEmail: typeof user?.profile?.email === 'string' && user.profile.email.length > 0, is_email_confirmed: user?.is_email_confirmed ?? null };
-  // The SPECS rule reads is_email_confirmed, so the part needs the field as well as the email.
+  // The rule of identity reads is_email_confirmed, so the part needs the field as well as the email.
   if (detail.hasEmail && typeof detail.is_email_confirmed === 'boolean') pass('5h', detail);
   else fail('5h', detail);
 }

@@ -2,8 +2,8 @@ import { ZelkovaError, positiveDuration } from '../contracts/index.js';
 import type { ConsoleLink, Duration } from '../contracts/index.js';
 
 /**
- * The settings of SPECS.md, section "Entry points", part "6. Configuration", that the
- * web server reads. The `mcp.*` settings belong to the MCP server (milestone 3).
+ * The settings that the web server reads. The `mcp.*` settings belong to the MCP server
+ * (milestone 3).
  */
 export interface ServerSettingsInput {
   /** `server.publicUrl`. It must be `https`, except for `localhost`. */
@@ -92,7 +92,7 @@ export function resolveServerSettings(input: ServerSettingsInput): ServerSetting
 // The core contracts own `ConsoleLink`, because `GET /v1/me` returns it. The web server exports it again.
 export type { ConsoleLink };
 
-/** The settings of SPECS.md, section "Console", part "6. Configuration", that the web server reads. */
+/** The settings of the console that the web server reads. */
 export interface ConsoleSettingsInput {
   /** `console.enabled`. If it is `false`, the web server serves no console. */
   enabled?: boolean;
@@ -148,7 +148,7 @@ export const CONSOLE_SETTING_DEFAULTS = {
   csp: { scriptSrc: [], styleSrc: [], imgSrc: [], fontSrc: [], mediaSrc: [], connectSrc: [] },
 } as const satisfies Required<Omit<ConsoleSettingsInput, 'root'>>;
 
-/** The default Content-Security-Policy of SPECS.md, section "Console", part 4. */
+/** The default Content-Security-Policy of the console. */
 export const DEFAULT_CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /** The kinds of source that a directive of `console.csp` accepts, besides `https` host sources. */

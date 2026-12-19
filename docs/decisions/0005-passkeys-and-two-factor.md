@@ -7,10 +7,10 @@
 
 ## Question
 
-Milestone 5 adds passkeys and two-factor sign-in to identity (SPECS.md, Identity,
+Milestone 5 adds passkeys and two-factor sign-in to identity (the specification, Identity,
 parts 2, 3, 4 and 6, and acceptance test 4). How does Better Auth 1.7.29 give them?
-Which parts must Zelkova add, and which gaps in SPECS.md do the answers show? #484
-builds the feature, and #479 changes SPECS.md from this record.
+Which parts must Zelkova add, and which gaps in the specification do the answers show? #484
+builds the feature, and #479 changes the specification from this record.
 
 ## Result
 
@@ -53,7 +53,7 @@ command in that directory:
     node checks.mjs
 
 - `lib.mjs` is the trial server: Better Auth on PGlite, a small console and the CSP of
-  SPECS.md. Its plugin `zelkova-trial` holds the rules that #484 must build.
+  the specification. Its plugin `zelkova-trial` holds the rules that #484 must build.
 - `checks.mjs` does checks 1 to 8 with a virtual authenticator. It needs no network
   and no secret.
 - `manual.mjs` does the manual run with a real authenticator and a real authenticator
@@ -71,7 +71,7 @@ PASS check 1: twoFactor is in better-auth itself (better-auth/plugins)
 PASS check 1: the generator of Better Auth gives the committed migration.sql for the auth_ names
 PASS check 1: after migration.sql, the generator finds no table or column to add {"toBeCreated":0,"toBeAdded":0}
 PASS check 1: the tables are auth_passkeys and auth_two_factors, and auth_users has two_factor_enabled ["auth_passkeys","auth_two_factors"]
-PASS check 8: the trial sends the CSP of SPECS.md unchanged "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+PASS check 8: the trial sends the CSP of the console unchanged "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'"
 PASS check 3: an owner accepts an invitation with a passkey as the first credential, and gets a session "Signed in as alice@example.com."
 PASS check 3: the user row has the account ID, one auth_passkeys row, no password, and the invitation is used {...}
 PASS check 2: on http://localhost the RP ID is localhost, and the passkey is a discoverable credential {"rpId":"localhost","resident":true}
@@ -145,7 +145,7 @@ create index "auth_two_factors_user_id_idx" on "auth_two_factors" ("user_id");
 The index on `credential_id` is not unique. The plugin finds a passkey by
 `credential_id` at sign-in. Two rows with one credential ID cannot come from one
 authenticator, but #484 can make the index unique. The migration changes the table
-`auth_users`, so SPECS.md must name the new column too.
+`auth_users`, so the specification must name the new column too.
 
 ## Check 2: the RP ID and the allowed origin
 
@@ -210,10 +210,10 @@ the age of the session itself on these two paths, or accept the rule.
 
 Better Auth encrypts `auth_two_factors.secret` and `auth_two_factors.backup_codes`
 with `symmetricEncrypt`. The cipher is XChaCha20-Poly1305 with the key
-SHA-256(auth secret). This agrees with SPECS.md: a new auth secret makes the
+SHA-256(auth secret). This agrees with the specification: a new auth secret makes the
 two-factor secrets unreadable.
 
-These facts are not in SPECS.md:
+These facts are not in the specification:
 
 - A code is valid in its 30-second step and in the step on each side. The same code
   passes a second time in its window. Better Auth keeps no record of used codes.
@@ -222,7 +222,7 @@ These facts are not in SPECS.md:
   These are the defaults of `accountLockout`.
 - The rate limit of the plugin (3 requests in 10 seconds on `/two-factor/*`) is off,
   because identity turns off the rate limit of Better Auth. The limit of failed
-  sign-ins of SPECS.md counts only `/sign-in/email`.
+  sign-ins of the specification counts only `/sign-in/email`.
 - `trustDevice: true` on the TOTP step skips TOTP for 30 days on that browser. The
   trial refuses it with a before hook.
 - The bodies of `verify-totp` and `verify-backup-code` hold `token`, and the bodies of
@@ -312,7 +312,7 @@ well. The trial did not check that path.
 
 ## Check 8: the Content-Security-Policy
 
-The policy of SPECS.md needs no change:
+The policy of the specification needs no change:
 
 - WebAuthn is a browser API. No directive of CSP covers it.
 - The console bundles `@simplewebauthn/browser`, so `script-src 'self'` covers it.
@@ -334,9 +334,9 @@ The manual run is still to do. A virtual authenticator does not show the behavio
 a real provider: a synced passkey (`backed_up`), the AAGUID, and a cross-device sign-in
 with a phone.
 
-## Gaps in SPECS.md
+## Gaps in the specification
 
-#479 changes SPECS.md for each gap below.
+#479 changes the specification for each gap below.
 
 1. Identity, part 2: the passkey plugin is the package `@better-auth/passkey`, not a
    plugin in `better-auth`. Add it to the packages of the same version.
@@ -345,17 +345,17 @@ with a phone.
 3. Identity, part 4, Invitations, step 4: "A session starts" is not true for an owner
    or an administrator who sets a password. That person goes to enrollment first. Step
    2 must also name the passkey path of check 3.
-4. Identity, part 4, Sign-in: SPECS.md does not say how a person enrolls with no
+4. Identity, part 4, Sign-in: The specification does not say how a person enrolls with no
    session. Add the enrollment cookie, its 10 minutes and the two endpoints
    `/auth/enroll/totp` and `/auth/enroll/totp/verify`.
-5. Identity, part 4, Sign-in: SPECS.md does not say what an administrator with a
+5. Identity, part 4, Sign-in: The specification does not say what an administrator with a
    passkey and no TOTP gets after a password. The trial answers `passkey_required`.
    The open question below asks for the decision.
-6. Identity, part 4: SPECS.md has no rule for a used TOTP code in its window, for the
+6. Identity, part 4: The specification has no rule for a used TOTP code in its window, for the
    limit of wrong codes, or for `trustDevice`. The trial refuses `trustDevice`.
 7. Identity, part 5: add the errors `enrollment_required` and `passkey_required`, both
    with the status 403.
-8. Identity, part 6: SPECS.md does not state the RP ID and the allowed origin. Both
+8. Identity, part 6: The specification does not state the RP ID and the allowed origin. Both
    come from `server.publicUrl`, and `server.allowedOrigins` does not add an origin.
    A change of the host ends each passkey.
 9. Console, the contract between identity and a console: add the `/enroll` page. Add
@@ -365,7 +365,7 @@ with a phone.
     stays the same.
 11. Testing module: TOTP tests control `Date.now()`, because Better Auth does not read
     the Clock. Passkey tests use a CDP virtual authenticator.
-12. Identity, part 4: SPECS.md does not state the recovery of an administrator who
+12. Identity, part 4: The specification does not state the recovery of an administrator who
     loses each factor. `reissueInvite` replaces only the password. The trial did not
     check a recovery. #485 needs the rule, for example: `reissueInvite` also deletes
     the passkeys and the TOTP row, and the person enrolls again.
@@ -375,7 +375,7 @@ with a phone.
 An administrator has a passkey and no TOTP, and signs in with a password. Must
 identity refuse the session and ask for the passkey, as the trial does? The other
 choice: the passkey counts as enrolled, and the password alone gives a session.
-SPECS.md says that an administrator "must use a passkey or a second factor", which
+The specification says that an administrator "must use a passkey or a second factor", which
 supports the trial's choice.
 
 ## Consequences
@@ -392,4 +392,4 @@ supports the trial's choice.
   and the two enrollment endpoints. Only an account with no factor gets the cookie, and
   each use of the cookie checks that rule again. It also adds the invitation with a password and no
   session for an owner or an administrator.
-- #479 changes SPECS.md for each gap above.
+- #479 changes the specification for each gap above.

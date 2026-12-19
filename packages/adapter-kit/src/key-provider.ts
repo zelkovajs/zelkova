@@ -1,5 +1,4 @@
-// The contracts of a key provider. SPECS.md, section "Adapter kit", part "2. Public
-// interface", states them. The system store of `@zelkovajs/core` wraps each data key
+// The contracts of a key provider. The system store of `@zelkovajs/core` wraps each data key
 // with a key provider. The core keeps the `env` provider, and a package such as
 // `@zelkovajs/key-gcp-kms` gives each other provider.
 

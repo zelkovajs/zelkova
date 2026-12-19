@@ -5,8 +5,7 @@ import type { AccountId, Permission, RunId, ToolsDescription } from '../contract
 import type { GenerateRequest } from '../llm/index.js';
 import type { ToolCaller as RuntimeToolCaller } from '../runtime/index.js';
 
-// The types in this file are copied from SPECS.md, section "Tools, data contexts, and
-// adapters", part "2. Public interface", file `@zelkovajs/tools`. `Registry.contexts`,
+// The types in this file are the public interface of the tools module. `Registry.contexts`,
 // `ToolName`, `ToolInput`, `ToolOutput`, `OperationTool`, `ToolClass`, `ToolHandler`,
 // `ModelToolDefinition`, `ModelToolCheck`, `ModelToolResult`, `ModelRunOptions` and the
 // third parameter of `ModelToolSet.run` are additions.
@@ -134,7 +133,7 @@ export type ToolInput<N> = [ToolOf<N>] extends [never]
  * The result of a tool. It is `unknown`: a `partial` operation wraps its value as a
  * `PartialResult`, and its type does not show that.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the parameter keeps the shape of the spec.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the parameter keeps the shape of the public type.
 export type ToolOutput<N> = unknown;
 
 export interface ToolCaller {

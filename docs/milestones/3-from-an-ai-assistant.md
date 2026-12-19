@@ -259,9 +259,8 @@ Then ask Claude: "Read the report for Korea for November 2026."
 
 ## 14. Check DBOS by hand
 
-SPECS.md, section "Testing module", requires a person to check the behaviour on DBOS
-before a milestone ships. The automated tests run the run rules on an engine in
-memory, not on DBOS. Use the run ID of step 8.
+A person checks the behaviour on DBOS before a milestone ships. The automated tests
+run the run rules on an engine in memory, not on DBOS. Use the run ID of step 8.
 
 1. The saved steps. Run this command:
 

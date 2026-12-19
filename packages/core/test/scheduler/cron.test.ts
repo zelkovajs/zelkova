@@ -31,7 +31,7 @@ describe('nextDue', () => {
     ['*/30 * * * *', 'Europe/Berlin', '2027-03-28T00:15:00Z', ['2027-03-28T00:30:00.000Z', '2027-03-28T01:00:00.000Z', '2027-03-28T01:30:00.000Z']],
     // A start in the second pass of the repeated hour: 02:30 fired already in the first pass.
     ['30 2 * * *', 'Europe/Berlin', '2027-10-31T01:10:00Z', ['2027-11-01T01:30:00.000Z']],
-  ])('gives the rule of SPECS for %s in %s from %s', (expr, zone, from, expected) => {
+  ])('gives the due times for %s in %s from %s', (expr, zone, from, expected) => {
     expect(dueTimes(expr, zone, from, expected.length)).toEqual(expected);
   });
 

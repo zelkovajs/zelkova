@@ -8,8 +8,8 @@ automated tests run the same scenario:
   module, with a fake KMS and one instance.
 - `packages/core/test/instances-postgres.test.ts` runs two or three `zelkova start`
   processes on a local PostgreSQL server. It runs a `SIGKILL` during a run, a new
-  workflow version, `zelkova migrate` and a rolling restart. It also runs router tests 3,
-  4, 5, 32 and 45 of `SPECS.md`.
+  workflow version, `zelkova migrate` and a rolling restart. It also checks the queue, the
+  concurrency limit and the recovery of a run, also at a wait.
 
 A person does each step. Record the result as a comment on issue #618.
 [The comment on issue #618 about the run of 2026-12-11](https://github.com/zelkovajs/zelkova/issues/618#issuecomment-7614972490)

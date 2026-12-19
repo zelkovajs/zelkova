@@ -2,7 +2,7 @@ import type { ColumnType } from 'kysely';
 
 import type { Migration, RetentionTarget } from '../store/index.js';
 
-/** A row of the `browser_connections` table of SPECS.md, section "Browser connections", part "3. Data". */
+/** A row of the `browser_connections` table. */
 export interface BrowserConnectionsTable {
   name: string;
   adapter: string;

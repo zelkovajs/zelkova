@@ -12,7 +12,7 @@ import { FakeDbos } from './support/fake-dbos.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness, HarnessOptions } from './support/harness.js';
 
-// `runs.steps` of SPECS.md, section "Router and runs", part "4. Behavior" (Steps of a run).
+// `runs.steps`: the steps of a run.
 
 type Script = (input: { marker?: string }, ctx: WorkflowContext) => Promise<unknown>;
 let script: Script = async () => null;

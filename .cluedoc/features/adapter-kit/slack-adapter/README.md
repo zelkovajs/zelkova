@@ -6,7 +6,6 @@ sources:
   - packages/adapter-slack/slack-app-manifest.yaml
   - packages/adapter-slack/test/adapter.test.ts
   - docs/decisions/0004-schedules-client-credentials-and-slack.md  # checks 5 to 10
-  - SPECS.md  # section "Shipped adapters", part "Slack"
   - docs/site/guides/slack.md
 ---
 

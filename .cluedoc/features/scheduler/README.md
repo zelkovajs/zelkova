@@ -5,7 +5,6 @@ sources:
   - packages/core/src/contracts/schedules.ts  # the wire types Schedule, Firing and FiringPage
   - packages/core/src/server/api.ts  # the routes of /v1/admin/schedules
   - packages/core/src/application.ts  # starts the scheduler after the chat session manager
-  - SPECS.md  # section "Scheduled tasks"
   - docs/decisions/0004-schedules-client-credentials-and-slack.md  # the tick, and the clock-change rule
 ---
 
@@ -43,7 +42,7 @@ The scheduler starts [workflows](../../terms/workflow/README.md) at set times. A
 
 ## Introduction
 
-A project needs runs at fixed times, for example a report each night at 02:00 in Seoul. Without a scheduler, an external service must call the web API and get through its access control. Issue #320 built the scheduler. Decision 0004 chose the tick of the spec over the scheduled workflows of DBOS. DBOS has no overlap policy, no limit on a catch-up and no firing record.
+A project needs runs at fixed times, for example a report each night at 02:00 in Seoul. Without a scheduler, an external service must call the web API and get through its access control. Issue #320 built the scheduler. Decision 0004 chose the tick of the scheduler over the scheduled workflows of DBOS. DBOS has no overlap policy, no limit on a catch-up and no firing record.
 
 ## Related Work
 
@@ -105,7 +104,7 @@ From milestone 7, a module can keep its own records through `ManagedSchedules`. 
 
 ### Time
 
-`nextDue` in `cron.ts` gives the rule of the spec. It runs croner in UTC on the local clock times of the zone, and `instantOf` maps each local time to an instant. A local time in a gap fires at the end of the gap. A local time that occurs twice fires once, at its first instant.
+`nextDue` in `cron.ts` gives the rule of a due time. It runs croner in UTC on the local clock times of the zone, and `instantOf` maps each local time to an instant. A local time in a gap fires at the end of the gap. A local time that occurs twice fires once, at its first instant.
 
 ### Data
 

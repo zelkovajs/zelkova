@@ -12,9 +12,7 @@ import { FakeDbos } from './support/fake-dbos.js';
 import { newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness, HarnessOptions } from './support/harness.js';
 
-// The wait timeouts and sweeper task 3 of SPECS.md, section "Router and runs", part
-// "4. Behavior" (Waits, step 4, and Sweeper, task 3), and acceptance tests 11, 12, 17
-// and 30.
+// The wait timeouts and sweeper task 3.
 
 type Script = (input: unknown, ctx: WorkflowContext) => Promise<unknown>;
 let script: Script = async () => null;

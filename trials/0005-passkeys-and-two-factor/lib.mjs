@@ -3,7 +3,7 @@
 // The server holds Better Auth 1.7.29 with the plugins `passkey` (@better-auth/passkey),
 // `twoFactor`, `jwt` and `mcp` on PGlite, and a small console: the pages /sign-in,
 // /invite/<token>, /enroll, /account and /consent. It sends the
-// Content-Security-Policy of SPECS.md (Console, part 4) with each response.
+// Content-Security-Policy of the console with each response.
 //
 // The plugin `zelkova-trial` holds the rules that #484 must build:
 // - an invitation accepts a password or a passkey as its first credential;
@@ -27,7 +27,7 @@ import { Kysely, PostgresDialect } from 'kysely';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** The policy of SPECS.md (Console, part 4), unchanged. */
+/** The policy of the console, unchanged. */
 export const CSP = "default-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /** The file of the committed migration. checks.mjs compares it with the generator. */
@@ -67,7 +67,7 @@ const CORE_TABLES = {
   verification: { modelName: 'auth_verifications', fields: columns('expiresAt', 'createdAt', 'updatedAt') },
 };
 
-/** The options of the two new plugins: the table names and the columns of SPECS.md (Identity, part 3). */
+/** The options of the two new plugins: the table names and the columns of identity. */
 export const PASSKEY_SCHEMA = {
   passkey: { modelName: 'auth_passkeys', fields: columns('publicKey', 'userId', 'credentialID', 'deviceType', 'backedUp', 'createdAt') },
 };
@@ -78,7 +78,7 @@ export const TWO_FACTOR_SCHEMA = {
 
 // ------------------------------------------------------------------ the options
 
-/** The system roles that need a second factor (SPECS.md, Identity, part 4). */
+/** The system roles that need a second factor. */
 const MFA_ROLES = new Set(['owner', 'admin']);
 
 /**
@@ -359,7 +359,7 @@ function trialPlugin(state) {
     hooks: {
       before: [
         {
-          // A trusted device skips TOTP for 30 days. SPECS.md has no such rule, so the trial refuses it.
+          // A trusted device skips TOTP for 30 days. Identity has no such rule, so the trial refuses it.
           matcher: (ctx) => ctx.path?.startsWith('/two-factor/verify-') ?? false,
           handler: createAuthMiddleware(async (ctx) => {
             if (ctx.body?.trustDevice) throw new APIError('BAD_REQUEST', { code: 'invalid_input', message: 'trustDevice is off.' });

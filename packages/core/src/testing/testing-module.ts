@@ -26,8 +26,8 @@ import { fakeFileContextOf, isFakeContext } from './fakes.js';
 import type { FakeContext } from './fakes.js';
 import { pgliteConnection } from './pglite.js';
 
-// The types in this file follow SPECS.md, section "Testing module", part "2. Public
-// interface". `TestingModule.run` is an addition.
+// The types in this file are the public interface of the testing module.
+// `TestingModule.run` is an addition.
 
 /** The input of `SchedulerAdmin.create`, with a test caller as the account of each run. */
 export interface TestScheduleInput extends Omit<ScheduleInput, 'runAs'> {

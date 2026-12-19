@@ -234,7 +234,7 @@ export function createTools(options: ToolsOptions): ToolsModule {
     caller: () => caller,
     forModel,
     describe() {
-      // `GET /v1/admin/contexts` returns this result as it is, and SPECS orders both lists by name.
+      // `GET /v1/admin/contexts` returns this result as it is, so it orders both lists by name.
       const byName = (a: { name: string }, b: { name: string }): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
       return {
         contexts: [...data.contexts.all()].sort(byName).map((context) => ({

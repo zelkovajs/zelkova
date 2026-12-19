@@ -44,7 +44,7 @@ export interface RunsTable {
 }
 
 /**
- * A row of the `instances` table of SPECS.md, section "Router and runs", part "3. Data".
+ * A row of the `instances` table.
  * Each instance writes its own row. The sweeper reads the rows of the other instances.
  */
 export interface InstancesTable {
@@ -98,7 +98,7 @@ declare module '../store/index.js' {
 }
 
 /**
- * The migrations of the runtime. The Application spec orders the modules as system
+ * The migrations of the runtime. The application orders the modules as system
  * store, logger, identity and runtime, so each ID sorts after each identity migration.
  */
 export const runtimeMigrations: Migration[] = [

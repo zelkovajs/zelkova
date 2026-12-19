@@ -15,7 +15,7 @@ import type { OpenSystemStore, OutputLine, StoreContribution } from '../store/in
 
 import type { ConsoleSettingsInput, ServerSettingsInput } from './settings.js';
 
-// `Server` is copied from SPECS.md, section "Entry points", part "2. Public interface".
+// `Server` is the public interface of the web server.
 
 export interface Server {
   listen(): Promise<void>;
@@ -49,9 +49,7 @@ export interface ServerModules {
 }
 
 /**
- * The input of `createServer`. The spec gives `createServer` the application. The
- * application module does not exist yet, so the server takes the modules that the
- * application will start.
+ * The input of `createServer`: the modules that the application starts.
  */
 export interface ServerOptions extends ServerModules {
   /** The `server` settings of the configuration. */

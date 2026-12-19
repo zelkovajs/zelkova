@@ -8,7 +8,7 @@ import { ZelkovaModule } from '../../src/index.js';
 import { TEST_CLIENT_DOCUMENT, TEST_CLIENT_ID, startTestInstance, testClientMetadataTransport } from '../../src/testing/index.js';
 import type { TestInstance } from '../../src/testing/index.js';
 
-// SPECS.md, section "Testing module", paragraph "OAuth clients": the in-process
+// The testing module, OAuth clients: the in-process
 // transport of the Client ID Metadata Documents, and an access token through HTTP.
 // The documentation website imports the regions of this file: docs/site/guides/testing.md.
 

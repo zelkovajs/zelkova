@@ -292,7 +292,7 @@ slow answer of an earlier check can put an old value back after a reload.
 
 **A deleted item.** An instance that read the value before the delete keeps the old
 value until it restarts. An instance that starts after the delete has no value. The
-part "Gaps in SPECS" states it.
+part "Gaps in the specification" states it.
 
 The manual run (part `8k`) checks the content version with a real change. The trial
 does not know how fast `contentVersion` increases after a change.
@@ -524,28 +524,28 @@ field that does not apply, as the real SDK does. A fake cannot replace the manua
 Issue 589 ran the manual check against the package. The part "The manual run of the
 package, 2026-12-12" states the result.
 
-### Gaps in SPECS that the run shows
+### Gaps in the specification that the run shows
 
 Issues 717 and 718 put the answers of `resolveAll`, the 401 and 5xx texts and the rule
-for `you are not authenticated` in SPECS.md. This record changes the part "1Password"
-of SPECS.md for the measured request counts. These gaps stay:
+for `you are not authenticated` in the specification. This record changes the part "1Password"
+of the specification for the measured request counts. These gaps stay:
 
 1. **A restart loop.** A startup makes 9 requests. At one start each 10 seconds, an
    instance uses the hourly limit of 1,000 requests for each token in about 19
    minutes. On the Families and Individual plans, it also uses the daily limit of the
    account in the same time. All service accounts of the account share that limit. So
-   each deployment of the account loses access until the daily window resets. SPECS.md
+   each deployment of the account loses access until the daily window resets. The specification
    does not state this risk to the operator. The restart policy of the deployment sets
    the delay between starts, so the gap needs text, not code. Issue 724 adds the
    warning.
 2. **The token of a deleted service account.** The run did not show its text, so
-   SPECS.md keeps it as an estimate. The run of the package (issue 589) did not run the
+   the specification keeps it as an estimate. The run of the package (issue 589) did not run the
    optional part of `8f` either.
-3. **The delay of `contentVersion`.** The run did not measure it, so SPECS.md keeps it
+3. **The delay of `contentVersion`.** The run did not measure it, so the specification keeps it
    as an estimate. With a check every 15 minutes, a delay of some seconds has no effect.
 4. **The message of a network failure.** The SDK text tells the administrator to check
    the versions of a request library. That advice is wrong for a network failure.
-   SPECS.md does not state the message of a network failure. Issue 723 adds a clear
+   The specification does not state the message of a network failure. Issue 723 adds a clear
    message to the package.
 
 ## The manual run of the package, 2026-12-12
@@ -660,9 +660,9 @@ These points stay open after the two runs:
 - the requests of a read of references in two or more vaults;
 - the cause of the 2 added requests of the sign-in.
 
-## Gaps in SPECS
+## Gaps in the specification
 
-#498 adds these to SPECS.md.
+#498 adds these to the specification.
 
 1. **Adapter kit, part 2.** The kit adds the `SecretStoreAdapter` contract and the
    `SecretStoreModule` contract. The block after this list states a proposal.
@@ -677,9 +677,9 @@ These points stay open after the two runs:
    away. Acceptance test 8 changes: the other instance gets the new value after the
    next check or reload.
 5. **System store, part "Secrets".** A new setting gives the interval of the check, for
-   example `store.secretCheckInterval`, with the default `15m`. SPECS must state the
+   example `store.secretCheckInterval`, with the default `15m`. The specification must state the
    reload endpoint, its permission and its `admin` log entry.
-6. **System store, part "Secrets".** A failed read keeps the old value. SPECS must
+6. **System store, part "Secrets".** A failed read keeps the old value. The specification must
    state what Zelkova does after an administrator deletes an item in 1Password. The proposal: keep the
    old value, and show `not_found` on the Secrets page. An administrator revokes a
    credential at the system that issued it.
@@ -719,7 +719,7 @@ export interface SecretStoreModule {
 ## Choices made by the agent
 
 The user was away during the trial. The agent made these choices. Each one is the
-smallest option that fits SPECS.md and WHITEPAPER.md.
+smallest option that fits the specification and WHITEPAPER.md.
 
 - The SDK with a service account, not a Connect server. A Connect mode can come later.
 - Read only. The service account gets the read permission on one vault.
@@ -742,7 +742,7 @@ smallest option that fits SPECS.md and WHITEPAPER.md.
 ## Consequences
 
 - #498 states the contract, the configuration, the references, the watch and the
-  health check in SPECS.md from this record.
+  health check in the specification from this record.
 - A later issue builds the package with `@1password/sdk` 0.6.0. It can copy the
   adapter, the watch and the fake of the trial.
 - The core does not depend on `@1password/sdk`.

@@ -13,8 +13,7 @@ import type { Database, Project, TestEngine } from '../support/app.js';
 
 import { FakeBrowser, sessionWith } from './support.js';
 
-// The acceptance tests of SPECS.md, section "Browser connections", that name #414: the
-// session check on a schedule (39 to 42). The clock of the testing module drives the
+// The tests of #414: the session check on a schedule. The clock of the testing module drives the
 // scheduler, and a fake driver gives the result of each session check.
 
 const PUBLIC_URL = 'http://localhost:8080';

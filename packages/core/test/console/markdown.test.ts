@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { renderQuestion, safeUrl } from '../../console/src/app/markdown.js';
 
-// SPECS.md, section "Console", part "Security": the console renders the question of a
+// The console renders the question of a
 // wait as Markdown, without raw HTML, script or an unsafe link.
 
 function html(question: string): string {

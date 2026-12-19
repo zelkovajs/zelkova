@@ -1,6 +1,6 @@
 import { ApiError } from './api.js';
 
-/** The header that makes a repeated start of a run return the same run. SPECS.md, section "Entry points". */
+/** The header that makes a repeated start of a run return the same run. */
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
 
 /** The number of times that the console sends a start again after no response arrived. */

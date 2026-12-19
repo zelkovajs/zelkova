@@ -4,7 +4,7 @@ import { moduleContributions } from '../../src/index.js';
 import type { Migration, StoreContribution } from '../../src/store/index.js';
 import { withStoreContribution } from '../../src/store/migrations.js';
 
-// SPECS.md, section "System store": a migration stays compatible with the previous
+// A migration stays compatible with the previous
 // release, because old and new instances run side by side during a rolling restart.
 // This test allows only the compatible statement shapes. It matches patterns in the
 // text and does not parse SQL.

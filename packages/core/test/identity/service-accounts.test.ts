@@ -7,7 +7,7 @@ import { newIdentityHarness, send, stepClock, tokenOf } from './support/harness.
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { API, MCP, PASSWORD, attachAccess, claimsOf } from './support/oauth.js';
 
-// SPECS.md, section Identity: service accounts, their client credentials, and
+// Identity: service accounts, their client credentials, and
 // `Authenticator.bearer` for a token of client credentials (decision 0004).
 
 const ROLES = { reporter: ['reports:run'] } as const;
@@ -273,7 +273,7 @@ describe('service credentials', () => {
     const accountId = await serviceAccount(h);
     const credential = await h.identity.admin.issueServiceCredential(h.alice, accountId);
     const token = await accessToken(h, credential.clientId, credential.clientSecret, MCP);
-    // SPECS allows the MCP resource for a service account.
+    // Identity allows the MCP resource for a service account.
     await expect(h.identity.authenticate.bearer(token, 'mcp')).resolves.toMatchObject({ via: { kind: 'service-credentials' } });
     await h.pg.query('delete from service_credentials');
     await expect(h.identity.authenticate.bearer(token, 'mcp')).rejects.toMatchObject({ code: 'unauthenticated' });
