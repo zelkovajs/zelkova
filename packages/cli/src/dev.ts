@@ -168,6 +168,8 @@ async function readCompiledMigrations(context: CliContext, compiledEntry: string
     env: context.env,
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     serialization: 'advanced',
+    // As for the application, a Ctrl-C at the terminal reaches only this process. The read then ends normally.
+    detached: true,
   });
   return new Promise<AppMigrations>((done, fail) => {
     let reply: { migrations?: AppMigrations; error?: string } | undefined;
