@@ -6,7 +6,6 @@ sources:
   - packages/adapter-http/src/login.ts  # the login command that gives the first refresh token
   - packages/adapter-http/test/  # the conformance run, and the in-process fakes of a REST API and of an OAuth provider
   - packages/core/src/testing/database.ts  # the database conformance suite
-  - SPECS.md  # section "Shipped adapters", part "HTTP API"
 ---
 
 # HTTP API adapter

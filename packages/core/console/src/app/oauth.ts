@@ -1,6 +1,6 @@
 /**
- * The parts of an OAuth authorization that `/sign-in` and `/consent` share. SPECS.md,
- * section "Console", part 2, states the contract of the two pages.
+ * The parts of an OAuth authorization that `/sign-in` and `/consent` share.
+ * docs/site/guides/custom-console.md states the contract of the two pages.
  */
 
 /** The location of the first page load, before the router changes the URL. */
@@ -61,7 +61,7 @@ export function redirectHost(redirectUri: string): string {
   }
 }
 
-/** The namespace that a client never gets. SPECS.md, section "Identity", part 4. */
+/** The namespace that a client never gets. */
 const SESSION_ONLY_NAMESPACE = 'zelkova';
 
 /** One namespace of the checklist, with its permissions in order. */

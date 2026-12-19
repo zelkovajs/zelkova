@@ -3,7 +3,6 @@ title: Access management
 sources:
   - packages/core/src/access/
   - packages/core/src/contracts/permissions.ts
-  - SPECS.md  # section "Access management"
 ---
 
 # Access management

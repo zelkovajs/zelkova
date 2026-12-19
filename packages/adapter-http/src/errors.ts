@@ -1,8 +1,7 @@
 import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 
 /**
- * Turns a reply status that is not 2xx into a contract error, with the rules of
- * SPECS.md, section "Shipped adapters", part "HTTP API".
+ * Turns a reply status that is not 2xx into a contract error, with these rules.
  *
  * - `401` and `403` are `source_unavailable` with `details.reason = 'credential_rejected'`.
  * - `404` is `not_found`, and `409` is `conflict`.

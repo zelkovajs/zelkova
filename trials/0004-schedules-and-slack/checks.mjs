@@ -53,14 +53,14 @@ function croner(expr, timezone, from, count, options = {}) {
     '2027-10-31T00:30:00.000Z', '2027-11-01T01:30:00.000Z',
   ]), autumn);
 
-  // An interval job: croner follows Vixie cron, not SPECS (Scheduled tasks, Time).
+  // An interval job: croner follows Vixie cron, not the time rule of the scheduler.
   const intervalAutumn = croner('*/30 * * * *', 'Europe/Berlin', '2027-10-30T23:45:00Z', 4);
-  check('check 1: croner fires */30 * * * * on both 02:00 and both 02:30 of the autumn day (SPECS: once)', same(intervalAutumn, [
+  check('check 1: croner fires */30 * * * * on both 02:00 and both 02:30 of the autumn day (rule: once)', same(intervalAutumn, [
     '2027-10-31T00:00:00.000Z', '2027-10-31T00:30:00.000Z', '2027-10-31T01:00:00.000Z', '2027-10-31T01:30:00.000Z',
   ]), intervalAutumn);
 
   const intervalSpring = croner('15 * * * *', 'Europe/Berlin', '2027-03-28T00:00:00Z', 2);
-  check('check 1: croner skips 02:15 of 15 * * * * on the spring day (SPECS: 03:00)', same(intervalSpring, [
+  check('check 1: croner skips 02:15 of 15 * * * * on the spring day (rule: 03:00)', same(intervalSpring, [
     '2027-03-28T00:15:00.000Z', '2027-03-28T01:15:00.000Z',
   ]), intervalSpring);
 
@@ -88,7 +88,7 @@ function croner(expr, timezone, from, count, options = {}) {
   check("check 1: mode '5-part' refuses a pattern with seconds", sixFields !== undefined, sixFields);
 }
 
-// The code that the scheduler adds for SPECS (Scheduled tasks, Time). It runs croner in UTC on the
+// The code that the scheduler adds for its time rule. It runs croner in UTC on the
 // local clock times of the zone, and maps each local time to an instant: a local
 // time that occurs twice maps to its first instant, and a local time in a gap maps to
 // the end of the gap. Croner in UTC has no clock change, so it applies no rule of its own.
@@ -125,7 +125,7 @@ function instantOf(wall, zone) {
   return high;
 }
 
-/** The next due time of `expr` in `zone` after the instant `after`, as SPECS (Scheduled tasks, Time) states. */
+/** The next due time of `expr` in `zone` after the instant `after`, with the time rule of the scheduler. */
 function nextDue(expr, zone, after) {
   const cron = new Cron(expr, { timezone: 'UTC', mode: '5-part', paused: true });
   let wall = wallOf(after, zone);
@@ -165,7 +165,7 @@ function dueTimes(expr, zone, from, count) {
   ];
   for (const [expr, zone, from, expected] of cases) {
     const got = dueTimes(expr, zone, from, expected.length);
-    check(`check 1: nextDue of the scheduler gives SPECS (Scheduled tasks, Time) for ${expr} in ${zone} from ${from}`, same(got, expected), got);
+    check(`check 1: nextDue of the scheduler gives the time rule for ${expr} in ${zone} from ${from}`, same(got, expected), got);
   }
 }
 
@@ -190,9 +190,9 @@ function dueTimes(expr, zone, from, count) {
   const seoul = nexts('0 2 * * *', 'Asia/Seoul', '2027-01-01T00:00:00Z', 2);
   check('check 2: DBOS cronTimezone gives 0 2 * * * in Asia/Seoul', same(seoul, ['2027-01-01T17:00:00.000Z', '2027-01-02T17:00:00.000Z']), seoul);
   const spring = nexts('30 2 * * *', 'Europe/Berlin', '2027-03-27T12:00:00Z', 2);
-  info('check 2: DBOS 30 2 * * * in Europe/Berlin from the spring day (SPECS: 2027-03-28T01:00Z)', spring);
+  info('check 2: DBOS 30 2 * * * in Europe/Berlin from the spring day (rule: 2027-03-28T01:00Z)', spring);
   const autumn = nexts('30 2 * * *', 'Europe/Berlin', '2027-10-30T12:00:00Z', 3);
-  info('check 2: DBOS 30 2 * * * in Europe/Berlin from the autumn day (SPECS: once on 2027-10-31)', autumn);
+  info('check 2: DBOS 30 2 * * * in Europe/Berlin from the autumn day (rule: once on 2027-10-31)', autumn);
 }
 
 // ------------------------------------------------------- check 3: PGlite skip locked

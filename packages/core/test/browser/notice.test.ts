@@ -12,9 +12,8 @@ import type { Database, Project, TestEngine } from '../support/app.js';
 
 import { sessionWith } from './support.js';
 
-// The re-login notice of SPECS.md, section "Browser connections", part 4, and the notices
-// of section "Chat session manager": acceptance tests 43, 45 and 46 of Browser connections
-// (#415). Test 44 is in the tests of the adapter kit and of the Slack adapter.
+// The re-login notice and the notices of the chat session manager (#415). The tests of
+// the adapter kit and of the Slack adapter hold the test of the notice text.
 
 const ids = createIdGenerator(systemClock);
 const LOGIN_URL = 'http://localhost:8080/connections/portal/login';

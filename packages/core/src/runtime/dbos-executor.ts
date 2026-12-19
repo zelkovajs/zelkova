@@ -148,11 +148,11 @@ export async function loadDbos(): Promise<DbosApi> {
 }
 
 /**
- * Counts the runs of this process that execute code, for the shutdown drain of SPECS.md,
- * section "Router and runs", part "Shutdown". A run is busy while it has a step in progress,
- * or while it has no place at a wait, in a durable sleep or in the queue for a place of the
- * instance limit. The code of a run can do several of these at once, for example in
- * `Promise.all`, so each run keeps its own counts.
+ * Counts the runs of this process that execute code, for the shutdown drain. A run is
+ * busy while it has a step in progress, or while it has no place at a wait, in a durable
+ * sleep or in the queue for a place of the instance limit. The code of a run can do
+ * several of these at once, for example in `Promise.all`, so each run keeps its own
+ * counts.
  */
 interface Drain {
   /** Runs `fn` as one run. The engine workflow calls it. */
@@ -313,7 +313,7 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       ...(options.random !== undefined ? { random: options.random } : {}),
     });
     /**
-     * The durable calls of one execution. SPECS.md, "Recovery without Conductor": a
+     * The durable calls of one execution. Recovery without Conductor: a
      * different execution can take the workflow, and DBOS then fences this execution out.
      * Its next DBOS call throws `DBOSWorkflowConflictError`. That error aborts `abandoned`,
      * so the wrapper stops at once and changes no run record (#648).
@@ -399,7 +399,7 @@ export function dbosExecutor(options: DbosExecutorOptions): ExecutorFactory {
       async close(closeOptions) {
         try {
           if (closeOptions !== undefined) {
-            // The drain of SPECS.md, part "Shutdown": the queues stop first. Each run then
+            // The shutdown drain: the queues stop first. Each run then
             // continues until it waits, sleeps or ends, for up to runtime.shutdownGrace.
             await dbos.deactivateEventReceivers();
             await drain.settled(closeOptions.graceMs);

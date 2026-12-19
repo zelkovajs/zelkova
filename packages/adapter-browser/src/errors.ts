@@ -1,8 +1,7 @@
 import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 import { errors } from 'playwright-core';
 
-// The errors of the browser adapter. SPECS.md, section "Browser connections", part 4,
-// states the map. No message and no detail holds the text of a Playwright error,
+// The errors of the browser adapter. No message and no detail holds the text of a Playwright error,
 // because that text can quote the page, for example a locator that found an element.
 
 /** The text of a Playwright error after the page, the context or the browser closed. */

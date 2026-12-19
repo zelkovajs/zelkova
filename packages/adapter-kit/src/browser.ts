@@ -1,7 +1,6 @@
 import type { DataAdapter } from './adapters.js';
 
-// The browser contracts of milestone 7. SPECS.md, section "Browser connections", part
-// "2. Public interface", states them. `@zelkovajs/core` gives the port, and
+// The browser contracts of milestone 7. `@zelkovajs/core` gives the port, and
 // `@zelkovajs/adapter-browser` gives the driver, so neither package depends on the
 // other. `markBrowserAdapter`, `isBrowserAdapter`, `BrowserConnectionConfig` and
 // `filterStorageState` are additions: the core reads the connection of an adapter

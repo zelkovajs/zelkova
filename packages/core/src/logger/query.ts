@@ -16,7 +16,7 @@ export const LOG_QUERY_LIMIT_DEFAULT = 50;
 /** The largest page size of `query`. */
 export const LOG_QUERY_LIMIT_MAX = 200;
 
-/** The filter of `Logger.query`. SPECS.md, section "Logger", part "2. Public interface". */
+/** The filter of `Logger.query`. */
 export interface LogFilter {
   runId?: RunId;
   /** The entries of the runs of one workflow. An entry from before milestone 5 has no workflow. */
@@ -35,7 +35,7 @@ export interface LogFilter {
 /**
  * What the query needs from the other modules. The logger starts before access
  * management and the runtime, so the application gives it later with
- * `attachReader`. The spec does not name this interface, so it is an addition.
+ * `attachReader`.
  */
 export interface LogReader {
   access: {
@@ -126,7 +126,7 @@ function viewOf(row: Selectable<LogsTable>): LogView {
 }
 
 /**
- * `Logger.query`. It applies the read rules of SPECS.md, section "Logger", part "4. Behavior":
+ * `Logger.query`. It applies the read rules of the logger:
  *
  * 1. A filter with `runId`: the starter of the run, or an administrator in a session
  *    with `zelkova:runs-all`. Each other caller gets `not_found`.

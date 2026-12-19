@@ -4,7 +4,7 @@ import { MCP_SETTING_DEFAULTS, resolveMcpSettings } from '../../src/mcp/index.js
 import type { Duration } from '../../src/contracts/index.js';
 
 describe('resolveMcpSettings', () => {
-  it('applies the defaults of SPECS.md', () => {
+  it('applies the defaults', () => {
     expect(MCP_SETTING_DEFAULTS).toEqual({ quickRunWait: '10s', toolsListTtl: '60s' });
     expect(resolveMcpSettings()).toEqual({ quickRunWaitMs: 10_000, toolsListTtlMs: 60_000 });
   });

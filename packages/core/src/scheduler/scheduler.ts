@@ -31,8 +31,8 @@ import type { SchedulesTable } from './migrations.js';
 import { resolveSchedulerSettings } from './settings.js';
 import type { SchedulerSettingsInput } from './settings.js';
 
-// The scheduler of SPECS.md, section "Scheduled tasks". Decision 0004 chose the tick of
-// the spec over the scheduled workflows of DBOS.
+// The scheduler of the scheduled tasks. Decision 0004 chose the tick over the scheduled
+// workflows of DBOS.
 
 /**
  * The columns that a save writes from what the administrator sends. A tick writes the due
@@ -64,7 +64,7 @@ export const schedulerContribution: StoreContribution = {
 /** Every method needs zelkova:schedules in a session and writes an admin log entry. */
 export interface SchedulerAdmin {
   list(actor: Caller): Promise<Schedule[]>;
-  /** An addition to the spec: one schedule, for `GET /v1/admin/schedules/{id}`. */
+  /** One schedule, for `GET /v1/admin/schedules/{id}`. */
   get(actor: Caller, id: ScheduleId): Promise<Schedule>;
   create(actor: Caller, input: ScheduleInput): Promise<Schedule>;
   update(actor: Caller, id: ScheduleId, changes: Partial<ScheduleInput>): Promise<Schedule>;
@@ -72,8 +72,8 @@ export interface SchedulerAdmin {
   fireNow(actor: Caller, id: ScheduleId): Promise<Firing>;
   firings(actor: Caller, id: ScheduleId, cursor?: string): Promise<FiringPage>;
   /**
-   * An addition to the spec: each workflow that a schedule can name, with its input schema,
-   * for `GET /v1/admin/schedules/workflows`. The list does not depend on the permissions of
+   * Each workflow that a schedule can name, with its input schema, for
+   * `GET /v1/admin/schedules/workflows`. The list does not depend on the permissions of
    * the actor. It writes no log entry, as `list` does not.
    */
   workflows(actor: Caller): Promise<StartableWorkflow[]>;
@@ -184,7 +184,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
   const requireAdmin = (actor: Caller, attempt: string): Promise<void> =>
     access.scope(() => access.require(actor, [SCHEDULES_PERMISSION], { attempt }));
 
-  // SPECS.md, section System store, part "A lost master key": a lost input does not fail the view.
+  // A lost master key: a lost input does not fail the view.
   const toSchedule = async (row: ScheduleRow): Promise<Schedule> => {
     const input = await unlessLost(store.crypto.decrypt(row.input_enc, encContext(row.id)));
     const schedule: Schedule = {
@@ -263,7 +263,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
   };
 
   /**
-   * The checks on save of SPECS.md: the workflow exists, the input passes its schema, the
+   * The checks on save: the workflow exists, the input passes its schema, the
    * cron expression and the time zone parse, and `runAs` is an active account that may
    * start the workflow now.
    * @throws {ZelkovaError} `invalid_input`, or `permission_denied` that names the account.
@@ -292,7 +292,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     }
   };
 
-  /** The schedule input with each default of the spec. */
+  /** The schedule input with each default. */
   const withDefaults = (input: ScheduleInput): Required<ScheduleInput> => ({
     ...input,
     missed: input.missed ?? 'skip',
@@ -504,7 +504,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     }
   };
 
-  /** One tick of SPECS.md. Each instance runs it every `scheduler.tick`. */
+  /** One tick of the scheduler. Each instance runs it every `scheduler.tick`. */
   const tickOnce = async (): Promise<void> => {
     await retryPending();
     const now = clock.now();

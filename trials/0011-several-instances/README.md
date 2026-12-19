@@ -31,7 +31,7 @@ The full run takes about ten minutes. `--quick` leaves out step 1b, the run with
 the default runtime settings. `--only <n>` runs one step.
 
 Each line starts with `PASS`, `FAIL`, `GAP` or `INFO`. A `GAP` line names a rule of
-SPECS.md that the trial found broken, and the issue that fixes it. A `GAP` line is not
+Zelkova that the trial found broken, and the issue that fixes it. A `GAP` line is not
 a failure of the trial. The last line is `RESULT: all checks passed`, or the number of
 `FAIL` lines.
 

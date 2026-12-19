@@ -10,8 +10,8 @@ import type { Database, Project, TestEngine } from '../support/app.js';
 
 import { FakeBrowser, MARKER, OneConnection, TwoConnections, binds, calls, port, sessionWith } from './support.js';
 
-// The acceptance tests of SPECS.md, section "Browser connections", that need a whole
-// instance: 1, 7, 10 (the run), 12, and 28, 29, 34 and 36 of the re-login wait (#413).
+// The tests of browser connections that need a whole instance, with the re-login wait
+// (#413).
 // A fake browser adapter calls the port, as the adapter of #410 does.
 
 const ids = createIdGenerator(systemClock);

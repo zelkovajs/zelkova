@@ -10,7 +10,6 @@ sources:
   - packages/core/src/keys-reset.ts  # the reset after a lost master key
   - packages/cli/src/keys.ts  # keys rewrap and keys reset
   - packages/core/src/app-migrations.ts  # the application migrations (#800)
-  - SPECS.md  # section "System store"
 ---
 
 # System store

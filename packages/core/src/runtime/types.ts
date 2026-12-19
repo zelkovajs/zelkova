@@ -5,8 +5,7 @@ import type { Database, StoreContribution, Transaction } from '../store/index.js
 // The core contracts own the response types of the `/v1` API. The runtime exports them again.
 export type { InstanceView, RunStats, RunStatus, RunView, StartableWorkflow, StepStatus, StepView };
 
-// The types in this file are copied from SPECS.md, section "Router and runs", part
-// "2. Public interface", file `index.ts`.
+// The types in this file are the public interface of the runtime.
 
 export interface Router {
   /** created is false when an idempotency key matched an existing run. */
@@ -80,8 +79,8 @@ export interface Relogins {
   answer(connection: string, by: AccountId, tx: Transaction<Database>): Promise<number>;
   /**
    * Wakes each waiting run whose re-login wait of the connection has an answer. The browser
-   * module calls it after the commit of `answer`. The spec names no such method, so it is an
-   * addition: the transaction of `answer` gives the runtime no signal at its commit.
+   * module calls it after the commit of `answer`, because the transaction of `answer` gives
+   * the runtime no signal at its commit.
    */
   wake(connection: string): Promise<void>;
 }

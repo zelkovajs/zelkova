@@ -3,7 +3,6 @@ title: Web server
 sources:
   - packages/core/src/server/
   - packages/core/src/mcp/  # the MCP server; its own paper is mcp-server/
-  - SPECS.md  # section "Entry points", section "Console"
   - examples/api-client/  # a program that calls workflows through /v1 with the session cookie
 ---
 

@@ -7,7 +7,6 @@ sources:
   - packages/core/src/access/current.ts  # the caller of the current operation
   - packages/core/src/server/api.ts  # the routes of /v1/browser-connections and the upload code header
   - packages/core/src/application.ts  # the checks at step 2, the bind at step 6 and the start at step 7
-  - SPECS.md  # section "Browser connections"
   - docs/decisions/0008-browser-worker-and-login-view.md
 ---
 
@@ -242,4 +241,4 @@ The session appears in no log entry, no reply and no error. A reply gives only t
 
 ## Conclusion
 
-The browser module is the store and the gate of each website login. Read [Access management](../access-management/README.md) for the permission check, and the section "Browser connections" of the specification for the parts that later issues add.
+The browser module is the store and the gate of each website login. Read [Access management](../access-management/README.md) for the permission check.

@@ -20,8 +20,7 @@ function invalidToken(): ZelkovaError {
 }
 
 /**
- * `Authenticator.bearer`. SPECS.md, section Identity, part "Authenticating a request",
- * states the checks and their order. A token of a client grant needs an active grant for
+ * `Authenticator.bearer`. A token of a client grant needs an active grant for
  * the subject and the client. A token of client credentials needs an active
  * `service_credentials` row for its client. Both need an active account.
  *

@@ -11,7 +11,7 @@ import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, File
 import { toDriveError } from './errors.js';
 
 /**
- * The configuration of SPECS.md, section "Shipped adapters", part "Google Drive". A
+ * The configuration of the Google Drive adapter. A
  * config sets exactly one of `sharedDrive` and `myDrive: true`.
  */
 export type GoogleDriveConfig = GoogleDriveSharedDriveConfig | GoogleDriveMyDriveConfig;

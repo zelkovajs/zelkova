@@ -24,7 +24,7 @@ import type { RunningServer, ServerOptions } from './types.js';
 export { REQUEST_ID_HEADER };
 
 /**
- * The default security headers of SPECS.md, section "Console". The server sends them on
+ * The default security headers of the console. The server sends them on
  * each response. The setting `console.csp` can add sources to `content-security-policy`.
  */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -65,7 +65,7 @@ function pathOf(request: FastifyRequest): string {
 }
 
 /**
- * Makes the web server of SPECS.md, section "Entry points". Milestone 1 serves the run
+ * Makes the web server. Milestone 1 serves the run
  * endpoints, `GET /v1/me`, the secrets endpoints, identity's `/auth/*`, the health
  * checks and the console's static files. Milestone 3 adds the OAuth metadata of
  * identity under `/.well-known/*`.

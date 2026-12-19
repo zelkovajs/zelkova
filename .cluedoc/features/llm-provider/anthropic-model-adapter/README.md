@@ -2,7 +2,6 @@
 title: Anthropic model adapter
 sources:
   - packages/model-anthropic/
-  - SPECS.md  # section "Shipped adapters", part "Model adapters"
 ---
 
 # Anthropic model adapter

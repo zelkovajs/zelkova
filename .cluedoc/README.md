@@ -2,7 +2,6 @@
 title: Zelkova
 sources:
   - packages/
-  - SPECS.md
   - docs/decisions/
   - trials/
   - examples/monthly-sales-report/  # the scenarios of milestones 1 to 5 and 7

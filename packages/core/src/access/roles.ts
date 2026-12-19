@@ -52,8 +52,8 @@ export interface RoleCheck {
 }
 
 /**
- * Runs the startup checks 1 to 3 of SPECS.md, section "Access management", part
- * "4. Behavior". It finds every problem, not only the first.
+ * Runs the startup checks 1 to 3 of access management. It finds every problem, not
+ * only the first.
  */
 export function checkRoles(roles: Readonly<Record<string, RoleDefinition>>, declared: DeclaredPermissions): RoleCheck {
   const problems: string[] = [];

@@ -202,9 +202,8 @@ Open the run of the newest firing.
 
 ## 10. Check DBOS by hand
 
-SPECS.md, section "Testing module", requires a person to check the behaviour on DBOS
-before a milestone ships. The automated tests run the run rules on an engine in
-memory, not on DBOS. Use the run ID of step 5.
+A person checks the behaviour on DBOS before a milestone ships. The automated tests
+run the run rules on an engine in memory, not on DBOS. Use the run ID of step 5.
 
 1. The saved steps. Run this command:
 

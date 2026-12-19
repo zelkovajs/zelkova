@@ -6,8 +6,8 @@ import { ZelkovaError } from '@zelkovajs/adapter-kit/contracts';
 import type { ErrorCode, SecretReadResult, SecretStoreAdapter, SecretStoreModule } from '@zelkovajs/adapter-kit/contracts';
 
 // The `1password` secret store. It reads each secret from 1Password with
-// `@1password/sdk` and a service account. It only reads. SPECS.md, section "Shipped
-// adapters", part "1Password", and decision record 0009 state the rules.
+// `@1password/sdk` and a service account. It only reads. Decision record 0009 states
+// the trial.
 
 export const STORE_ID = '1password';
 export const TOKEN_VARIABLE = 'OP_SERVICE_ACCOUNT_TOKEN';

@@ -2,10 +2,10 @@ import { ZelkovaError, positiveDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
 /**
- * The settings of SPECS.md, section "Browser connections", part "6. Configuration",
- * that the browser module reads, `browser.workerUrl` of the worker (#411), and
- * `browser.maxDownloadBytes`, which the module gives to each browser adapter (#410).
- * The module also gives each browser adapter the times of the worker connection (#806, #807).
+ * The settings of browser connections that the browser module reads, `browser.workerUrl`
+ * of the worker (#411), and `browser.maxDownloadBytes`, which the module gives to each
+ * browser adapter (#410). The module also gives each browser adapter the times of the
+ * worker connection (#806, #807).
  */
 export interface BrowserSettingsInput {
   /** `browser.queueTimeout`: how long a lease waits for a free context. */

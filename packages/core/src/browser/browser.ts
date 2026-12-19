@@ -37,7 +37,7 @@ import { resolveBrowserSettings } from './settings.js';
 import type { BrowserSettingsInput } from './settings.js';
 import type { BrowserConnection, BrowserConnections, BrowserModule } from './types.js';
 
-// The browser module of SPECS.md, section "Browser connections". This file holds the
+// The browser module. This file holds the
 // connection records, the sessions, the port of the browser adapters, the upload codes
 // and the check of an upload, the rule of the re-login wait, the re-login notice, the
 // session check on a schedule and the login view (#417).
@@ -507,9 +507,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   };
 
   /**
-   * The rule of a re-login wait (section "Browser connections", part 4). The lock `for
-   * share` makes a save of a session wait for the insert of the wait. The save then
-   * answers the new wait too.
+   * The rule of a re-login wait. The lock `for share` makes a save of a session wait
+   * for the insert of the wait. The save then answers the new wait too.
    */
   const reloginRule = async (name: string, sessionVersion: number | null, tx: Transaction): Promise<AnswerRule | 'retry' | null> => {
     if (!declared.has(name)) return null;

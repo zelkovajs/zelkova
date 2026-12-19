@@ -171,7 +171,6 @@ The files below are for the contributors.
 
 | File | What it holds |
 | --- | --- |
-| [`SPECS.md`](SPECS.md) | The specification of each module |
 | [`docs/releasing.md`](docs/releasing.md) | The steps of a release |
 | [`docs/decisions/`](docs/decisions) | The records of design decisions |
 | [`.cluedoc/`](.cluedoc/README.md) | One paper for each feature, with diagrams |

@@ -1,8 +1,8 @@
 import type { AccessCheck, AccountId, Caller, ConnectionView, Explanation, Permission } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
-// The types in this file are copied from SPECS.md, section "Access management", part
-// "2. Public interface". `ConnectionBinding.kind` and `close` on `RunningAccess` are
+// The types in this file are the public interface of access management.
+// `ConnectionBinding.kind` and `close` on `RunningAccess` are
 // additions.
 
 export type RoleDefinition = readonly Permission[] | { description?: string; grants: readonly Permission[] };
@@ -12,12 +12,11 @@ export interface DeclaredPermissions {
   all(): ReadonlyMap<Permission, readonly string[]>; // e.g. 'crm:read' -> ['tool:crm-search', 'operation:crm.findAccounts']
 }
 
-/** How an outbound adapter is bound to its connection credential. The adapters spec defines the instance itself. */
+/** How an outbound adapter is bound to its connection credential. */
 export interface ConnectionBinding {
   adapter: string;                   // e.g. 'crm-db'
   /**
-   * The adapter kind, for example 'postgres'. `connections()` returns it. The spec
-   * names it in `connections()` but not here, so this field is an addition.
+   * The adapter kind, for example 'postgres'. `connections()` returns it.
    */
   kind: string;
   secret: string | null;             // e.g. 'connection.crm-db'; null when the system needs no credential
@@ -49,8 +48,7 @@ export type AnswerRule =
 export interface AccessManagement extends AccessCheck {
   /**
    * Resolves if the caller holds every permission. `attempt` names what the caller
-   * tried, for the `access.denied` entry, for example 'tool:crm-search'. The spec
-   * does not name `options`, so it is an addition.
+   * tried, for the `access.denied` entry, for example 'tool:crm-search'.
    */
   require(caller: Caller, permissions: readonly Permission[], options?: { attempt?: string }): Promise<void>;
   /**

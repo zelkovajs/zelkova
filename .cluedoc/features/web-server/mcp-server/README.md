@@ -3,7 +3,6 @@ title: MCP server
 sources:
   - packages/core/src/mcp/
   - packages/core/src/server/server.ts  # mounts /mcp in its own scope
-  - SPECS.md  # section "Entry points", part "The MCP server"
   - docs/decisions/0003-mcp-tasks-and-oauth.md  # the SDK, the Tasks extension and the manual run with Claude Code
   - trials/0003-mcp-oauth/  # the reference server of the trial
 ---

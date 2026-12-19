@@ -129,8 +129,7 @@ export interface CustomExecutorRetention {
 }
 
 /**
- * The store contribution of each module, in the order of SPECS.md, section
- * "Application, configuration, and command line", part "3. Data": system store,
+ * The store contribution of each module, in this order: system store,
  * logger, identity, runtime, LLM provider, chat session manager, scheduler and, from
  * milestone 7, the browser module. The store adds its own contribution first. Access
  * management has no migrations, and it goes after identity.

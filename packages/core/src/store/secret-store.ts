@@ -22,7 +22,6 @@ export type SecretStoreChoice = SecretStoreAdapter | typeof DATABASE_SECRET_STOR
 
 /**
  * The package of each secret store that the core does not keep. The core keeps `database` and `env`.
- * SPECS.md, section "System store", part "4. Behavior", states the rules.
  */
 export const SECRET_STORE_PACKAGES: Readonly<Record<string, string>> = { '1password': '@zelkovajs/secrets-op' };
 

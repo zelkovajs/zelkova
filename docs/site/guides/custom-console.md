@@ -19,6 +19,9 @@ The `/v1` API can change in a minor version before 1.0. The release notes name e
 such change. Read them before you update Zelkova.
 :::
 
+A new version can add a field to a response. Ignore each field that the console
+does not know.
+
 ## What the console must do
 
 A custom console follows the same contract as the built-in console:

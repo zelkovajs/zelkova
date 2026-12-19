@@ -277,14 +277,13 @@ export function checkModels(models: Readonly<Record<string, ConfiguredModel>>, s
 }
 
 /**
- * Starts the LLM provider. It runs the startup checks of SPECS.md, section "LLM
- * provider", part "4. Behavior", and opens each model adapter with its key. A missing
- * key or a failed open marks the model unavailable, and startup continues. Startup waits
- * at most `MODEL_OPEN_WAIT_MS` for the opens. A model whose open has not ended then is
- * unavailable until the open ends. After a failed open, the provider tries the open again,
- * with the backoff of `retryDelayMs`.
- * @throws {ZelkovaError} with the code `invalid_input` if the models have a problem.
- *   `details.problems` lists each problem. The instance then does not start.
+ * Starts the LLM provider. It runs the startup checks of the LLM provider, and opens each
+ * model adapter with its key. A missing key or a failed open marks the model unavailable,
+ * and startup continues. Startup waits at most `MODEL_OPEN_WAIT_MS` for the opens. A
+ * model whose open has not ended then is unavailable until the open ends. After a failed
+ * open, the provider tries the open again, with the backoff of `retryDelayMs`. @throws
+ * {ZelkovaError} with the code `invalid_input` if the models have a problem.
+ * `details.problems` lists each problem. The instance then does not start.
  */
 export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   const settings = resolveLlmSettings(options.settings);

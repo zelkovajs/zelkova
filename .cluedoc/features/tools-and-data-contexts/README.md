@@ -9,7 +9,6 @@ sources:
   - packages/core/src/data/fs-storage.ts  # the file system adapter
   - packages/adapter-gdrive/src/  # the Google Drive adapter
   - packages/adapter-http/src/  # the HTTP API adapter
-  - SPECS.md  # section "Tools, data contexts, and adapters"
 ---
 
 # Tools and data contexts

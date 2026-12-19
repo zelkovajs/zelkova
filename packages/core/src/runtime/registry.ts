@@ -61,8 +61,7 @@ export interface DefineWorkflowsOptions {
 }
 
 /**
- * Runs the startup checks of SPECS.md, section "Router and runs", part "4. Behavior",
- * on each workflow class, and returns the registry.
+ * Runs the startup checks of the runtime on each workflow class, and returns the registry.
  * @throws {ZelkovaError} with the code `invalid_input` if a check finds a problem.
  *   `details.problems` lists each problem. The instance then does not start.
  */

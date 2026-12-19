@@ -13,7 +13,7 @@ import { PASSWORD, attachAccess } from './support/oauth.js';
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, startFakeOidcProvider } from './support/oidc.js';
 import type { FakeOidcProvider } from './support/oidc.js';
 
-// SPECS.md, section Identity, part 4: "Linking a channel account", flow 1. A fake
+// Identity: the link of a chat account from Zelkova. A fake
 // provider answers as the Slack sign-in, the Discord sign-in or a generic OpenID
 // Connect provider does.
 

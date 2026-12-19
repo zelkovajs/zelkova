@@ -43,7 +43,7 @@ const report = (kind, text, detail) => {
 };
 const check = (ok, text, detail) => report(ok ? 'PASS' : 'FAIL', text, detail);
 /**
- * A check of a rule of SPECS.md that the trial found broken. If the rule holds, the line
+ * A check of a rule of Zelkova that the trial found broken. If the rule holds, the line
  * is PASS. If not, the line is GAP with the issue that fixes it, and it is no failure of
  * the trial.
  */
@@ -310,7 +310,7 @@ async function step2(db) {
   const stopped = await stop(owner);
   const sentAt = stopped.at - stopped.ms;
   info('step 2b: SIGTERM while a run waits: the time to the exit, s', { s: seconds(stopped.ms), code: stopped.code, grace: '30s' });
-  spec(stopped.ms < 10_000, '#645', 'step 2b: the shutdown does not wait runtime.shutdownGrace for a run at a wait (SPECS: "until runs reach a step boundary or a wait")', { ms: stopped.ms });
+  spec(stopped.ms < 10_000, '#645', 'step 2b: the shutdown does not wait runtime.shutdownGrace for a run at a wait (rule: "until runs reach a step boundary or a wait")', { ms: stopped.ms });
   const drainLine = owner.lines.find((l) => l.startsWith('Shutting down while'));
   info('step 2b: the DBOS line at the end of the drain', { line: drainLine ?? null });
   check(instanceRow(db, owner.id)?.stopped === true, 'step 2b: the instance sets stopped_at');
@@ -388,7 +388,7 @@ async function step2(db) {
   await sleep(1_000);
   const finishedD = run(db, runD);
   spec(finishedD.status === 'succeeded' && finishedD.errorCode === '', '#648',
-    'step 2d: the execution that owns the workflow sets the final status (SPECS: a slow instance keeps the outcome single)', finishedD);
+    'step 2d: the execution that owns the workflow sets the final status (rule: a slow instance keeps the outcome single)', finishedD);
   check(stepMarks([restD], runD, 'work').length === 1, 'step 2d: the step also ends on the other instance');
   const stoppedD = await stop(ownerD);
   info('step 2d: SIGTERM of the paused instance after the run: the time to the exit, s', { s: seconds(stoppedD.ms), code: stoppedD.code });
@@ -437,10 +437,10 @@ async function step3(db) {
   info('step 3: a run that the new A admits', { ...run(db, r4), ranOn: (await ranOnSoon([a2, b], r4, 'before'))?.id });
   check(run(db, r3).version === 1 && ranOn([b], r3, 'before') !== undefined, 'step 3: the old instance admits and runs a version 1 run after the migrate');
   check(run(db, r4).version === 2 && ranOn([a2], r4, 'before') !== undefined, 'step 3: only the new instance runs the version 2 run');
-  // Five sweeps of the new A. SPECS sweeper task 4 would cancel r3 here.
+  // Five sweeps of the new A. Sweeper task 4 would cancel r3 here.
   await sleep(6_000);
   spec(run(db, r3).status === 'cancelled' && run(db, r3).cancelReason === 'upgrade', '#613',
-    'step 3: the sweeper of the new A cancels the version 1 run that the old B admitted (SPECS: Upgrades)', run(db, r3));
+    'step 3: the sweeper of the new A cancels the version 1 run that the old B admitted (rule: Upgrades)', run(db, r3));
 
   // B next.
   const stopB = await stop(b);
@@ -497,7 +497,7 @@ async function step4(db) {
   const stuck = run(db, runId);
   info('step 4: the version 1 run 35 s after the recovery (sweeper task 5 checks runs older than 30 s)', stuck);
   spec(stuck.status !== 'waiting' || stuck.executor === b.id, '#613',
-    'step 4: the version 2 instance resumes the run or cancels it (SPECS: Recovery without Conductor, sweeper task 4)', stuck);
+    'step 4: the version 2 instance resumes the run or cancels it (rule: Recovery without Conductor, sweeper task 4)', stuck);
   info('step 4: so the run stays waiting in Zelkova, and DBOS keeps it ENQUEUED in a queue that no instance reads',
     { stuck: stuck.status === 'waiting' && stuck.dbosStatus === 'ENQUEUED' && stuck.queue === 'trial-wait@1' });
   const unknownLines = b.lines.filter((l) => /trial-wait@1/.test(l) && !l.startsWith('TRIAL'));
@@ -521,7 +521,7 @@ async function step5(db) {
   const applied = (output) => Number(/Applied (\d+) migration/.exec(output)?.[1] ?? 0);
   info('step 5a: two migrate commands on an empty database', [one, two].map((r) => ({ code: r.code, s: seconds(r.ms), applied: applied(r.output), none: r.output.includes('no pending') })));
   const [[total, distinct]] = sql(db, 'select count(*), count(distinct id) from schema_migrations');
-  spec(one.code === 0 && two.code === 0, '#646', 'step 5a: both commands end with exit code 0 (SPECS: a second migrate waits for the lock)');
+  spec(one.code === 0 && two.code === 0, '#646', 'step 5a: both commands end with exit code 0 (rule: a second migrate waits for the lock)');
   const failed = [one, two].find((r) => r.code !== 0);
   if (failed !== undefined) info('step 5a: the last line of the command that failed', { line: failed.output.trim().split('\n').pop() });
   check(total === distinct && applied(one.output) + applied(two.output) === Number(total), 'step 5a: each migration is applied once', { rows: Number(total) });

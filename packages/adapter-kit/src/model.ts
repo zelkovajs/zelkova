@@ -1,7 +1,6 @@
 import type { AdapterCallContext, AdapterLifecycle } from './adapters.js';
 
-// The contracts of a model adapter. SPECS.md, section "LLM provider", part "2. Public
-// interface", states them. `@zelkovajs/core` imports `modelAdapterKindOf` from here, so
+// The contracts of a model adapter. `@zelkovajs/core` imports `modelAdapterKindOf` from here, so
 // the core reads the kind that `@ModelAdapterKind` records.
 
 export type ContentPart =

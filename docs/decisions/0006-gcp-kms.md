@@ -152,7 +152,7 @@ opens at startup step 4 of `Zelkova.create`. It also opens in `zelkova migrate`,
 These commands call `bootstrap` in `packages/cli/src/store.ts`, which reads only the
 configuration and the environment. `zelkova migrate --status` and `zelkova keys
 rewrap` read no application module. `zelkova keys rewrap` also needs two providers.
-SPECS.md, section "System store", part 6, already puts the master key settings in the
+The specification, section "System store", part 6, already puts the master key settings in the
 environment.
 
 **The core finds the package from the project root.** The core holds a map from each
@@ -252,7 +252,7 @@ data key uses it. A disabled version gives `FAILED_PRECONDITION`, and the instan
 cannot start. A destroyed version loses each data key on it, and each row with it.
 
 `zelkova keys rewrap` refuses the same provider and key as old and new key. So the
-command cannot move the data keys to the new primary version. SPECS can leave that
+command cannot move the data keys to the new primary version. The specification can leave that
 out: an old version that stays enabled is safe.
 
 ## Check 5: `zelkova keys rewrap`
@@ -287,7 +287,7 @@ Encrypt and decrypt change no state in KMS, so a retry is safe.
 
 **Startup.** `loadDataKeys` unwraps each data key. If KMS is not reachable, the call
 fails after its retries. The instance then exits at startup step 4, and the message
-names the key and the cause. SPECS.md, section "System store", part 4, already states
+names the key and the cause. The specification, section "System store", part 4, already states
 this behaviour.
 
 **The health check.** `check()` sends one encrypt of one byte, with one attempt. It
@@ -505,7 +505,7 @@ RESULT [package]: all checks passed
 
 **Each part passes with the package.** The package gave the same KMS answers as the
 sketch. The times were close to the times of the sketch: for example, 1094 ms against
-762 ms for the rewrap from `env` to key A. The release gate of SPECS,
+762 ms for the rewrap from `env` to key A. The release gate of the specification,
 section "Shipped adapters", part "Google Cloud KMS", is now met.
 
 **The package gives the right codes.** A key without permission gave the code
@@ -515,9 +515,9 @@ section "Shipped adapters", part "Google Cloud KMS", is now met.
 **The wait of 3 minutes is enough.** No part failed, so no part ran a second time. The
 delay of a key version change in the run with the sketch did not show.
 
-## Gaps in SPECS
+## Gaps in the specification
 
-#479 adds these to SPECS.md.
+#479 adds these to the specification.
 
 1. **System store, part 2.** `MasterKeyProvider` moves to the kit as `KeyProvider`,
    with the optional `check()`. The kit adds `KeyProviderModule`.
@@ -528,9 +528,9 @@ delay of a key version change in the run with the sketch did not show.
    package before step 4. The readers of the bootstrap variables become `async`.
 4. **System store, part 4.** An old KMS key version must stay enabled while a data key
    uses it. Name the effect of a disabled or a destroyed version.
-5. **System store, part 4.** SPECS says that an instance needs the key service only
+5. **System store, part 4.** The specification says that an instance needs the key service only
    when a data key rotates. But the other instances load the new data key "when a
-   write first needs it", and that unwrap calls KMS. SPECS must state what a read or
+   write first needs it", and that unwrap calls KMS. The specification must state what a read or
    a write does then while KMS is not reachable. #487 builds the rotation.
 6. **System store, parts 4 and 5.** The health check: the probe, its cache, and the
    value of `ok` while KMS is not reachable. `health()` in `store.ts` gives `ok: false`
@@ -549,21 +549,21 @@ delay of a key version change in the run with the sketch did not show.
    it." For `gcp-kms`, the variable holds the CryptoKey resource name, and Zelkova
    reads it.
 
-**Gaps that the manual run shows.** The manual run confirms the rules of SPECS for the
+**Gaps that the manual run shows.** The manual run confirms the rules of the specification for the
 key reference, the IAM role, the additional authenticated data, CRC32C and the
 retryable failures. It shows these gaps:
 
 10. **Shipped adapters, part "Google Cloud KMS".** The warning about key versions does
     not state that KMS applies a disabled version some minutes later. An instance can
     then start after the disable, and fail at a later restart. #551 owns this gap.
-    The change of #551 adds the delay to SPECS and to
+    The change of #551 adds the delay to the specification and to
     `docs/site/guides/master-key.md`.
-11. **Shipped adapters, part "Google Cloud KMS".** SPECS asks for the manual run of
+11. **Shipped adapters, part "Google Cloud KMS".** The specification asks for the manual run of
     this record before the package ships. The run used the sketch of the trial, not
     the package. #552 ran the parts of the manual run with the package on 2026-12-09,
     and each part passed. So the gate is met. The change of #552 adds this to the
-    sentence of SPECS.
-12. **Shipped adapters, part "Google Cloud KMS".** SPECS states that the manual run is
+    sentence of the specification.
+12. **Shipped adapters, part "Google Cloud KMS".** The specification states that the manual run is
     still to do. The run is complete. This change corrects that sentence.
 
 ## Consequences

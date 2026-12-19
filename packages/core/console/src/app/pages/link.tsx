@@ -25,7 +25,7 @@ function Gone() {
 
 /**
  * `/link/<token>`: the person confirms that the chat account is theirs, and gets the
- * six-digit code for the bot. SPECS.md, section "Console", part 2. The router sends a
+ * six-digit code for the bot. The router sends a
  * person without a session to sign-in first.
  */
 export function LinkPage({ token }: { token: string }) {

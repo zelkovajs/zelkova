@@ -11,7 +11,7 @@ export const AUTH_SECRET = 'identity.auth-secret';
 export { MIGRATE_ACTOR };
 
 /**
- * The migrations of identity. The Application spec orders the modules as system
+ * The migrations of identity. The application orders the modules as system
  * store, logger, identity and runtime, so each ID sorts after each logger migration.
  */
 export const identityMigrations: Migration[] = [
@@ -70,7 +70,7 @@ export const identityMigrations: Migration[] = [
   },
   {
     // One row for each failed sign-in. The limit of failed sign-ins for one email
-    // reads the rows of the last 30 minutes. SPECS.md names no table for this rule.
+    // reads the rows of the last 30 minutes.
     id: '202611260220_identity_sign-in-failures',
     sql: [
       `create table sign_in_failures (
@@ -319,7 +319,7 @@ export const identityMigrations: Migration[] = [
 ];
 
 /**
- * The retention rules of identity, as SPECS.md states. An unused invitation goes 30
+ * The retention rules of identity. An unused invitation goes 30
  * days after it expires. A used invitation has no `purge_after`, so it stays. An
  * expired Better Auth session or verification goes at once.
  *

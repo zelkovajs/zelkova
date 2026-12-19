@@ -3,7 +3,6 @@ title: Logger
 sources:
   - packages/core/src/logger/
   - packages/core/src/contracts/log.ts
-  - SPECS.md  # section "Logger"
 ---
 
 # Logger

@@ -34,7 +34,7 @@ export interface PostgresMigration {
   sql: readonly string[];
 }
 
-/** The configuration of SPECS.md, section "Shipped adapters", part "PostgreSQL". */
+/** The configuration of the PostgreSQL adapter. */
 export interface PostgresConfig {
   host: string;
   /** Default 5432. */

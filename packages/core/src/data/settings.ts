@@ -1,6 +1,6 @@
 import { ZelkovaError } from '../contracts/index.js';
 
-/** The settings of the data module, from SPECS.md, section "Tools, data contexts, and adapters", part "6. Configuration". */
+/** The settings of the data module. */
 export interface DataSettings {
   /** The largest file body that a file client puts, in bytes. */
   maxFileBytes: number;

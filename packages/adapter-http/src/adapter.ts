@@ -44,7 +44,7 @@ export interface HttpOperation {
 
 export type HttpOperations = Record<string, HttpOperation>;
 
-/** The configuration of SPECS.md, section "Shipped adapters", part "HTTP API". */
+/** The configuration of the HTTP API adapter. */
 export interface HttpConfig {
   /** The fixed base URL, for example `https://api.example.com/v1`. Each operation path goes below it. */
   baseUrl: string;

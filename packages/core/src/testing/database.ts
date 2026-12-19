@@ -8,8 +8,8 @@ import type { AdapterCallContext, DataAdapter } from '@zelkovajs/adapter-kit/con
 export type AdapterCall = readonly [operation: string, input: unknown];
 
 /**
- * The sample calls of `databaseAdapterConformance`. SPECS.md, section "Testing module",
- * gives `read` and `missing`. The other fields are additions.
+ * The sample calls of `databaseAdapterConformance`. The first fields are `read` and
+ * `missing`. The other fields are additions.
  */
 export interface DatabaseConformanceSample {
   /** A listed operation and a valid input. The call succeeds. */

@@ -271,7 +271,7 @@ export default mergeConfig(config, {
     },
   );
 
-  // SPECS.md, section Deployment: the example builds from the workspace, and its runtime stage is the same.
+  // The example builds from the workspace, and its runtime stage is the same.
   it('writes a Dockerfile whose runtime stage the example project also uses', async () => {
     const runtimeStage = (text: string): string => text.slice(text.indexOf('\n# The runtime stage'));
     const template = await readFile(join(TEMPLATE_DIR, 'Dockerfile'), 'utf8');

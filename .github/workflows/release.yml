@@ -52,7 +52,7 @@ jobs:
           TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
         run: node scripts/release-check.mjs $TAG
 
-      # SPECS.md, section "Deployment", states the allow-list of licences.
+      # scripts/check-licences holds the allow-list of licences.
       - name: Check the licences of the dependencies
         run: node scripts/check-licences
 

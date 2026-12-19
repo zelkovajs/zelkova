@@ -15,7 +15,7 @@ const CONTEXT_USES = new WeakMap<object, ContextUse[]>();
  * Marks a class as a tool. The decorator only records the options. The startup checks
  * in `defineTools` read them. The class has a `handle(input, ctx)` method.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the spec types the options loosely, so each tool keeps its own schemas.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the options have loose types, so each tool keeps its own schemas.
 export function Tool(options: ToolOptions<any, any>): ClassDecorator {
   return (target) => {
     TOOLS.set(target, options);

@@ -16,7 +16,7 @@ import type { FakeSite } from './support/site.js';
 import { freePort, hasChromium, startLocalWorker } from './support/worker.js';
 import type { LocalWorker } from './support/worker.js';
 
-// The acceptance tests 14 to 23 of SPECS.md, section "Browser connections". Each test
+// The tests of the browser adapter. Each test
 // runs the adapter on a local browser worker against a fake site on 127.0.0.1. A port
 // in memory has the rules of the port of the core.
 

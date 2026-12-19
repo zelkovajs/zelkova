@@ -2,8 +2,7 @@ import { ZelkovaError, positiveDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
 /**
- * The settings of SPECS.md, section "Router and runs", part "6. Configuration", that
- * this milestone reads.
+ * The settings of the runtime that this milestone reads.
  */
 export interface RuntimeSettingsInput {
   /** `runtime.maxRunning`: the most runs that execute on this instance at once. */

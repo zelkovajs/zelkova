@@ -7,7 +7,7 @@
 ## Question
 
 Can DBOS Transact 5.7 run on PGlite, the embedded PostgreSQL, through the PGlite
-socket server? SPECS.md, section "Testing module", part "3. Data", asks this
+socket server? The specification, section "Testing module", part "3. Data", asks this
 question. The answer selects the engine of the testing module.
 
 ## Result
@@ -209,7 +209,7 @@ the trial did not test it on its own.
 
 ## Consequence for the testing module
 
-The testing module uses the in-memory engine that SPECS.md describes. It replaces
+The testing module uses the in-memory engine that the specification describes. It replaces
 DBOS behind the runtime's own interface. Zelkova's own tables still run on PGlite.
 
 These are the reasons:
@@ -227,7 +227,7 @@ socket server that keeps a transaction and a full Sync cycle for one connection 
 remove the second defect. Nothing removes the first defect without a change to DBOS
 or to the socket server.
 
-Tests of DBOS itself need a real PostgreSQL server. SPECS.md reports that the DBOS
+Tests of DBOS itself need a real PostgreSQL server. The specification reports that the DBOS
 testing guide gives the same advice. This record does not decide where those tests
 run.
 

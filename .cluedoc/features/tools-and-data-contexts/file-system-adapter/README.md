@@ -4,7 +4,6 @@ sources:
   - packages/core/src/data/fs-storage.ts
   - packages/core/test/data/fs-storage.test.ts
   - packages/core/src/testing/storage.ts  # the storage conformance suite
-  - SPECS.md  # section "Shipped adapters", part "File system"
 ---
 
 # File system adapter

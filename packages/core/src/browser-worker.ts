@@ -3,8 +3,7 @@ import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import type { Configuration, Environment } from './config.js';
 
-// The settings of the browser worker. SPECS.md, section "Browser connections", part
-// "6. Configuration", states them. The browser module of #409 gives the URL and the
+// The settings of the browser worker. The browser module of #409 gives the URL and the
 // secret to each browser adapter.
 
 /** The bootstrap variable of the worker secret. */

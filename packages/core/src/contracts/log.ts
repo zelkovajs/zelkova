@@ -31,7 +31,6 @@ export interface LogEntry {
 
 /**
  * A log entry as a reader sees it. `data` is present only when the reader may see it.
- * SPECS.md, section "Logger", part "2. Public interface".
  */
 export type LogView = Omit<LogEntry, 'data'> & { data?: unknown };
 

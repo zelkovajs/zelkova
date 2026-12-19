@@ -8,12 +8,10 @@ import type { FileInfo, FileObject } from './adapters.js';
 import { DataContext, DataSource, Operation } from './contexts.js';
 import type { ContextClass, FileAdapterClient } from './contexts.js';
 
-// `fileContext` follows SPECS.md, section "Tools, data contexts, and adapters", part
-// "2. Public interface", file `contexts.ts`. The spec gives the return type
-// `ContextDefinition`. Here `fileContext` returns a `@DataContext` class with four
-// operations: get, put, list and delete. So the registry, the operation proxy, access
-// management and `fromOperation` treat it as each other context. The path checks
-// follow part "4. Behavior", paragraph "Paths".
+// The first design of `fileContext` gave the return type `ContextDefinition`. Here
+// `fileContext` returns a `@DataContext` class with four operations: get, put, list
+// and delete. So the registry, the operation proxy, access management and
+// `fromOperation` treat it as each other context.
 
 /**
  * The problem of a prefix, or `null` for a valid prefix. A prefix is empty, or a

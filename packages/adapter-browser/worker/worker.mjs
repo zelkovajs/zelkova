@@ -1,5 +1,5 @@
-// The browser worker of `@zelkovajs/adapter-browser`. SPECS.md, section "Browser
-// connections", part 4, and decision record 0008, checks 3 and 5, state its rules.
+// The browser worker of `@zelkovajs/adapter-browser`. Decision record 0008, checks 3
+// and 5, states its rules.
 //
 // One process runs three parts:
 //

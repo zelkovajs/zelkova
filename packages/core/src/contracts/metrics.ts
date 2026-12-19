@@ -1,4 +1,4 @@
-// The metrics of SPECS.md, section "Application", part "Metrics". Each module records
+// The metrics of the application. Each module records
 // its events through this interface, so no module except the application module
 // depends on the OpenTelemetry SDK. Each method takes only safe labels: a workflow
 // name, a model name, a route pattern or a status. No method takes an account ID, a

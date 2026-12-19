@@ -12,8 +12,7 @@ import type { ModelAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { createTestingModule, fakeContext, scriptedLlm } from '../../src/testing/index.js';
 import type { TestingModule } from '../../src/testing/index.js';
 
-// SPECS.md, section "Tools, data contexts, and adapters", acceptance tests 12, 13 and 19,
-// and section "LLM provider", acceptance tests 3 and 4. Each test uses scripted models.
+// Restricted data contexts and the model restriction. Each test uses scripted models.
 
 // The documentation website imports this region: docs/site/concepts/restricted-contexts.md.
 // #region restricted-context

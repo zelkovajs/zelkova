@@ -14,7 +14,6 @@ sources:
   - packages/adapter-browser/src/local-worker.ts  # the worker script on the local Chromium
   - packages/core/src/data/adapters.ts  # the bind hook of each binding
   - packages/core/src/application.ts  # the browser module before access management at step 6
-  - SPECS.md  # section "Browser connections", parts 2 and 4
   - docs/site/guides/browser-adapter.md
 ---
 

@@ -10,9 +10,7 @@ import { FakeDbos } from './support/fake-dbos.js';
 import { newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness, HarnessOptions } from './support/harness.js';
 
-// The re-login waits of SPECS.md, section "Router and runs", part "4. Behavior"
-// (Re-login waits), and the acceptance tests of section "Browser connections" that name
-// #413. A fake rule source stands in for the browser module, and a step that throws the
+// The re-login waits of #413. A fake rule source stands in for the browser module, and a step that throws the
 // error of a failed session check stands in for the browser adapter.
 
 /** The error of a failed session check of the connection `portal`. */

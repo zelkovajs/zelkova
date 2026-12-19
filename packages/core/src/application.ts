@@ -53,8 +53,8 @@ import { resolveSettingRefs } from './setting.js';
 import { startTelemetry } from './telemetry.js';
 import type { AdapterAvailability, TelemetrySources } from './telemetry.js';
 
-// `ZelkovaApplication` is copied from SPECS.md, section "Application, configuration,
-// and command line", part "2. Public interface". `config` is an addition.
+// `ZelkovaApplication` is the public interface of the application. `config` is an
+// addition.
 
 export interface ZelkovaApplication {
   start(): Promise<void>;
@@ -596,7 +596,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         step = 5;
         const logger = createLogger({ store, settings: values.logs, metrics, ...clockOption, ...quiet });
         store.attachLogger(logger);
-        // The spec flushes the logger after the runtime stops and before the adapters close.
+        // Flush the logger after the runtime stops and before the adapters close.
         let loggerClosed = false;
         const closeLogger = async (): Promise<void> => {
           if (loggerClosed) return;
@@ -773,7 +773,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // createRuntime got the rule source before its executor started. From now on, each
         // save of a session also answers the re-login waits of its connection.
         browser.useRelogins(runtime.relogins);
-        // A suspension cancels each unfinished run of the account (SPECS.md, "Cancellation").
+        // A suspension cancels each unfinished run of the account.
         // Identity emits the event after the commit, on the instance that suspended the account.
         let runtimeOpen = true;
         identity.on('account.suspended', (accountId) => {
@@ -834,7 +834,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         stoppers.push({ name: 'scheduler', stop: () => scheduler.close() });
         // The first tick comes one scheduler.tick later, so the check records agree with the rows before it.
         await browser.useSchedules(scheduler.managed);
-        // A suspension disables each schedule that runs as the account (SPECS.md, "Scheduled tasks").
+        // A suspension disables each schedule that runs as the account.
         identity.on('account.suspended', (accountId) => {
           scheduler.pauseSchedulesOf(accountId).catch((error: unknown) => {
             writeLine(out, 'scheduler', 'error', 'The scheduler did not disable the schedules of a suspended account.', {

@@ -10,7 +10,7 @@ import type { ScriptedTurn, TestCaller, TestingModule } from '../../src/testing/
 
 import { InvoiceCustomer } from '../llm/support/model-tools.js';
 
-// SPECS.md, section "Testing module": `TestRun.approve`, `TestRun.decline` and
+// The testing module: `TestRun.approve`, `TestRun.decline` and
 // `toolCalls` for the tool calls of a model. The documentation website imports the
 // regions of this file: docs/site/guides/testing.md.
 

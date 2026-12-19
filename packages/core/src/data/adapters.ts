@@ -7,8 +7,7 @@ import type { ConnectionBinding } from '../access/index.js';
 // `@zelkovajs/adapter-kit` owns the contracts of an adapter and the decorators, so the
 // core reads the kind that each decorator records. This file exports the contracts
 // again for the other files of the core. `AdapterDefinition`, `defineAdapters` and
-// `AdapterRegistry` are additions to SPECS.md, section "Tools, data contexts, and
-// adapters", part "2. Public interface".
+// `AdapterRegistry` are additions to the public interface of the data module.
 export { DatabaseAdapter, StorageAdapter, configureAdapter } from '@zelkovajs/adapter-kit/contracts';
 export type {
   AdapterCallContext,
@@ -47,8 +46,7 @@ export interface AdapterRegistry {
 export type BindBrowser = (connection: string, instance: BrowserConnectionAdapter) => void;
 
 /**
- * Runs the startup checks for the adapters of SPECS.md, section "Tools, data contexts,
- * and adapters", part "4. Behavior", and makes one `ConnectionBinding` for each adapter.
+ * Runs the startup checks for the adapters, and makes one `ConnectionBinding` for each adapter.
  * @throws {ZelkovaError} with the code `invalid_input` if a check finds a problem.
  *   `details.problems` lists each problem. The instance then does not start.
  */

@@ -148,7 +148,7 @@ describe('NonRetryableError', () => {
 });
 
 describe('resolveRuntimeSettings', () => {
-  it('applies the defaults of the spec', () => {
+  it('applies the defaults', () => {
     expect(resolveRuntimeSettings()).toEqual({
       maxRunning: 10,
       heartbeatMs: 10_000,

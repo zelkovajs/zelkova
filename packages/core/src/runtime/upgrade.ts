@@ -43,7 +43,7 @@ export interface CancelOutdatedRunsOptions extends RuntimeUpgrade {
 const UNFINISHED = ['queued', 'running', 'waiting'] as const;
 
 /**
- * SPECS.md, section "Router and runs", part "4. Behavior" (Upgrades). Cancels each
+ * Upgrades. Cancels each
  * unfinished run whose `workflow@version` is not in the new code, with the reason
  * `upgrade`. A run of a workflow that the new code does not have is in the same group.
  * Each cancel is the guarded change of `runs.cancel`, so it also cancels the open wait.

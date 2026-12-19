@@ -682,7 +682,7 @@ describe('GET /v1/me', () => {
     expect(response.json<{ console: unknown }>().console).toEqual({ links, linkProviders: [] });
   });
 
-  it('returns no field that the Account of the spec does not list', async () => {
+  it('returns only the fields of the Account contract', async () => {
     const h = await open();
     const response = await send(h, '/v1/me', { cookie: h.alice.cookie });
     expect(Object.keys(response.json<{ account: object }>().account).sort()).toEqual(

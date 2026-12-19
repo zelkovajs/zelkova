@@ -2,7 +2,7 @@ import { writeLine } from '../contracts/index.js';
 import type { Clock, LoginViewInput, OutputLine, Timer } from '../contracts/index.js';
 import type { LoginViewPage, StorageState } from '@zelkovajs/adapter-kit/contracts';
 
-// The login view of SPECS.md, section "Browser connections", part 4 (#417). One view
+// The login view of a browser connection (#417). One view
 // relays the screencast of one page on the worker to the console, and the input of the
 // console to the page. It runs the session check after each navigation and at a fixed
 // interval. When the check passes, it saves the session and ends. At the same interval, and

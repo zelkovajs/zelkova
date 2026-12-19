@@ -4,7 +4,6 @@ sources:
   - packages/core/src/
   - packages/cli/src/
   - packages/create-zelkova/  # the command that starts a new project
-  - SPECS.md  # section "Application, configuration, and command line"
 ---
 
 # Application and command line

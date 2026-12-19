@@ -14,7 +14,7 @@ import { insertLink } from './links.js';
 import { hashToken, newToken } from './tokens.js';
 import type { AdapterRegistration, Authenticator, IdentityAdmin, IdentityModule } from './types.js';
 
-// SPECS.md, section Identity: chat service adapter registrations, `Authenticator.adapter` and
+// Identity: chat service adapter registrations, `Authenticator.adapter` and
 // `Authenticator.adapterOnly`.
 
 // The core contracts own the permission, because the console reads it.

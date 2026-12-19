@@ -2,7 +2,6 @@
 title: Identity
 sources:
   - packages/core/src/identity/
-  - SPECS.md  # section "Identity"
 ---
 
 # Identity
@@ -347,7 +346,7 @@ A chat service adapter, such as a Slack bot, brings the messages of a chat platf
 | `revokeAdapter` | Status revoked. The next request fails. A second revoke changes nothing |
 | `listAdapters` | No change; each registration, the newest first, without a credential |
 
-Each change writes one admin entry in its transaction. No entry holds a credential. The spec does not name `listAdapters`, so it is an addition for `GET /v1/admin/adapters`.
+Each change writes one admin entry in its transaction. No entry holds a credential. `listAdapters` serves `GET /v1/admin/adapters`.
 
 The adapter sends the credential as a Bearer token and the platform user in the `Zelkova-Platform-User` header. The web server tries this credential first, before a different Bearer token and the session cookie.
 

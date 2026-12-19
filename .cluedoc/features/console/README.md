@@ -5,7 +5,6 @@ sources:
   - packages/core/test/console/
   - packages/core/src/console.ts  # the directory of the built-in console
   - packages/core/src/application.ts  # the choice of the console directory
-  - SPECS.md  # section "Console", part "A custom console"
   - examples/custom-console/  # the example of a custom console, and its browser test
 ---
 
@@ -724,7 +723,7 @@ sequenceDiagram
     end
 ```
 
-The dialog lives only in the React state of the run page. The move to sign-in removes the page, so the dialog closes and the console keeps no pending cancel. After the sign-in, the person must click twice again. This is acceptance test 10 of the specs.
+The dialog lives only in the React state of the run page. The move to sign-in removes the page, so the dialog closes and the console keeps no pending cancel. After the sign-in, the person must click twice again.
 
 ### Errors and safe text
 
@@ -803,7 +802,7 @@ A custom console has the same duties as the built-in console:
 
 A custom console can load assets from a CDN. The configuration then adds the sources to the content security policy. The [web server](../web-server/README.md) paper states the rule.
 
-The specs state the contract of each page: its values, its calls and the page that comes after a success. Before version 1.0, a minor version can change the API in a way that breaks a client. The release notes then name each such change.
+[Build a custom console](../../../docs/site/guides/custom-console.md) states the contract of each page: its values, its calls and the page that comes after a success. Before version 1.0, a minor version can change the API in a way that breaks a client. The release notes then name each such change.
 
 The repository holds an example of a custom console. It has four pages and no framework: sign-in, the invitation page, a home page with a form for each workflow, and a run page. The run page waits on the long poll and shows the result as text. The setting of the console directory names its build output. The example imports the response types of the API from `@zelkovajs/core/contracts` with `import type`, so it keeps no copy, and its bundle takes no server code.
 

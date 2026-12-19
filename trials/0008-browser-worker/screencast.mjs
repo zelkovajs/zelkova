@@ -34,8 +34,7 @@ const stats = (values) => {
 
 /**
  * The viewer page. It draws each frame on a canvas and sends each input with an ID and
- * a time. The relay serves it with the Content-Security-Policy of the console (SPECS.md,
- * section Console). That policy allows no `blob:` or `data:` image, so the page draws
+ * a time. The relay serves it with the Content-Security-Policy of the console. That policy allows no `blob:` or `data:` image, so the page draws
  * each frame with `createImageBitmap`, not with an <img>. The script is a separate
  * file, because `script-src 'self'` allows no inline script.
  */

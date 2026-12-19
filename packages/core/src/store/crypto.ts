@@ -20,7 +20,7 @@ export interface BlobParts {
 }
 
 /**
- * Writes the blob layout of SPECS.md: the version, the length of the key ID, the
+ * Writes the blob layout: the version, the length of the key ID, the
  * key ID in ASCII, the nonce, the ciphertext and the GCM tag.
  */
 export function encodeBlob(parts: BlobParts): Buffer {
@@ -132,8 +132,7 @@ export const LOST: unique symbol = Symbol('lost');
 
 /**
  * Waits for the read of an encrypted value. Gives `LOST` if a lost data key encrypted
- * the value, so that a view can name the field in `lost` (SPECS.md, section System
- * store, part "A lost master key"). Each other error goes to the caller.
+ * the value, so that a view can name the field in `lost`. Each other error goes to the caller.
  */
 export async function unlessLost<T>(read: Promise<T>): Promise<T | typeof LOST> {
   try {

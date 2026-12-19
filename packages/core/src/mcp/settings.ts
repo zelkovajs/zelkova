@@ -1,7 +1,7 @@
 import { ZelkovaError, parseDuration } from '../contracts/index.js';
 import type { Duration } from '../contracts/index.js';
 
-/** The `mcp.*` settings of SPECS.md, section "Entry points", part "6. Configuration". */
+/** The `mcp.*` settings. */
 export interface McpSettingsInput {
   /** `mcp.quickRunWait`: how long `tools/call` waits for a run before it returns a task. */
   quickRunWait?: Duration;

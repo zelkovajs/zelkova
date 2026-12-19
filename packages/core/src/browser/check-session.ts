@@ -5,8 +5,8 @@ import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { Workflow } from '../runtime/index.js';
 import type { BuiltInWorkflow, WorkflowContext, WorkflowInstance } from '../runtime/index.js';
 
-// The built-in workflow of the session check on a schedule (SPECS.md, section "Browser
-// connections", part 4). The router starts it only from its own schedule record.
+// The built-in workflow of the session check on a schedule. The router starts it only
+// from its own schedule record.
 
 export const CHECK_SESSION_WORKFLOW = 'zelkova.browser.check-session';
 

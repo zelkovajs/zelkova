@@ -11,9 +11,8 @@ import { StorageAdapter } from './adapters.js';
 import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from './adapters.js';
 import { pathProblem } from '@zelkovajs/adapter-kit/contracts';
 
-// The adapter follows SPECS.md, section "Shipped adapters", part "File system". SPECS.md
-// names the package `@zelkovajs/adapter-fs`. The adapter has no third-party dependency,
-// so it is part of `@zelkovajs/core` (issue #231).
+// The file system adapter has no third-party dependency, so it is part of
+// `@zelkovajs/core`, not a package `@zelkovajs/adapter-fs` (issue #231).
 
 /** The configuration of `FileSystemAdapter`. */
 export interface FileSystemConfig {

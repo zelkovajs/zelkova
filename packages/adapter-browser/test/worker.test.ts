@@ -252,7 +252,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('the Chromium wrapper of
   });
 });
 
-// Acceptance test 24 of SPECS.md, section "Browser connections". The test builds the
+// The test of the image of the browser worker. The test builds the
 // image, so it needs Docker and a download of about 600 MB. Set
 // ZELKOVA_TEST_DOCKER=1 to run it.
 describe.skipIf(process.env['ZELKOVA_TEST_DOCKER'] !== '1')('the worker image', () => {

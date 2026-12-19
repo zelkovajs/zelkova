@@ -6,7 +6,7 @@
 
 ## Question
 
-Can a waiting run give up its place on DBOS and resume later? SPECS.md, section
+Can a waiting run give up its place on DBOS and resume later? The specification, section
 "Router and runs", part "4. Behavior" (Waits), let a run park at a wait. The run
 cancels its own DBOS workflow, and `DBOS.resumeWorkflow` starts it again after an
 answer. WHITEPAPER.md, milestone 2, asks this question.
@@ -30,9 +30,9 @@ resume. The result is the same on PGlite and on a real PostgreSQL server.
 | 3. A resume on a workflow that ended | Pass | Pass | Status, steps and counters do not change. |
 | 3. A resume on a running workflow | **Fail** | **Fail** | DBOS starts a second execution, and the step in progress runs again. |
 
-So the wait uses the fallback that SPECS.md named: `DBOS.recv` and `DBOS.send`. A
+So the wait uses the fallback that the specification named: `DBOS.recv` and `DBOS.send`. A
 waiting run stays `PENDING` in DBOS. It holds a place in its queue and in the
-instance limit. The same pull request changes SPECS.md to this design.
+instance limit. The same pull request changes the specification to this design.
 
 ## Versions
 
@@ -153,7 +153,7 @@ run with `non_retryable`. Thus a normal answer can fail a correct run.
 
 ## Decision
 
-The wait uses `DBOS.recv` and `DBOS.send`. SPECS.md, part "4. Behavior" (Waits),
+The wait uses `DBOS.recv` and `DBOS.send`. The specification, part "4. Behavior" (Waits),
 states the steps. In short:
 
 - The run reads its wait in a saved step. If the wait is open, the run calls
@@ -164,7 +164,7 @@ states the steps. In short:
 - Sweeper task 3 sends the message again if an answer has no `delivered_at` after 30
   seconds.
 
-The cost is the one that SPECS.md named. A waiting run stays `PENDING` in DBOS, and its
+The cost is the one that the specification named. A waiting run stays `PENDING` in DBOS, and its
 code stays in memory. It holds a place in its queue and in the instance limit. So
 waiting runs count toward `runtime.maxRunning` and toward the `concurrency` of their
 workflow.

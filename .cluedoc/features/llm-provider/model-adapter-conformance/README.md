@@ -4,7 +4,6 @@ sources:
   - packages/core/src/testing/model.ts
   - packages/model-anthropic/test/
   - packages/model-openai/test/
-  - SPECS.md  # section "Testing module", part "Conformance suites"
 ---
 
 # Model adapter conformance

@@ -8,7 +8,7 @@ import type { ServerHarness } from '../server/support/harness.js';
 
 import { rpcRequest } from './support.js';
 
-// SPECS.md, section "Entry points", part "3. Data": the access log line of an /mcp
+// The access log line of an /mcp
 // request holds the MCP method, and the run ID of a tasks/* method. It holds no other
 // field of the body. The harness keeps each line of standard output.
 

@@ -10,7 +10,7 @@ import {
   type ErrorRule,
 } from '../../src/contracts/errors.js';
 
-// The table in SPECS.md, section Core contracts, Errors.
+// The table of the error codes of the core contracts.
 const SPEC_TABLE: [ErrorCode, ErrorRule['retry'], ErrorRule['httpStatus']][] = [
   ['invalid_input', 'never', 400],
   ['unauthenticated', 'never', 401],

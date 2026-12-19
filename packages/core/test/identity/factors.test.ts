@@ -13,8 +13,7 @@ import { PUBLIC_URL, cookiesOf, newIdentityHarness, noConsent, send, stepClock, 
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { CLIENT_ID, MCP, REDIRECT_URI, attachAccess, authorizePath, clientRequest, consent, locationOf, pkce, testTransport } from './support/oauth.js';
 
-// SPECS.md, section Identity: passkeys and two-factor sign-in of milestone 5 (#484),
-// acceptance tests 19, 20, 23, 24, 27 and 29, and the factor rule for administrators
+// Identity: passkeys and two-factor sign-in of milestone 5 (#484), and the factor rule for administrators
 // (#485) below. Decision 0005 states the trial.
 
 const PASSWORD = 'correct horse battery';
@@ -639,8 +638,7 @@ describe('passkeys and two-factor', () => {
   });
 });
 
-// SPECS.md, section Identity: the factor rule for administrators of milestone 5 (#485),
-// acceptance tests 4, 21, 22, 25, 26 and 28. Each test turns `identity.requireMfaForAdmins` on.
+// Identity: the factor rule for administrators of milestone 5 (#485). Each test turns `identity.requireMfaForAdmins` on.
 
 const ENROLL_COOKIE = '__Secure-better-auth.enroll';
 

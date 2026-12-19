@@ -35,7 +35,7 @@ const DOCUMENTS: Record<string, unknown> = {
   },
 };
 
-/** The transport of SPECS.md, section Testing module: a `.test` host in process, and no other host. */
+/** The transport of the testing module: a `.test` host in process, and no other host. */
 export const testTransport: ClientMetadataFetch = async (input) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   const document = url.hostname.endsWith('.test') ? DOCUMENTS[url.href] : undefined;

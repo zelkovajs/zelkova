@@ -1,8 +1,9 @@
 # Example: a custom console
 
 This example shows a console that an application builds itself. The web server
-serves it in place of the built-in console. SPECS.md, section "Console", part 2,
-states the contract that a custom console follows.
+serves it in place of the built-in console. The guide
+[Build a custom console](https://zelkovajs.com/guides/custom-console) states the
+contract that a custom console follows.
 
 The console is small. It has five pages, and it uses no framework.
 

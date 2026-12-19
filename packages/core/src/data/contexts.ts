@@ -4,8 +4,7 @@ import type { AccountId, Permission, RunId } from '../contracts/index.js';
 
 import type { FileInfo, FileObject } from './adapters.js';
 
-// The types in this file are copied from SPECS.md, section "Tools, data contexts, and
-// adapters", part "2. Public interface", file `contexts.ts`. Milestone 1 builds the
+// The types in this file are the public interface of the data contexts. Milestone 1 builds the
 // contexts over database adapters. Milestone 5 adds `DataContextOptions.restricted`.
 // `FileInfo` and `FileObject` are in `adapters.ts`, and `fileContext` is in `files.ts`.
 // `ContextClass`, `contextOf`, `operationsOf` and `dataSourcesOf` are additions.
@@ -72,7 +71,7 @@ export function DataContext(name: string, options: DataContextOptions = {}): Cla
 }
 
 /** Marks a method of a data context as an operation. The decorator only records the options. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the spec types the options loosely, so each operation keeps its own schemas.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the options have loose types, so each operation keeps its own schemas.
 export function Operation(options: OperationOptions<any, any>): MethodDecorator {
   return (target, property) => {
     let map = OPERATIONS.get(target);

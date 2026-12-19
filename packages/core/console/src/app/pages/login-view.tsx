@@ -10,7 +10,7 @@ import type { MessageKey } from '../messages.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
 import { Button } from '../ui/button.js';
 
-// The login view of SPECS.md, section "Browser connections", part 4 (#417). The page
+// The login view of a browser connection (#417). The page
 // draws each frame of the screen on a canvas, and takes the keys in a hidden textarea,
 // because an input method composes text only in an editable element. Neither part
 // needs a change of the Content-Security-Policy of the console.

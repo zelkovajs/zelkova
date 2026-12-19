@@ -8,7 +8,6 @@ sources:
   - packages/create-zelkova/template/compose.yaml  # the example deployment
   - docs/decisions/0008-browser-worker-and-login-view.md  # the trial behind the gate, the proxy and the image
   - docs/site/guides/deploy.md  # section "8. Run a browser worker", for users
-  - SPECS.md  # section "Browser connections", parts 4 and 6
 ---
 
 # Browser worker

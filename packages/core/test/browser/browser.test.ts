@@ -14,8 +14,7 @@ import type { ServerHarness } from '../server/support/harness.js';
 import { MARKER, sessionWith, shiftClock } from './support.js';
 import type { ShiftClock } from './support.js';
 
-// The acceptance tests of SPECS.md, section "Browser connections", that name #409 and
-// need no run: the routes, the session at rest, the version check and the leases.
+// The tests of browser connections of #409 that need no run: the routes, the session at rest, the version check and the leases.
 //
 // Tests 4, 5 and 6 need several instances at once to show the limit across instances.
 // They run on one instance with two leases, because the advisory lock and the lease rows

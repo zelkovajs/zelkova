@@ -9,7 +9,7 @@ import { PUBLIC_URL, newIdentityHarness, send, stepClock, tokenOf } from './supp
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { PASSWORD, attachAccess } from './support/oauth.js';
 
-// SPECS.md, section Identity, part 4: "Linking a channel account", flows 2 and 3.
+// Identity: the link of a chat account from the chat service, with a code or by email.
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;

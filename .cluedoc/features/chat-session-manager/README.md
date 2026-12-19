@@ -5,7 +5,6 @@ sources:
   - packages/core/src/contracts/chat.ts  # the wire types IncomingMessage, Reply, ThreadRef and OutboxItem
   - packages/core/src/server/api.ts  # POST /v1/threads/{thread}/messages and the outbox routes
   - packages/core/src/application.ts  # starts the manager after the runtime, and the adapters of chat.adapters after the server
-  - SPECS.md  # section "Chat session manager"
 ---
 
 # Chat session manager

@@ -4,8 +4,7 @@ import { GoogleAuth } from 'google-auth-library';
 
 // The `gcp-kms` key provider. It keeps the master key in Google Cloud KMS. It calls the
 // KMS REST API with `fetch`, and it gets an access token from Application Default
-// Credentials (ADC) with `google-auth-library`. SPECS.md, section "Shipped adapters",
-// part "Google Cloud KMS", and decision record 0006 state the rules.
+// Credentials (ADC) with `google-auth-library`. Decision record 0006 states the trial.
 
 export const KMS_SCOPE = 'https://www.googleapis.com/auth/cloudkms';
 export const KMS_ENDPOINT = 'https://cloudkms.googleapis.com';

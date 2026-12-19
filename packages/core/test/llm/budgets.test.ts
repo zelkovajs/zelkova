@@ -8,8 +8,7 @@ import type { ModelAdapter, ModelResponse } from '@zelkovajs/adapter-kit/contrac
 import { createTestingModule, scriptedLlm } from '../../src/testing/index.js';
 import type { TestCaller, TestingModule, TestingOptions } from '../../src/testing/index.js';
 
-// SPECS.md, section "LLM provider", check 6 and acceptance tests 5, 6, 12 and 18, and
-// section "Testing module", part "Budgets". Each test runs on the testing module.
+// The budgets of the LLM provider and of the testing module. Each test runs on the testing module.
 
 /** A model that answers each call with 500 output tokens. With `PRICE`, each call costs 1 USD. */
 function paidModel(): ModelAdapter & { calls: number } {

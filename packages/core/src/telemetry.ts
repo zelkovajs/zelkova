@@ -8,7 +8,7 @@ import { noMetrics, positiveDuration, writeLine } from './contracts/index.js';
 import type { Duration, Metrics, OutputLine, RunOutcome } from './contracts/index.js';
 import type { RunGauges } from './runtime/index.js';
 
-// The metrics of SPECS.md, section "Application", part "Metrics". Only this file
+// The metrics of the application. Only this file
 // depends on the OpenTelemetry SDK. Each other module records into `Metrics` of the
 // core contracts. Each label holds a workflow name, a model name, an adapter name, a
 // route pattern or a status. No label holds an account ID, a run ID or organization data.

@@ -37,7 +37,7 @@ export interface HeldLock {
 /**
  * Takes the session advisory lock `name` with `pg_try_advisory_lock`, and does not
  * wait. The lock holds one connection of the pool until `release`. A session lock
- * needs a direct connection, as SPECS.md requires for `ZELKOVA_DATABASE_URL`.
+ * needs a direct connection, so `ZELKOVA_DATABASE_URL` must name a direct connection.
  * @returns `null` if a different session holds the lock.
  */
 export async function tryHoldAdvisoryLock(db: Kysely<Database>, name: string): Promise<HeldLock | null> {

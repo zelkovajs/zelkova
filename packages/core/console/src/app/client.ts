@@ -9,7 +9,7 @@ import type { AdminAccount, AdminAccountPage } from '../../../src/contracts/view
 /** The one API client of the console. */
 export const api = createApiClient({ fetch: (input, init) => globalThis.fetch(input, init) });
 
-/** Lists refresh at this interval while the tab is visible. SPECS.md, section "Console". */
+/** Lists refresh at this interval while the tab is visible. */
 export const LIST_REFRESH_MS = 15_000;
 
 /** The page size of the lists of the administration pages. */

@@ -10,7 +10,6 @@ import type { MasterKeyProvider } from './types.js';
 
 /**
  * The package of each key provider that the core does not keep. The core keeps `env`.
- * SPECS.md, section "System store", part "4. Behavior", states the rules.
  */
 export const KEY_PROVIDER_PACKAGES: Readonly<Record<string, string>> = { 'gcp-kms': '@zelkovajs/key-gcp-kms' };
 

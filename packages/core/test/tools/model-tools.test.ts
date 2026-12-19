@@ -14,8 +14,7 @@ import type { FakeSystem } from './support/fixtures.js';
 import { newHarness, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
-// SPECS.md, section "Tools, data contexts, and adapters", part "4. Behavior": a model
-// calls a tool. The tool loop and the approval wait are not here. The LLM provider
+// A model calls a tool. The tool loop and the approval wait are not here. The LLM provider
 // builds them on `check` and `run`.
 
 type Script = (ctx: WorkflowContext) => Promise<unknown>;

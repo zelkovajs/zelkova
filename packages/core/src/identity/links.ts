@@ -14,7 +14,7 @@ import type { ProviderEndpoints } from './link-oidc.js';
 import { hashToken, newToken } from './tokens.js';
 import type { AdminAccess, LinkedIdentity, Links } from './types.js';
 
-// SPECS.md, section Identity, part 4: "Linking a channel account", flows 1, 2 and 3.
+// The link of a channel account: flows 1, 2 and 3.
 
 /** The path of the link page. The link URL is `<publicUrl>/link/<token>`. */
 export const LINK_PATH = '/link/';

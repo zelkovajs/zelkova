@@ -32,7 +32,7 @@ const MISSING_META_MAX = 256;
  */
 const ADAPTER_OPEN_WAIT_MS = 5_000;
 
-/** The settings of SPECS.md, section "Access management", part "6. Configuration". */
+/** The settings of access management. */
 export interface AccessSettingsInput {
   /** `access.credentialDrainTimeout`: the longest time an old adapter stays open for its operations after a credential changes. */
   credentialDrainTimeout?: Duration;
@@ -135,8 +135,8 @@ interface AdapterState {
 }
 
 /**
- * Starts access management. It runs the startup checks of SPECS.md, section
- * "Access management", part "4. Behavior", and opens each adapter.
+ * Starts access management. It runs the startup checks of access management, and
+ * opens each adapter.
  * @throws {ZelkovaError} with the code `invalid_input` if the checks 1 to 3 find a
  *   problem. `details.problems` lists each problem. The instance then does not start.
  */

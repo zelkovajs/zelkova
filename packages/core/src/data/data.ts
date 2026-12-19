@@ -93,7 +93,7 @@ export function createData(options: DataOptions): DataModule {
   };
 }
 
-/** One call of an operation: steps 1 to 6 of "Calling an operation" in the spec. */
+/** One call of an operation, in six steps. */
 async function invoke(
   { access, restrictModels }: DataOptions,
   context: ContextDefinition,

@@ -18,8 +18,7 @@ import { FakeDbos } from './support/fake-dbos.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness, HarnessOptions } from './support/harness.js';
 
-// The cancellation of SPECS.md, section "Router and runs", part "4. Behavior"
-// (Cancellation), and its acceptance tests 14, 21 and 31, on the in-memory engine.
+// The cancellation of a run, on the in-memory engine.
 
 type Script = (input: { marker?: string }, ctx: WorkflowContext) => Promise<unknown>;
 let script: Script = async () => null;

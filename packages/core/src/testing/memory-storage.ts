@@ -25,7 +25,7 @@ export interface MemoryStorageConfig {
 
 /**
  * A storage adapter that keeps its files in memory. `fakeFileContext` uses it, and its
- * own test runs `storageAdapterConformance` against it. It is not part of the spec.
+ * own test runs `storageAdapterConformance` against it.
  */
 @StorageAdapter({ kind: 'memory' })
 export class MemoryStorageAdapter implements FileAdapter {

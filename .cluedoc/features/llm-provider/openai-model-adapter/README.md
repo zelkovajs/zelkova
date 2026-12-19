@@ -4,7 +4,6 @@ sources:
   - packages/model-openai/
   - docs/decisions/0007-openai-compatible.md  # the trial that chose the API and the client
   - trials/0007-openai-compatible/  # the prototype of the mapping, and the manual run
-  - SPECS.md  # section "Shipped adapters", part "OpenAI-compatible"
 ---
 
 # OpenAI-compatible model adapter

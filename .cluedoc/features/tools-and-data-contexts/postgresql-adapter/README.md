@@ -4,7 +4,6 @@ sources:
   - packages/adapter-postgres/src/
   - packages/adapter-postgres/test/
   - packages/core/src/testing/database.ts  # the database conformance suite
-  - SPECS.md  # sections "Shipped adapters" and "Testing module"
 ---
 
 # PostgreSQL adapter
