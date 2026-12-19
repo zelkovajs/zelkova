@@ -43,7 +43,7 @@ describe('the gcp-kms key provider', () => {
     expect(crc32c(Buffer.from('123456789'))).toBe(0xe3069283);
   });
 
-  it('shipped test 1: wraps and unwraps a data key, with the additional authenticated data and its CRC32C', async () => {
+  it('wraps and unwraps a data key, with the additional authenticated data and its CRC32C', async () => {
     const provider = kms(KEY_A);
     expect(provider).toMatchObject({ id: 'gcp-kms', keyRef: KEY_A });
     const dataKey = randomBytes(32);
@@ -62,7 +62,7 @@ describe('the gcp-kms key provider', () => {
     expect(decrypt?.body['ciphertextCrc32c']).toBe(String(crc32c(wrapped)));
   });
 
-  it('shipped test 2: after a new primary version, an old wrap still unwraps, and keyRef does not change', async () => {
+  it('after a new primary version, an old wrap still unwraps, and keyRef does not change', async () => {
     const provider = kms(KEY_A);
     const dataKey = randomBytes(32);
     const wrapped = await provider.wrap(dataKey);
@@ -72,7 +72,7 @@ describe('the gcp-kms key provider', () => {
     expect((await provider.wrap(dataKey))[0]).toBe(2);
   });
 
-  it('shipped test 3: two 503 answers, then the third attempt succeeds', async () => {
+  it('two 503 answers, then the third attempt succeeds', async () => {
     fake.faults.push('unavailable', 'unavailable');
     const dataKey = randomBytes(32);
     const wrapped = await kms(KEY_A).wrap(dataKey);
@@ -89,7 +89,7 @@ describe('the gcp-kms key provider', () => {
     expect(await kms(KEY_A).unwrap(wrapped)).toEqual(dataKey);
   });
 
-  it('shipped test 4: a KMS that does not answer: each attempt times out, and the call fails within the deadline', async () => {
+  it('a KMS that does not answer: each attempt times out, and the call fails within the deadline', async () => {
     const wrapped = await kms(KEY_A).wrap(randomBytes(32));
     fake.faults.push('hang', 'hang', 'hang', 'hang');
     const started = Date.now();
@@ -111,7 +111,7 @@ describe('the gcp-kms key provider', () => {
     expect((late as Error).message).toContain('Application Default Credentials gave no access token: no token in');
   });
 
-  it('shipped test 5: a key reference with a key version, or of a different form, fails, and no call goes to KMS', () => {
+  it('a key reference with a key version, or of a different form, fails, and no call goes to KMS', () => {
     expect(() => keyProvider.create({ keyRef: `${KEY_A}/cryptoKeyVersions/1`, setting: 'ZELKOVA_MASTER_KEY_REF' })).toThrow(
       expect.objectContaining({ code: 'invalid_input', message: expect.stringContaining('ZELKOVA_MASTER_KEY_REF names a key version.') }),
     );
@@ -126,7 +126,7 @@ describe('the gcp-kms key provider', () => {
     expect(fake.log).toEqual([]);
   });
 
-  it('shipped test 6: a key without the IAM role fails at once, and the message names the role', async () => {
+  it('a key without the IAM role fails at once, and the message names the role', async () => {
     fake.denied.add(KEY_A);
     const error = await failureOf(kms(KEY_A).wrap(randomBytes(32)));
     expect(fake.log).toHaveLength(1);
@@ -198,7 +198,7 @@ describe('zelkova keys rewrap with gcp-kms', () => {
       nodeEnv: 'test',
     });
 
-  it('shipped test 7: moves each data key from env to gcp-kms, then to a second KMS key, and a second run changes nothing', async () => {
+  it('moves each data key from env to gcp-kms, then to a second KMS key, and a second run changes nothing', async () => {
     const env = envMasterKeyProvider(randomBytes(32));
     harness.options = { ...harness.options, masterKeyProvider: env };
     let store = await openMigrated(harness);

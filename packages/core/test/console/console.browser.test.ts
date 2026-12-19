@@ -3429,7 +3429,7 @@ describe('console in the browser: the login view', () => {
 });
 
 // The page Secrets: with the `database` secret store, the form
-// has a write-only value field (#712). Test 6 of the console: no page and no response
+// has a write-only value field (#712). No page and no response
 // holds a value after the save.
 describe('console in the browser: the database secret store', () => {
   let stored: Instance;

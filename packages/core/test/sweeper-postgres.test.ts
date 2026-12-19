@@ -128,7 +128,7 @@ describe.skipIf(SERVER_URL === undefined)('recovery on a real PostgreSQL server'
     }
   }, 180_000);
 
-  it('test 23: two instances enqueue once a run that its instance recorded but never enqueued', async () => {
+  it('two instances enqueue once a run that its instance recorded but never enqueued', async () => {
     const callsFile = join(dir, 'calls-23');
     const base = { ZELKOVA_MASTER_KEY: masterKey, CALLS_FILE: callsFile };
     expect(await exited(instance('migrate', base))).toBe(0);

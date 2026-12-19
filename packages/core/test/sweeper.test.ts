@@ -310,7 +310,7 @@ describe('the row of an instance', () => {
 
 // The shutdown drain (#645).
 describe('the shutdown drain', () => {
-  it('test 18: stops after the grace with two runs in steps, and another instance resumes both', async () => {
+  it('stops after the grace with two runs in steps, and another instance resumes both', async () => {
     blocked = 2;
     const a = await startInstance('worker-a', { ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '300ms' });
     const first = (await submitRun(a)).runId;
@@ -332,7 +332,7 @@ describe('the shutdown drain', () => {
     expect(calls.filter((call) => call === 'b')).toHaveLength(4);
   });
 
-  it('test 40: ends at once with a run at a wait, and another instance recovers the run, which waits there', async () => {
+  it('ends at once with a run at a wait, and another instance recovers the run, which waits there', async () => {
     const a = await startInstance('worker-a', { ZELKOVA__RUNTIME__SHUTDOWN_GRACE: '30s' }, ApproveModule);
     const { runId } = await submitRun(a, 'approve-report');
     await expect.poll(async () => (await runStatus(runId)).status).toBe('waiting');
@@ -350,7 +350,7 @@ describe('the shutdown drain', () => {
     expect(calls).toEqual(['before']);
   });
 
-  it('test 41: keeps the heartbeat during the drain, so no other instance recovers a run in a long step', async () => {
+  it('keeps the heartbeat during the drain, so no other instance recovers a run in a long step', async () => {
     blocked = 0;
     let release = (): void => {};
     gate = new Promise((resolve) => {
@@ -385,7 +385,7 @@ describe('the shutdown drain', () => {
 
 describe('a fenced execution', () => {
   it.each([
-    ['test 42: stops and changes no run record, and the execution that owns the workflow sets the final status', false],
+    ['stops and changes no run record, and the execution that owns the workflow sets the final status', false],
     ['stops also when the workflow code catches the error of DBOS and returns', true],
   ])('%s', async (_name, catches) => {
     catchAll = catches;
@@ -542,7 +542,7 @@ describe('sweeper task 2', () => {
     blocked = 0;
   });
 
-  it('test 23: enqueues on a different instance a run that its instance recorded but never enqueued', async () => {
+  it('enqueues on a different instance a run that its instance recorded but never enqueued', async () => {
     const a = await startInstance('worker-a');
     failEnqueue(a);
     const { runId } = await submitRun(a);
@@ -604,7 +604,7 @@ describe('sweeper task 2', () => {
     expect((await runStatus(runId)).status).toBe('queued');
   });
 
-  it('test 23 on the memory engine of the testing module: a different instance enqueues the run', async () => {
+  it('on the memory engine of the testing module, a different instance enqueues a run that its instance recorded but never enqueued', async () => {
     const options = testOptions(db, made.dir, { ZELKOVA_INSTANCE_ID: 'memory-a' });
     const a = await Zelkova.create(SlowModule, {
       ...options,
