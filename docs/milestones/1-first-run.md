@@ -1,7 +1,7 @@
 # Milestone 1: the first run, by hand
 
 This checklist runs the milestone 1 scenario against a real instance and a real model.
-The source of the scenario is `WHITEPAPER.md`, section Milestones, part "1. First run".
+The source of the scenario is `WHITEPAPER.md` (tag `v0.11.0`), section Milestones, part "1. First run".
 The automated form of the same scenario is
 `examples/monthly-sales-report/test/scenario.test.ts`.
 

@@ -3,7 +3,7 @@
 This checklist runs the milestone 5 scenario against a real instance and a real
 PostgreSQL server. It also uses a real Google Cloud KMS key, a hosted model and a
 self-hosted model.
-The source of the scenario is `WHITEPAPER.md`, section Milestones, part "5. Safe with
+The source of the scenario is `WHITEPAPER.md` (tag `v0.11.0`), section Milestones, part "5. Safe with
 real data". The automated form of the same scenario is
 `examples/monthly-sales-report/test/safe-scenario.test.ts`. That test uses a fake KMS,
 a fake model runtime and a software passkey.
@@ -290,7 +290,7 @@ because the fake KMS shows the plain data key.
 ## 13. Check the leave-out lists
 
 Read the part "Leave out" of each milestone 5 issue. Compare each list with the list of
-`WHITEPAPER.md` for milestone 5.
+`WHITEPAPER.md` (tag `v0.11.0`) for milestone 5.
 
 - [ ] Each item of each list is in the whitepaper list, or it names a later milestone
       that the whitepaper names.
