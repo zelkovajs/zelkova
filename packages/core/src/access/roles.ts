@@ -43,7 +43,7 @@ export function namespaceOf(permission: Permission): string {
   return permission.slice(0, permission.indexOf(':'));
 }
 
-/** The result of the startup checks 1 to 3. */
+/** The result of the startup checks of the roles file. */
 export interface RoleCheck {
   /** If this list is not empty, the instance does not start. */
   problems: string[];
@@ -52,8 +52,8 @@ export interface RoleCheck {
 }
 
 /**
- * Runs the startup checks 1 to 3 of access management. It finds every problem, not
- * only the first.
+ * Runs the startup checks of the roles file: the role names, the grants and the declared
+ * permissions. It finds every problem, not only the first.
  */
 export function checkRoles(roles: Readonly<Record<string, RoleDefinition>>, declared: DeclaredPermissions): RoleCheck {
   const problems: string[] = [];
@@ -61,7 +61,7 @@ export function checkRoles(roles: Readonly<Record<string, RoleDefinition>>, decl
   const declaredMap = declared.all();
   const granted = new Set<string>();
 
-  // Check 1: the role names and the form of each grant.
+  // The role names and the form of each grant.
   for (const [name, definition] of Object.entries(roles)) {
     if (!isValidName(name)) {
       problems.push(`The role "${name}" does not match the name pattern ^[a-z][a-z0-9_-]{0,62}$.`);
@@ -83,14 +83,14 @@ export function checkRoles(roles: Readonly<Record<string, RoleDefinition>>, decl
         continue;
       }
       granted.add(grant);
-      // Check 2: each grant has a declaration.
+      // Each grant has a declaration.
       if (!declaredMap.has(grant)) {
         problems.push(`The role "${name}" grants "${grant}", but no workflow, tool, operation or model declares it.`);
       }
     }
   }
 
-  // Check 3: each declared permission has a role that grants it.
+  // Each declared permission has a role that grants it.
   for (const [permission, users] of declaredMap) {
     if (granted.has(permission)) continue;
     const namespace = namespaceOf(permission);

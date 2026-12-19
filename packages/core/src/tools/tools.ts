@@ -60,7 +60,7 @@ export function createTools(options: ToolsOptions): ToolsModule {
     handlers.set(tool.name, new (tool.target.cls as unknown as new (...a: unknown[]) => ToolHandler)(...args));
   }
 
-  /** Steps 2 and 3 of a call: the tool, its input and its permissions. Each problem throws. */
+  /** Finds the tool, and checks its input and its permissions. Each problem throws. */
   async function admit(name: string, input: unknown, caller: Caller, offered?: ReadonlySet<string>): Promise<{ tool: ToolEntry; data: unknown }> {
     const tool = offered === undefined || offered.has(name) ? tools.get(name) : undefined;
     if (tool === undefined) throw new ZelkovaError('invalid_input', `The tool "${name}" does not exist.`, { tool: name });
@@ -110,9 +110,9 @@ export function createTools(options: ToolsOptions): ToolsModule {
   }
 
   /**
-   * Steps 1 to 6 of a call. A workflow call and the run of a model's call use it. For a
-   * model, `offered` holds the tools of its tool set, and a result over the size limit
-   * is `invalid_input`.
+   * A full tool call, from the check of the step to the tool call entry. A workflow call
+   * and the run of a model's call use it. For a model, `offered` holds the tools of its
+   * tool set, and a result over the size limit is `invalid_input`.
    */
   async function invoke(
     name: string,

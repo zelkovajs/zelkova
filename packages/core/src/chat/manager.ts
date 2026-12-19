@@ -847,9 +847,9 @@ export function createChat(options: ChatOptions): ChatSessionManager {
 
     async handle(caller, thread, message) {
       const threadKey = threadKeyOf(caller, thread);
-      // Step 1: the message rate of the account.
+      // The message rate of the account.
       if (!takeMessage(caller.accountId)) return { kind: 'message', text: TEXT.tooFast };
-      // Step 2: a structured answer goes straight to runs.answer.
+      // A structured answer goes straight to runs.answer.
       if (message.kind === 'answer') return answerRun(caller, message.runId, message.waitId, message.value);
       const session = await openSession(threadKey, caller.accountId);
       // A press or a yes for a session that is gone, or not confirming, starts nothing.
@@ -863,7 +863,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
         return confirming.answer !== null ? sendAnswer(caller, confirming) : start(caller, thread, threadKey, confirming);
       }
       const word = message.text.trim().toLowerCase();
-      // Step 2 for a text: the yes or the no to a parsed answer, else a new parse of the text.
+      // A text in the answer flow: the yes or the no to a parsed answer, else a new parse of the text.
       if (confirming?.answer != null) {
         if (settings.yesWords.has(word)) return sendAnswer(caller, confirming);
         if (settings.noWords.has(word)) {
@@ -877,7 +877,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       // Only a login ends a re-login wait, so a text gets no model call.
       if (target !== null && target.wait.relogin !== undefined) return { kind: 'message', text: TEXT.loginRequired };
       if (target !== null) return parseAnswer(caller, threadKey, session, target, message.text);
-      // Step 3: the confirm flow of a proposed run.
+      // The confirm flow of a proposed run.
       if (confirming !== null && confirming.answer === null) {
         if (settings.yesWords.has(word)) return start(caller, thread, threadKey, confirming);
         if (settings.noWords.has(word)) {
@@ -886,7 +886,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
         }
         // Each other text is a correction. The session returns to collecting with the message added.
       }
-      // Step 4: the conversation flow.
+      // The conversation flow.
       return converse(caller, threadKey, session, message.text);
     },
 

@@ -137,8 +137,8 @@ interface AdapterState {
 /**
  * Starts access management. It runs the startup checks of access management, and
  * opens each adapter.
- * @throws {ZelkovaError} with the code `invalid_input` if the checks 1 to 3 find a
- *   problem. `details.problems` lists each problem. The instance then does not start.
+ * @throws {ZelkovaError} with the code `invalid_input` if the checks of the roles file
+ *   find a problem. `details.problems` lists each problem. The instance then does not start.
  */
 export async function createAccess(options: AccessOptions): Promise<RunningAccess> {
   const clock = options.clock ?? systemClock;
@@ -146,7 +146,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
   const bindings = options.bindings ?? [];
   const { identity, logger, secrets } = options;
 
-  // Startup checks 1 to 3.
+  // The checks of the roles file.
   const { problems, warnings } = checkRoles(options.roles, options.declared);
   const seen = new Set<string>();
   for (const binding of bindings) {
@@ -160,7 +160,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
 
   const roles = new Map<string, RoleDefinition>(Object.entries(options.roles));
 
-  // Startup check 4: each assigned role that the roles file does not define.
+  // Each assigned role that the roles file does not define.
   const assigned = await identity.assignedAppRoles();
   for (const [role, accounts] of assigned) {
     if (roles.has(role)) continue;
@@ -170,7 +170,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     });
   }
 
-  // Startup step 5: read each credential and open each adapter. Startup waits at most
+  // Read each credential and open each adapter. Startup waits at most
   // ADAPTER_OPEN_WAIT_MS for the opens. An adapter whose open has not ended then is
   // unavailable until the open ends. A change of a credential later opens a fresh
   // adapter, as part "Connection credentials" states.

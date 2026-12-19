@@ -114,7 +114,7 @@ describe('@Workflow and defineWorkflows', () => {
     const roles = defineRoles({ reporter: ['reports:run'], approver: ['reports:approve'] });
     expect(checkRoles(roles, registry.declared()).problems).toEqual([]);
 
-    // Without the declaration, startup check 2 refuses the role that grants it.
+    // Without the declaration, the startup check of the grants refuses the role that grants it.
     const plain = defineWorkflows([workflow()], { out: () => {} });
     expect(checkRoles(roles, plain.declared()).problems).toEqual([
       'The role "approver" grants "reports:approve", but no workflow, tool, operation or model declares it.',

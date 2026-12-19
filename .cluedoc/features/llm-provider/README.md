@@ -49,11 +49,11 @@ flowchart LR
     retry -->|"before the save of the turn"| usage
     ret -->|"deletes old rows"| usage
     secrets -->|"at startup and at each key change"| adapter
-    checks -->|"check 3"| settings
-    checks -->|"check 4"| access
-    turn -->|"check 5, before an adapter call"| restricted
-    turn -->|"check 6, before an adapter call"| budgets
-    turn -->|"check 6 reads the totals"| usage
+    checks -->|"allowed setting"| settings
+    checks -->|"model:&lt;name&gt;"| access
+    turn -->|"restricted models, before an adapter call"| restricted
+    turn -->|"budgets, before an adapter call"| budgets
+    turn -->|"the budget check reads the totals"| usage
     admin -->|"setAllowed"| settings
     budgetApi -->|"setBudget, budgets"| budgets
     budgetApi -->|"usage report"| usage
@@ -153,8 +153,8 @@ sequenceDiagram
         R-->>P: the saved reply
     else no saved reply
         R->>P: run the turn
-        P->>R: read the restricted models (check 5)
-        P->>P: compare the totals with the budgets (check 6)
+        P->>R: read the restricted models
+        P->>P: compare the totals with the budgets
         P->>A: complete(request)
         A-->>P: reply
         P-->>R: save the reply
@@ -163,7 +163,7 @@ sequenceDiagram
     L-->>W: text, usage, turns
 ```
 
-The checks of step 3 run before each turn, also before a saved turn. So when an administrator disallows a model, the next turn of each run fails, also in the middle of a call.
+The checks of the allowed setting and of `model:<name>` run before each turn, also before a saved turn. So when an administrator disallows a model, the next turn of each run fails, also in the middle of a call.
 
 The checks of the restricted models and of the budgets run only before an adapter call, not before a saved turn. A saved turn came before each later restriction, so its replay stays valid after a restart. A tool call of the loop commits its restriction before its sub-step ends. Assume that the first tool call of a model reads a restricted context. Then the second turn fails if the context does not approve its model. [Tools and data contexts](../tools-and-data-contexts/README.md) states how a restricted context narrows the models of a run.
 
@@ -200,7 +200,7 @@ The chat session manager asks the model about a chat message. That call is not p
 
 - The request has no tools and no approval. A request with tools fails with "invalid_input".
 - The request can carry `messages`, the conversation so far. The loop sends them before the input.
-- Before each turn, the provider runs checks 2, 3 and 4. The model is in the list and available. An administrator allowed it, and the caller holds `model:<name>`. Then it checks the account budget of the caller.
+- Before each turn, the provider checks the model. The model is in the list and available. An administrator allowed it, and the caller holds `model:<name>`. Then it checks the account budget of the caller.
 - Structured output works as for a workflow call, with one corrective turn.
 - The provider saves no turn. If the call stops, the provider keeps nothing, and the chat session manager asks again.
 - The usage record has the purpose "chat", the account of the caller, and no run, step or workflow. The cost goes only to the account total.

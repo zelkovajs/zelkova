@@ -100,7 +100,7 @@ export async function findOpenInvitation(deps: IdentityDeps, token: string): Pro
 }
 
 /**
- * Step 3 of the invitation flow, after Better Auth has the user row and the password:
+ * The acceptance of an invitation, after Better Auth has the user row and the password:
  * in one transaction, marks the invitation used, sets the account `active`, and writes
  * the admin entry. The invitation of an active account is the reset of each credential.
  * So the transaction also deletes the sessions, the passkeys and the TOTP row of the

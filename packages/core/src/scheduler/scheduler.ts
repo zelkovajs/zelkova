@@ -414,12 +414,13 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
   };
 
   /**
-   * Steps 1 to 3 and 5 of the tick for one claimed schedule, inside the claim
-   * transaction. Returns the due times to fire. Their firing rows exist when the
-   * transaction commits, so the router call (step 4) runs after the commit.
+   * The tick for one claimed schedule, inside the claim transaction: the due times, the
+   * missed due times, the overlap policy and the next due time. Returns the due times to
+   * fire. Their firing rows exist when the transaction commits, so the router call runs
+   * after the commit.
    */
   const plan = async (tx: Transaction, row: ScheduleRow, now: Date): Promise<DueFiring[]> => {
-    // Step 1: the due times from next_due_at up to now.
+    // The due times from next_due_at up to now.
     const dues: Date[] = [];
     let next = row.next_due_at;
     while (next !== null && next <= now && dues.length < MAX_DUE_TIMES) {
@@ -431,13 +432,13 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     const missed = dues.filter((due) => due.getTime() < graceStart);
     const fresh = dues.filter((due) => due.getTime() >= graceStart);
 
-    // Step 2: missed due times. A catch-up schedule keeps the newest ones. If more missed
+    // Missed due times. A catch-up schedule keeps the newest ones. If more missed
     // due times follow this batch, the newest ones are in a later batch, so this batch keeps none.
     const moreMissed = next !== null && next.getTime() < graceStart;
     const kept = row.missed === 'catch-up' && !moreMissed ? missed.slice(Math.max(0, missed.length - settings.maxCatchUp)) : [];
     const skippedMissed = missed.slice(0, missed.length - kept.length);
 
-    // Step 3: the overlap policy. A due time that waits for the previous run is never missed.
+    // The overlap policy. A due time that waits for the previous run is never missed.
     const candidates = [...(row.queued_due_at !== null ? [row.queued_due_at] : []), ...kept, ...fresh];
     let toFire: Date[] = [];
     let skippedOverlap: Date[] = [];
@@ -471,7 +472,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       }
     }
 
-    // Step 5: the next due time. A one-off schedule disables itself after its due time.
+    // The next due time. A one-off schedule disables itself after its due time.
     const done = row.cron === null && next === null && queued === null;
     await tx
       .updateTable('schedules')

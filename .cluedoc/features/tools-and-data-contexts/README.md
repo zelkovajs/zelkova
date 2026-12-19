@@ -116,15 +116,15 @@ flowchart LR
     check -->|"read tool, or action tool in autoApprove"| run["run"]
     check -->|"other action tool"| approval["Approval question and rule"]
     approval -->|"approved"| run
-    run -->|"permission check again, steps 4 to 6"| result["Result to the model"]
+    run -->|"permission check again, then the handler"| result["Result to the model"]
     run -->|"retryable error"| retry["The sub-step retries"]
 ```
 
-`check` does steps 2 and 3 of a tool call. It returns a problem to the model as a result, so the model can correct the call. A tool outside the set is an unknown tool. The tool call entry of a refused check is the one entry of that call.
+`check` finds the tool, and checks the input and the tool permissions. It returns a problem to the model as a result, so the model can correct the call. A tool outside the set is an unknown tool. The tool call entry of a refused check is the one entry of that call.
 
 For an action tool that is not in the `autoApprove` list of the workflow, `check` returns an approval. The question names the tool, quotes its description, and shows the input as indented JSON in a code block. If the JSON text is longer than `tools.approvalInputPreview` characters, the question shows only the start and states the cut. The question ends with `Do you approve this call?`, which the answer buttons of a chat answer. The rule is `options.approval.from` or the starter, and it always has `humanOnly: true`.
 
-`run` checks the permissions again, because [roles](../../terms/role/README.md) can change during the wait. Then it does steps 4 to 6 of a tool call. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws. The sub-step then applies the retry rule of the error code. For example, it retries "source_unavailable", and it does not retry a "timeout" of an adapter call. The tool call entry has `meta.model` as true, and the approver when the loop gives one.
+`run` checks the permissions again, because [roles](../../terms/role/README.md) can change during the wait. Then it records the call of a `repeatSafe: false` tool, runs the handler and writes the tool call entry. It returns "invalid_input", "not_found" and "permission_denied" to the model. A result over `tools.maxResultBytes` becomes "invalid_input", with a request for a narrower call. Each other error throws. The sub-step then applies the retry rule of the error code. For example, it retries "source_unavailable", and it does not retry a "timeout" of an adapter call. The tool call entry has `meta.model` as true, and the approver when the loop gives one.
 
 ### Restricted contexts
 

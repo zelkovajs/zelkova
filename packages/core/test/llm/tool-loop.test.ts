@@ -247,7 +247,7 @@ describe('the tool loop', () => {
     expect(result).toMatchObject({ isError: true, content: { error: { code: 'invalid_input' } } });
   });
 
-  it('check 7: refuses tools for a model without tool support with invalid_input, before the model call', async () => {
+  it('refuses tools for a model without tool support with invalid_input, before the model call', async () => {
     const adapter = scriptedLlm([{ text: 'unused' }]);
     const t = await testing({ ...adapter, capabilities: { ...adapter.capabilities, tools: false }, complete: adapter.complete.bind(adapter) });
     request = { tools: ['lookup_customer'] };

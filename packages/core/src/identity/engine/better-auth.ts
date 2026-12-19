@@ -408,7 +408,7 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           const adapter = ctx.context.internalAdapter;
           const hash = await ctx.context.password.hash(password);
 
-          // Step 3 of the invitation flow. If a request stopped after the user row, the
+          // The acceptance of the invitation. If a request stopped after the user row, the
           // next request finds that row and finishes the job.
           let user = await adapter.findUserById(invitation.accountId);
           if (user === null) {
@@ -427,7 +427,7 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           }
           await completeInvitation(deps, invitation);
 
-          // Step 4: a session starts. Under `identity.requireMfaForAdmins`, an owner or an
+          // A session starts. Under `identity.requireMfaForAdmins`, an owner or an
           // administrator gets the enrollment cookie and no session. The acceptance of an
           // active account deleted each factor, so the account has none.
           if (await needsFactor(deps, user.id)) {

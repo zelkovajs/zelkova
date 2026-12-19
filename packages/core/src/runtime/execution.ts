@@ -329,7 +329,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     const retentionMs = workflow.retentionMs ?? settings.defaultRetentionMs;
     const timeoutMs = workflow.timeoutMs ?? settings.defaultRunTimeoutMs;
 
-    // Step 1 of "Running a run": queued to running, in a step.
+    // The run moves from queued to running, in a step.
     const started = await durable.step(START_STEP, async () => {
       if (await records.transition({ id: runId, from: 'queued', to: 'running' })) return true;
       // A replay after a crash finds the run already running.
@@ -631,7 +631,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       // The time until the wait counts toward the run timeout. The time of the wait does not.
       await boundary();
       const prefix = `$wait:${name}`;
-      // Step 1: open the wait, and move the run to `waiting`.
+      // Open the wait, and move the run to `waiting`.
       const waitId = await durable.step(`${prefix}#open`, () =>
         waits.open({
           id: ids('wait'),
@@ -648,10 +648,10 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       return follow(name, waitId, schema);
     };
 
-    /** Steps 2 to 5 of "Waits": waits for the answer or the timeout of the open wait, and returns the answer. */
+    /** Waits for the answer or the timeout of the open wait, closes the wait, and returns the answer. */
     const follow = async (name: string, waitId: WaitId, schema: z.ZodTypeAny): Promise<WaitAnswer> => {
       const prefix = `$wait:${name}`;
-      // Steps 2 and 3: read the wait in a step. While it is open, wait for a message or
+      // Read the wait in a step. While it is open, wait for a message or
       // for its timeout. The step decides both, so a replay makes the same calls.
       let read: WaitState;
       for (let n = 1; ; n += 1) {
@@ -664,7 +664,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       // A cancel ended the wait. The cancel gave the run its status.
       if (read.state === 'cancelled' || read.state === 'missing') throw new Ended();
 
-      // Step 4: close the wait. An answered wait moves the run back to `running`. A wait
+      // Close the wait. An answered wait moves the run back to `running`. A wait
       // that timed out without a default fails the run.
       const end = await durable.step(`${prefix}#close`, () => waits.close({ runId, waitId, name, retentionMs }));
       if (end !== 'answered') {
@@ -675,7 +675,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       checkAbandoned();
       mark = clock.now().getTime();
 
-      // Step 5: parse the saved answer again with the zod schema of the code.
+      // Parse the saved answer again with the zod schema of the code.
       const answer = await waits.answer(waitId);
       const parsed = schema.safeParse(answer.value);
       if (!parsed.success) {

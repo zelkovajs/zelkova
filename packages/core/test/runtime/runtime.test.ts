@@ -235,7 +235,7 @@ describe('router.submit', () => {
     const alice = sessionCaller(h.alice);
     const req = () => request(alice, 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k3' });
     await scoped(h, () => h.runtime.router.submit(req()));
-    // Check 4 comes before check 5, so each repeat takes the second place. It then gives the place back.
+    // The check of the start rate comes before the check of the key, so each repeat takes the second place. It then gives the place back.
     for (let repeat = 0; repeat < 3; repeat += 1) {
       expect((await scoped(h, () => h.runtime.router.submit(req()))).created).toBe(false);
     }

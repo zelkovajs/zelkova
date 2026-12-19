@@ -329,7 +329,7 @@ async function registrationUser(options: FactorPluginOptions, ctx: AnyContext, c
 
 /**
  * Runs after the check of the attestation, before the plugin writes the passkey. For an
- * invitation it does step 3 of the invitation flow: the user row with the account ID,
+ * invitation it accepts the invitation: the user row with the account ID,
  * then the transaction that marks the invitation used and the account active.
  *
  * Better Auth gets no transaction from the store, so the passkey write commits apart. If
@@ -407,7 +407,7 @@ function factorRulesPlugin(options: FactorPluginOptions): BetterAuthPlugin {
   return {
     id: 'zelkova-factors',
     endpoints: {
-      // TOTP enrollment with the enrollment cookie and no session, step 1: the secret and
+      // TOTP enrollment with the enrollment cookie and no session, first request: the secret and
       // the backup codes. The `twoFactor` plugin checks the password.
       zelkovaEnrollTotp: createAuthEndpoint('/enroll/totp', { method: 'POST' }, async (ctx) => {
         const { accountId } = await enrollmentOf(deps, ctx);
@@ -418,7 +418,7 @@ function factorRulesPlugin(options: FactorPluginOptions): BetterAuthPlugin {
         return ctx.json({ totpURI: result.totpURI, backupCodes: result.backupCodes });
       }),
 
-      // Step 2: the first code ends the enrollment and starts the session. With
+      // Second request: the first code ends the enrollment and starts the session. With
       // `oauth_query`, the OAuth plugin then continues the authorization.
       zelkovaEnrollTotpVerify: createAuthEndpoint('/enroll/totp/verify', { method: 'POST' }, async (ctx) => {
         const { identifier, accountId } = await enrollmentOf(deps, ctx);

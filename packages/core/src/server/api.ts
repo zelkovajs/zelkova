@@ -250,7 +250,7 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Handler<R extends ApiRoute> = (context: { request: FastifyRequest; reply: FastifyReply; caller: Caller }) => Promise<ApiResponses[R]>;
 
 /**
- * Parses one part of the request against its schema. Step 5 of "Handling a web request".
+ * Parses one part of the request against its schema.
  * @throws {ZelkovaError} `invalid_input` with the issues in `details`.
  */
 function parse<S extends z.ZodType>(schema: S, value: unknown, part: 'path' | 'query' | 'body'): z.infer<S> {
@@ -309,7 +309,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
   };
 
-  // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
+  // Each /v1 route finds the caller and checks the origin before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
     if (OUTBOX_ROUTE_URLS.has(request.routeOptions.url ?? '')) {
       outboxAdapters.set(request, await authenticateOutbox(request, reply));
@@ -349,7 +349,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       handler: async (request, reply) => {
         const caller = options.callerOf(request);
         if (caller === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
-        // Step 6: the module call runs inside one permission cache scope.
+        // The module call runs inside one permission cache scope.
         return access.scope(() => handler({ request, reply, caller }));
       },
     });
