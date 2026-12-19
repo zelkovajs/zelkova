@@ -507,6 +507,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
       bindings: registries.adapters.bindings(),
       models: registries.models,
       linkProviders: values.identity.linkProviders ?? [],
+      chatAdapters: values.chat.adapters ?? [],
     }),
     ...appContributions(registries.migrations),
   ];

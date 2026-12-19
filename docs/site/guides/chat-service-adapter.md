@@ -155,6 +155,8 @@ your adapter fit this setting, follow these rules:
 - Make the adapter class the default export of the package.
 - Take each token as a constructor option. The entry of the setting maps each option to a
   stored secret.
+  The instance refuses to delete a secret that an entry names. The page **Secrets** shows
+  `chat:adapter.<registration>` as the user of the secret.
 - Take the option `autoLinkByEmail`. The instance gives the value of the registration.
 - If the chat service refuses a token, throw `CredentialRefusedError` from `start`. The
   instance then waits for a change of a secret before it tries again.

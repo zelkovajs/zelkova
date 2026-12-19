@@ -35,15 +35,35 @@ import type { StoreContribution, SystemStore } from '../store/index.js';
 
 import { chatMigrations, chatRetention } from './migrations.js';
 import { resolveChatSettings } from './settings.js';
-import type { ChatSettingsInput } from './settings.js';
+import type { ChatAdapterEntry, ChatSettingsInput } from './settings.js';
 
 // The chat session manager of SPECS.md, section "Chat session manager".
 
 /** The name of the store contribution of the chat session manager. */
 export const CHAT_MODULE = 'chat';
 
-/** The store contribution of the chat session manager: `chat_sessions`, `chat_runs` and `chat_outbox`. */
-export const chatContribution: StoreContribution = { module: CHAT_MODULE, migrations: chatMigrations, retention: chatRetention };
+/**
+ * The store contribution of the chat session manager: `chat_sessions`, `chat_runs` and
+ * `chat_outbox`. Its secrets are the secrets of each entry of `chat.adapters`, so the
+ * store refuses to delete a secret that an adapter uses (#846).
+ */
+export function chatContributionFor(adapters: readonly Pick<ChatAdapterEntry, 'registration' | 'secrets'>[]): StoreContribution {
+  return {
+    module: CHAT_MODULE,
+    migrations: chatMigrations,
+    retention: chatRetention,
+    secretReferences() {
+      const references: Record<string, string[]> = {};
+      for (const { registration, secrets } of adapters) {
+        for (const name of new Set(Object.values(secrets ?? {}))) (references[name] ??= []).push(`chat:adapter.${registration}`);
+      }
+      return references;
+    },
+  };
+}
+
+/** The contribution of the chat session manager without `chat.adapters`. */
+export const chatContribution: StoreContribution = chatContributionFor([]);
 
 /** The window of `chat.messageRate`. */
 export const MESSAGE_RATE_WINDOW_MS = 60_000;

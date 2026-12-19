@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConversationalAdapter } from '@zelkovajs/adapter-kit';
 import type { KitOptions, OutboxItem } from '@zelkovajs/adapter-kit';
 
-import { CHAT_ADAPTER_CHECK_MS, CHAT_ADAPTER_RETRY_MS, startChatAdapters } from '../../src/chat/index.js';
+import { CHAT_ADAPTER_CHECK_MS, CHAT_ADAPTER_RETRY_MS, chatContributionFor, startChatAdapters } from '../../src/chat/index.js';
 import type { ChatAdapterDeps } from '../../src/chat/index.js';
 import { ZelkovaError } from '../../src/contracts/index.js';
 import type { HeldLock } from '../../src/store/index.js';
@@ -266,8 +266,30 @@ describe('a chat service adapter in a started instance', () => {
       expect(local.sent[0]!.text).toContain(PUBLIC_URL);
       expect(h.lines.join('\n')).not.toContain('xoxb-test');
       expect(h.lines.some((line) => line.includes('started in this instance'))).toBe(true);
+      // The store refuses to delete the secret of the entry, and the list names the adapter (#846).
+      await expect(h.modules.store.secrets.delete('chat.slack.bot', h.alice.accountId)).rejects.toMatchObject({
+        code: 'conflict',
+        details: { usedBy: ['chat:adapter.slack-main'] },
+      });
+      const listed = await h.modules.store.secrets.list();
+      expect(listed.find((secret) => secret.name === 'chat.slack.bot')?.usedBy).toEqual(['chat:adapter.slack-main']);
     } finally {
       await h.close();
     }
   }, 60_000);
+});
+
+describe('the secret references of chat.adapters (#846)', () => {
+  it('names each secret of each entry once, with the registration as the user', () => {
+    const references = chatContributionFor([
+      { registration: 'slack-main', secrets: { botToken: 'chat.slack.bot', appToken: 'chat.slack.app', other: 'chat.slack.bot' } },
+      { registration: 'slack-two', secrets: { botToken: 'chat.slack.bot' } },
+      { registration: 'no-secrets' },
+    ]).secretReferences?.();
+    expect(references).toEqual({
+      'chat.slack.bot': ['chat:adapter.slack-main', 'chat:adapter.slack-two'],
+      'chat.slack.app': ['chat:adapter.slack-main'],
+    });
+    expect(chatContributionFor([]).secretReferences?.()).toEqual({});
+  });
 });

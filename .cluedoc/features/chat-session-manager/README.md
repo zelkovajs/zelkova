@@ -197,6 +197,8 @@ An adapter gets the notice items only if it asks with `kinds=notice`. An older a
 
 `chat/adapters.ts` runs each entry of `chat.adapters` in the instance (#832). The application starts the runners after `server.listen()` and stops them before the server. One runner holds the advisory lock `zelkova.chat.adapter.<registration>`, so only one instance runs the adapter. The outbox has no lease on an item, and the lock replaces it. The runner reads the tokens with `secrets.use` and gets a credential in memory from `identity.localAdapterCredential`. The kit then calls the routes through `injectFetch`, so the calls pass the normal authentication with no network.
 
+`chatContributionFor(chat.adapters)` gives each secret of an entry as a secret reference of the user `chat:adapter.<registration>` (#846). So the store refuses to delete a secret that an adapter uses, and the page **Secrets** shows the adapter. The instance and `zelkova migrate` give the same references.
+
 | Event | What the runner does |
 | --- | --- |
 | A failure at the start, such as a missing secret or registration | Writes an error line, releases the lock and tries again after `CHAT_ADAPTER_RETRY_MS` |
