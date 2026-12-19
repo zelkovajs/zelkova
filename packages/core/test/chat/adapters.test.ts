@@ -39,6 +39,10 @@ class FakeAdapter {
     this.stopped = true;
     this.#end?.();
   }
+  /** Ends the run with an error, as a failure of the chat service after the start. */
+  fail(error: Error): void {
+    this.#end(error);
+  }
 }
 
 class CredentialRefusedError extends Error {
@@ -251,6 +255,27 @@ describe('the state of an adapter in the instance process (#845)', () => {
       'The adapter /home/user/node_modules/@zelkovajs/adapter-slack failed.',
     );
     expect(safeErrorText(new Error('x'.repeat(600)), []).length).toBe(501);
+  });
+});
+
+describe('the log lines of an adapter in the instance process (#854)', () => {
+  it('writes no secret value and no credential for a start error and a run error', async () => {
+    const t = setup();
+    t.values.set('chat.slack.bot', 'xoxb-secret-1');
+    startError = new Error('The start failed for xoxb-secret-1 and zka_local.');
+    const adapters = startChatAdapters(t.deps());
+    await t.advance(0);
+    expect(t.lines.join('\n')).toContain('The start failed for [hidden] and [hidden].');
+    startError = null;
+    await t.advance(CHAT_ADAPTER_RETRY_MS);
+    expect(made).toHaveLength(2);
+    made[1]!.fail(new Error('The run failed for xoxb-secret-1 and zka_local.'));
+    await t.advance(0);
+    const log = t.lines.join('\n');
+    expect(log).toContain('The run failed for [hidden] and [hidden].');
+    expect(log).not.toContain('xoxb-secret-1');
+    expect(log).not.toContain('zka_local');
+    await adapters.close();
   });
 });
 

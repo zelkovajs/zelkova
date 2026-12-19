@@ -106,7 +106,7 @@ function startRunner(deps: ChatAdapterDeps, entry: ChatAdapterEntry): Runner {
   /** The steps run one at a time, in this chain. */
   let current: Promise<void> = Promise.resolve();
   let state: Pick<ChatAdapterState, 'state' | 'instance' | 'error'> = { state: 'off', instance: null, error: null };
-  /** The secret values and the credential of the last start. The error of a state never holds one. */
+  /** The secret values and the credential of the last start. The error of a state or a log line never holds one. */
   let known: string[] = [];
   const setState = (next: ChatAdapterState['state'], error?: unknown): void => {
     state = {
@@ -118,7 +118,7 @@ function startRunner(deps: ChatAdapterDeps, entry: ChatAdapterEntry): Runner {
 
   const log = (level: 'info' | 'warn' | 'error', message: string, error?: unknown): void => {
     const fields: Record<string, unknown> = { registration: entry.registration, package: entry.package };
-    if (error !== undefined) fields['error'] = error instanceof Error ? error.message : String(error);
+    if (error !== undefined) fields['error'] = safeErrorText(error, known);
     writeLine(deps.out, 'chat', level, message, fields);
   };
 
