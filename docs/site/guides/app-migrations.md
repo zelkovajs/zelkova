@@ -118,11 +118,22 @@ the rule "add first, remove in a later release":
 - Drop or rename a table or a column only in a later release, after no running code
   uses it.
 
+## Apply the migrations in development
+
+`zelkova dev` applies the migrations of the system store at its start. Before each
+restart, it reads the new source and applies each new migration. If a migration fails
+at the start, the command stops with the error. If a migration fails before a restart,
+the command prints the error and starts the application. The application then stops at
+the pending migration.
+
+For the database of an adapter, `zelkova dev` reads the same variable as
+`zelkova migrate`. If the environment has the variable, the command applies the
+migrations of that adapter. Without the variable, the command prints its name and
+changes nothing in that database. The adapter then stays unavailable until a command
+applies its migrations.
+
 ## Limits
 
-- `zelkova dev` does not apply the migrations of the application. Run `zelkova migrate`
-  against the development database. Set `ZELKOVA_MASTER_KEY` to the content of
-  `.zelkova/dev.key` for that command.
 - A migration does not set a password. Set the password of a new role yourself, and
   put it in the secret store.
 

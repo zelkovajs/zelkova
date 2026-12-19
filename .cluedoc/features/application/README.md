@@ -147,7 +147,9 @@ The collector can ask for an auth header. The exporter reads the headers from `O
 
 One table in the CLI holds each command, its options, its environment variables and the meaning of its exit codes. The usage text of the command line comes from that table. The build of the documentation website reads that table and the configuration schema, which holds the description of each setting. Then it generates the two reference pages. So a new command or a new setting appears on the site with no change to a page. A test fails if a setting has no description.
 
-The dev command refuses to run in production. It uses the database of the database address, and it starts no database. On its first run it makes a development master key in the local state directory, applies the migrations, and prints an owner invitation if no active owner exists. It compiles with SWC, because SWC keeps the decorator metadata. It runs the application in a child process with its own process group, so one stop signal reaches the child once.
+The dev command refuses to run in production. It uses the database of the database address, and it starts no database. On its first run it makes a development master key in the local state directory. It applies the migrations of Zelkova and of the application, and prints an owner invitation if no active owner exists. Before each restart, it applies the application migrations of the new source.
+
+The dev command compiles with SWC, because SWC keeps the decorator metadata. It runs the application in a child process with its own process group, so one stop signal reaches the child once.
 
 A project can depend on `@zelkovajs/adapter-browser` and have no worker URL. Then the dev command also starts a local browser worker in Docker, and stops it at its end. The [browser worker](browser-worker/README.md) paper states the steps.
 

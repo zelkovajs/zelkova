@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -12,7 +11,7 @@ import { USAGE } from './commands.js';
 import { describeConfig } from './config.js';
 import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
-import { DEV_DIR, compileProject, runDev } from './dev.js';
+import { readSourceModule, runDev } from './dev.js';
 import { keysCommand } from './keys.js';
 import { secretsCommand } from './secrets.js';
 import { applyMigrations, bootstrap, readMigrationStatus, withIdentity } from './store.js';
@@ -312,14 +311,5 @@ async function readApplication(context: CliContext, given: string | undefined): 
     const url = entryUrl(context, given);
     return readApplicationModule(() => import(url));
   }
-  // The directory is in the project, so the compiled files resolve the packages of the project.
-  await mkdir(join(context.cwd, DEV_DIR), { recursive: true, mode: 0o700 });
-  const outDir = await mkdtemp(join(context.cwd, DEV_DIR, 'read-'));
-  try {
-    await compileProject(context.cwd, 'src', outDir);
-    return await readApplicationModule(() => import(pathToFileURL(join(outDir, 'main.js')).href));
-  } finally {
-    // A failure of the cleanup must not hide the error of the compile or of the read.
-    await rm(outDir, { recursive: true, force: true }).catch(() => undefined);
-  }
+  return readSourceModule(context.cwd);
 }
