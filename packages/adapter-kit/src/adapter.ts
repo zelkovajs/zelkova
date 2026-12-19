@@ -32,6 +32,19 @@ export interface KitOptions {
   outboxWait?: Duration;
   /** The tries to post one outbox item. The default is 5. */
   maxDeliveryAttempts?: number;
+  /** The function for each call to Zelkova. The default is the global `fetch`. Core gives one that calls the instance in process. */
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
+}
+
+/**
+ * The chat service refused a token of the adapter. A new try with the same token cannot
+ * help. Throw it from `start`. Core then starts the adapter again only after a change of its secrets.
+ */
+export class CredentialRefusedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'CredentialRefusedError';
+  }
 }
 
 /** An error response of Zelkova, or a network failure (`status` 0). */
@@ -98,6 +111,7 @@ export abstract class ConversationalAdapter {
   readonly #credential: string;
   readonly #waitSeconds: number;
   readonly #maxDeliveryAttempts: number;
+  readonly #fetch: NonNullable<KitOptions['fetch']>;
   /** The last event of each thread. The next event of the thread waits for it. */
   readonly #queues = new Map<string, Promise<void>>();
   readonly #abort = new AbortController();
@@ -119,6 +133,7 @@ export abstract class ConversationalAdapter {
     this.#credential = credential;
     this.#waitSeconds = Math.ceil(parseDuration(options.outboxWait ?? '30s') / 1_000);
     this.#maxDeliveryAttempts = Math.max(1, options.maxDeliveryAttempts ?? 5);
+    this.#fetch = options.fetch ?? fetch;
   }
 
   /** Connect to the platform and call this.receive for each event. */
@@ -204,7 +219,7 @@ export abstract class ConversationalAdapter {
     const signal = longPoll ? AbortSignal.any([this.#abort.signal, timeout]) : timeout;
     let response: Response;
     try {
-      response = await fetch(`${this.#url}${path}`, {
+      response = await this.#fetch(`${this.#url}${path}`, {
         method,
         headers: { authorization: `Bearer ${this.#credential}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),

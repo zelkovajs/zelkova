@@ -82,6 +82,10 @@ With `autoLinkByEmail` or `SLACK_AUTO_LINK_BY_EMAIL=true`, the adapter calls `us
 
 `stop()` disconnects the socket, waits for the email lookups, and then stops the kit. Slack has an acknowledgement for each event in a lookup already, so the kit must get that event. The kit also calls `stop()` after a `401`, so the socket closes and the process can exit.
 
+### In the instance process
+
+The default export of the package is `SlackAdapter`, so an entry of `chat.adapters` can load it (#832). Then the instance gives the two tokens from its secret store, and `autoLinkByEmail` from the registration. If `auth.test` or the socket start fails with a token error such as `invalid_auth`, `start()` throws `CredentialRefusedError`. The instance then does not try again until a secret changes.
+
 ## Conclusion
 
 The Slack side is small: one class, one map of event IDs and one block layout. The kit does each call to Zelkova, and fakes of the two clients test the adapter without Slack.

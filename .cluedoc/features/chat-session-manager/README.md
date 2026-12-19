@@ -4,7 +4,7 @@ sources:
   - packages/core/src/chat/
   - packages/core/src/contracts/chat.ts  # the wire types IncomingMessage, Reply, ThreadRef and OutboxItem
   - packages/core/src/server/api.ts  # POST /v1/threads/{thread}/messages and the outbox routes
-  - packages/core/src/application.ts  # starts the manager after the runtime
+  - packages/core/src/application.ts  # starts the manager after the runtime, and the adapters of chat.adapters after the server
   - SPECS.md  # section "Chat session manager"
 ---
 
@@ -192,6 +192,17 @@ An adapter gets the notice items only if it asks with `kinds=notice`. An older a
 ### A chat account without a link
 
 `handleUnlinked` makes no model call. Six digits go to `links.confirmFromChannel`. Each other message gets a `link` reply with the URL of `links.startFromChannel`.
+
+### Adapters in the instance process
+
+`chat/adapters.ts` runs each entry of `chat.adapters` in the instance (#832). The application starts the runners after `server.listen()` and stops them before the server. One runner holds the advisory lock `zelkova.chat.adapter.<registration>`, so only one instance runs the adapter. The outbox has no lease on an item, and the lock replaces it. The runner reads the tokens with `secrets.use` and gets a credential in memory from `identity.localAdapterCredential`. The kit then calls the routes through `injectFetch`, so the calls pass the normal authentication with no network.
+
+| Event | What the runner does |
+| --- | --- |
+| A failure at the start, such as a missing secret or registration | Writes an error line, releases the lock and tries again after `CHAT_ADAPTER_RETRY_MS` |
+| `CredentialRefusedError` | Writes an error line, and waits for a change of a secret of the entry |
+| A change of a secret of the entry | Stops the adapter and starts it again with the new value |
+| A lost lock | Stops the adapter. The next check takes the lock again, or a different instance takes it |
 
 ## Conclusion
 

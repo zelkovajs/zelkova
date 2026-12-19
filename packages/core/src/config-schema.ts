@@ -303,6 +303,12 @@ export const CONFIG_SCHEMA = z.strictObject({
     yesWords: optional(z.array(z.string()), 'A reply that is exactly one of these words starts the proposed run. Case does not matter.'),
     noWords: optional(z.array(z.string()), 'A reply that is exactly one of these words closes the conversation. Case does not matter.'),
     maxResultChars: optional(count, 'The most characters of the run result in a result item of the chat outbox. A longer result is cut.'),
+    adapters: optional(
+      z.array(z.strictObject({ registration: z.string(), package: z.string(), secrets: z.record(z.string(), z.string()).optional() })),
+      'The chat service adapters that run in the instance process. Each entry names an adapter registration and the npm package of the adapter. ' +
+        '`secrets` gives each option of the adapter from a stored secret: the key is the option, and the value is the name of the secret, ' +
+        'such as `{ "botToken": "chat.slack.bot" }`. One instance at a time runs each adapter. The environment variable holds a JSON array.',
+    ),
   }),
   scheduler: z.strictObject({
     tick: optional(positive, 'The time between two ticks of the scheduler on one instance. Each tick starts the runs of the due schedules.'),
@@ -456,6 +462,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['chat.yesWords', 'list'],
   ['chat.noWords', 'list'],
   ['chat.maxResultChars', 'number'],
+  ['chat.adapters', 'object-list'],
   ['scheduler.tick', 'string'],
   ['scheduler.missedGrace', 'string'],
   ['scheduler.maxCatchUp', 'number'],

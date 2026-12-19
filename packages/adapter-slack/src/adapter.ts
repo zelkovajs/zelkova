@@ -1,6 +1,6 @@
 import { LogLevel, SocketModeClient } from '@slack/socket-mode';
 import { WebClient } from '@slack/web-api';
-import { ConversationalAdapter } from '@zelkovajs/adapter-kit';
+import { ConversationalAdapter, CredentialRefusedError } from '@zelkovajs/adapter-kit';
 import type { IncomingEvent, KitOptions, OutgoingMessage } from '@zelkovajs/adapter-kit';
 
 /** One envelope of Socket Mode, as `@slack/socket-mode` emits it with `slack_event`. */
@@ -67,6 +67,8 @@ const EMAIL_CACHE_MS = 10 * 60_000;
 const SECTION_CHARS = 3_000;
 const BUTTON_LABEL_CHARS = 75;
 const WEB_TIMEOUT_MS = 10_000;
+/** The Slack errors of a token that a new try cannot fix. `@slack/socket-mode` also stops on them. */
+const REFUSED = new Set(['not_authed', 'invalid_auth', 'account_inactive', 'token_revoked', 'token_expired', 'user_removed_from_team', 'team_disabled']);
 
 function realClients({ botToken, appToken }: { botToken: string; appToken: string }): SlackClients {
   if (!botToken) throw new Error('Set SLACK_BOT_TOKEN, or give the botToken option.');
@@ -129,10 +131,17 @@ export class SlackAdapter extends ConversationalAdapter {
     this.#autoLink = options.autoLinkByEmail ?? process.env['SLACK_AUTO_LINK_BY_EMAIL'] === 'true';
   }
 
+  /** @throws {CredentialRefusedError} if Slack refuses a token. */
   async start(): Promise<void> {
-    this.#botUser = (await this.#web.auth.test()).user_id;
-    this.#socket.on('slack_event', (envelope) => this.#onEnvelope(envelope));
-    await this.#socket.start();
+    try {
+      this.#botUser = (await this.#web.auth.test()).user_id;
+      this.#socket.on('slack_event', (envelope) => this.#onEnvelope(envelope));
+      await this.#socket.start();
+    } catch (error) {
+      const code = (error as { data?: { error?: unknown } } | null)?.data?.error;
+      if (typeof code === 'string' && REFUSED.has(code)) throw new CredentialRefusedError(`Slack refused a token: ${code}.`, { cause: error });
+      throw error;
+    }
   }
 
   async send(thread: string, text: string): Promise<void> {

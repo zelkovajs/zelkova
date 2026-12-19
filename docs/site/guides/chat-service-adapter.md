@@ -144,6 +144,23 @@ The constructor takes these options:
 | `credential` | `ZELKOVA_ADAPTER_CREDENTIAL` | The adapter credential |
 | `outboxWait` | `30s` | The long poll of the outbox. Zelkova waits at most 30 seconds |
 | `maxDeliveryAttempts` | `5` | The tries to post one outbox item |
+| `fetch` | The global `fetch` | The function for each call to Zelkova |
+
+## Run the adapter in the instance
+
+The setting `chat.adapters` lets the Zelkova instance run an adapter in its own process.
+[Connect Slack](./slack.md#run-the-adapter-in-the-instance) shows the steps for Slack. To make
+your adapter fit this setting, follow these rules:
+
+- Make the adapter class the default export of the package.
+- Take each token as a constructor option. The entry of the setting maps each option to a
+  stored secret.
+- Take the option `autoLinkByEmail`. The instance gives the value of the registration.
+- If the chat service refuses a token, throw `CredentialRefusedError` from `start`. The
+  instance then waits for a change of a secret before it tries again.
+
+The instance gives the options `url`, `credential` and `fetch`. Its `fetch` sends each call
+to the instance in process.
 
 The kit writes its log lines to the standard error. To use your own logger, override
 the protected method `log(message)`.

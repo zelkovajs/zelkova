@@ -19,6 +19,18 @@ export interface ChatSettingsInput {
   noWords?: readonly string[];
   /** `chat.maxResultChars`: the most characters of the result text in a `result` outbox item. */
   maxResultChars?: number;
+  /** `chat.adapters`: the chat service adapters that run in the instance process (#832). */
+  adapters?: readonly ChatAdapterEntry[];
+}
+
+/** One entry of `chat.adapters`. */
+export interface ChatAdapterEntry {
+  /** The name of the adapter registration. */
+  registration: string;
+  /** The npm package of the adapter. Its default export is a subclass of `ConversationalAdapter`. */
+  package: string;
+  /** The option of the adapter, and the name of the stored secret that gives its value. */
+  secrets?: Readonly<Record<string, string>>;
 }
 
 /** The settings after `resolveChatSettings` parsed them. */
@@ -44,6 +56,7 @@ export const CHAT_SETTING_DEFAULTS = {
   yesWords: ['yes', 'y', 'start', 'ok'],
   noWords: ['no', 'n', 'cancel', 'stop'],
   maxResultChars: 3_000,
+  adapters: [],
 } as const satisfies Omit<Required<ChatSettingsInput>, 'model'>;
 
 /**
