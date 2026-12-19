@@ -94,6 +94,21 @@ const PLAYWRIGHT_DISABLED_FEATURES = [
 /** The features that playwright-core 1.65 turns on with its own `--enable-features` switch. */
 const PLAYWRIGHT_ENABLED_FEATURES = ['CDPScreenshotNewSurface', 'SkipListAccountsWithoutGaiaCookies'];
 
+/**
+ * A launch argument with this text can turn off a part of the Chromium sandbox, for
+ * example `--no-sandbox` or `--disable-setuid-sandbox`. `--single-process` runs each page
+ * in the browser process, which has no renderer sandbox. The login browser can open any
+ * page, so the command refuses such an argument (#830).
+ */
+const SANDBOX_ARG = /sandbox|single-process/i;
+
+/**
+ * The texts of a launch failure of the Chromium sandbox. playwright-core 1.65 writes
+ * the first one, and Chromium writes the second one on Linux, for example on Ubuntu
+ * 23.10 and later without an AppArmor profile for the browser.
+ */
+const SANDBOX_FAILURES = ['Chromium sandboxing failed', 'No usable sandbox'];
+
 const DISABLE_FEATURES = '--disable-features=';
 const ENABLE_FEATURES = '--enable-features=';
 
@@ -160,8 +175,10 @@ function readArgs(args: readonly string[]): LoginArgs | undefined {
 /**
  * The launch options of the login browser. Only the flags of the person set them. A
  * value from the instance never chooses the browser or an argument of it, because the
- * instance is a different computer (#805). The command adds no argument of its own,
- * except the merged `--disable-features` and `--enable-features` switches. Each merged
+ * instance is a different computer (#805). Each browser starts with the Chromium
+ * sandbox, also with `--channel` and `--executable-path` (#830). Without
+ * `chromiumSandbox`, playwright-core adds `--no-sandbox`. The command adds no argument
+ * of its own, except the merged `--disable-features` and `--enable-features` switches. Each merged
  * switch holds the features of playwright-core and of each argument of the person. The
  * `--disable-features` switch also holds the features of `--no-device-bound-sessions`.
  */
@@ -170,6 +187,7 @@ export function launchOptions(args: LoginArgs): LaunchOptions {
   const browserArgs = mergeFeatures(disabled, ENABLE_FEATURES, PLAYWRIGHT_ENABLED_FEATURES, []);
   return {
     headless: false,
+    chromiumSandbox: true,
     ...(args.channel !== undefined ? { channel: args.channel } : {}),
     ...(args.executablePath !== undefined ? { executablePath: args.executablePath } : {}),
     ...(browserArgs.length > 0 ? { args: browserArgs } : {}),
@@ -293,6 +311,11 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     return 2;
   }
   const { connection: name } = parsed;
+  const unsafe = parsed.browserArgs.find((arg) => SANDBOX_ARG.test(arg));
+  if (unsafe !== undefined) {
+    streams.err(`The command does not start the browser with the argument ${unsafe}, because the browser must use the Chromium sandbox.\n`);
+    return 2;
+  }
   const request = options.fetch ?? fetch;
   const launch = options.launch ?? ((launchWith: LaunchOptions) => chromium.launch(launchWith));
   const input = terminal(streams.in);
@@ -306,7 +329,16 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     if (streams.in.isTTY === true) streams.err('\n');
     const chosen = parsed.channel !== undefined || parsed.executablePath !== undefined;
     const start = async (): Promise<Browser> =>
-      (browser ??= await launch(launchOptions(parsed)).catch(() => {
+      (browser ??= await launch(launchOptions(parsed)).catch((error: unknown) => {
+        // The command does not try again without the sandbox.
+        const text = error instanceof Error ? error.message : '';
+        if (SANDBOX_FAILURES.some((failure) => text.includes(failure))) {
+          throw new LoginError(
+            'The browser cannot start with the Chromium sandbox on this computer, and the command does not start it without the sandbox. ' +
+              'On Ubuntu 23.10 and later, use --channel chrome with Google Chrome installed, or allow the sandbox for the Chromium of playwright-core. ' +
+              'The page of the zelkova-browser command states the steps.',
+          );
+        }
         throw new LoginError(
           chosen
             ? 'The command cannot start the browser of --channel or --executable-path. Make sure that the browser is on the computer. Then run the command again.'
