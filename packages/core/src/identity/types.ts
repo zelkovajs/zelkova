@@ -404,5 +404,13 @@ export interface IdentityModule {
   endSessionsWithoutFactor(): Promise<number>;
   /** Better Auth's HTTP handler, mounted by the web server at /auth/*. */
   httpHandler(request: Request): Promise<Response>;
+  /**
+   * A new `zka_...` credential of the active registration with this name, for a chat
+   * service adapter in the instance process (#832). Only the memory of this instance holds
+   * it, and it replaces the last one of the registration. The stored credential stays valid.
+   * A revoke applies to both at once.
+   * @throws {ZelkovaError} `not_found` if no active registration has the name.
+   */
+  localAdapterCredential(name: string): Promise<{ registration: AdapterRegistration; credential: string }>;
   store: StoreContribution;
 }

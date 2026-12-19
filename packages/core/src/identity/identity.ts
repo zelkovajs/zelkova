@@ -93,6 +93,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     ...createServiceAdmin(adminContext, engine),
   };
 
+  const { adapter, adapterOnly, localAdapterCredential } = createAdapterAuth(deps);
   return {
     authenticate: {
       async session(headers, responseHeaders): Promise<Caller | null> {
@@ -115,7 +116,8 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
         return { accountId, accountKind: account.kind, via: { kind: 'session' } };
       },
       bearer: createBearer(deps, engine),
-      ...createAdapterAuth(deps),
+      adapter,
+      adapterOnly,
     },
     roles: createRoleReader(deps),
     accounts: createAccountReader(deps),
@@ -132,6 +134,7 @@ export async function createIdentity(options: IdentityOptions): Promise<Identity
     resetFactors: (email) => resetFactors(deps, email),
     endSessionsWithoutFactor: () => endSessionsWithoutFactor(deps),
     httpHandler: (request) => engine.handler(request),
+    localAdapterCredential,
     store: identityContributionFor(deps.settings.linkProviders),
   };
 }

@@ -1,9 +1,9 @@
 # Connect Slack
 
 `@zelkovajs/adapter-slack` connects one Slack workspace to Zelkova. People then start
-workflows and answer the questions of runs from Slack. The adapter is a separate
-service. It connects to Slack in Socket Mode, so it needs no public URL and no open
-port.
+workflows and answer the questions of runs from Slack. The adapter runs in the Zelkova
+instance, or as a separate service. It connects to Slack in Socket Mode, so it needs no
+public URL and no open port.
 
 ::: warning
 The Slack adapter is new. It can change in a minor version before 1.0.
@@ -52,21 +52,70 @@ holds it: `https://app.slack.com/client/<team ID>/...`.
 
 ## Register the adapter in Zelkova
 
-An administrator registers the adapter with `POST /v1/admin/adapters`. Use the
-provider `slack` and the team ID as the `tenant`:
+An administrator adds the chat service on the page **Chat services** of the console.
+Use the provider `slack` and the team ID as the tenant. The API request
+`POST /v1/admin/adapters` does the same:
 
 ```json
 { "name": "slack", "provider": "slack", "tenant": "T0123456789" }
 ```
 
-The answer holds the `zka_...` credential once. Give it to the service at once.
+The answer holds the `zka_...` credential once. Only a separate service needs it.
 [Chat service adapters](../concepts/identity-and-roles.md#chat-service-adapters) states the request
 and its permission.
 
-To link each Slack user by email, add `"autoLinkByEmail": true` to the body. Then set
-`SLACK_AUTO_LINK_BY_EMAIL` to `true` in the service, as the next section states.
+To link each Slack user by email, add `"autoLinkByEmail": true` to the body. The adapter
+in the instance reads this value from the registration. A separate service needs
+`SLACK_AUTO_LINK_BY_EMAIL`, as the section after the next one states.
 
-## Start the service
+## Run the adapter in the instance
+
+The instance can run the adapter in its own process. Then you need no separate service,
+no `zka_...` credential and no environment variable. An identity proxy in front of the
+instance does not block the adapter, because the adapter calls the instance in process.
+
+Install the package in the project of the instance:
+
+    npm install @zelkovajs/adapter-slack
+
+Add one entry to the setting `chat.adapters` in `zelkova.config.ts`:
+
+| Key | Value |
+| --- | --- |
+| `registration` | The name of the registration, such as `slack` |
+| `package` | `@zelkovajs/adapter-slack` |
+| `secrets` | `{ "botToken": "chat.slack.bot", "appToken": "chat.slack.app" }`. Each key is an option of the adapter. Each value is the name of a stored secret |
+
+After this change of the configuration, an administrator does each step in the console:
+
+1. Create the Slack app from the manifest, as the section above states.
+2. On the page **Secrets**, set the bot token as the secret `chat.slack.bot` of kind `adapter`.
+3. Set the app-level token as the secret `chat.slack.app` of kind `adapter`.
+4. On the page **Chat services**, add the registration with the name of the entry.
+
+The instance tries to start the adapter after each change of one of its secrets. It also
+tries again every 60 seconds. So no step needs a restart or a new revision of the service.
+
+The instance starts the adapter after its own start. At `SIGTERM`, it stops the adapter
+first, so a reply in progress finishes. These rules also apply:
+
+- A missing token, a missing registration or a failure at the start does not stop the
+  instance. The instance writes an error line, and it tries again 60 seconds later.
+- If Slack refuses a token, the instance does not try again. It starts the adapter
+  again only after a change of one of its secrets.
+- With two or more instances, only one instance at a time runs the adapter. It holds a
+  lock in the database. When it stops, a different instance takes the lock within
+  10 seconds. So two instances do not post one reply two times.
+- If the database connection of the lock breaks, the database frees the lock at once.
+  The instance finds the loss within 10 seconds, and then it stops the adapter. In that
+  time, a different instance can also run the adapter and post a reply a second time.
+- The instance never writes a token to a log line.
+
+The instance gives the adapter a credential of its own, in memory only. A rotation of the
+credential in the console does not change it. A revoke of the registration stops the
+adapter at once.
+
+## Or start a separate service
 
 Install the package in the project of the service:
 
@@ -95,7 +144,7 @@ service stops with a non-zero exit code. Then rotate the credential, or register
 adapter again.
 
 The class `SlackAdapter` takes the same values as options. Use it to start the adapter
-in your own code. It also takes the options of the kit, such as `outboxWait`.
+in your own code. If Slack refuses a token, `run()` rejects with a `CredentialRefusedError`. It also takes the options of the kit, such as `outboxWait`.
 
 ## Link a Slack user
 

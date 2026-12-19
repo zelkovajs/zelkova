@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { ZelkovaError, parseDuration, standardOutput, systemClock, timerMs, writeLine } from './contracts/index.js';
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
@@ -8,7 +10,7 @@ import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
 import { CheckSession, browserBuiltIns, browserOriginWarnings, browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
 import type { BrowserDeclaration, RunningBrowser } from './browser/index.js';
-import { createChat, resolveChatSettings } from './chat/index.js';
+import { createChat, injectFetch, resolveChatSettings, startChatAdapters } from './chat/index.js';
 import type { ChatSessionManager } from './chat/index.js';
 import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
@@ -870,6 +872,22 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         });
         stoppers.push({ name: 'server', stop: () => server.close() });
         await server.listen();
+        // The adapters in the process start after the server and stop before it, so the events in progress finish (#832).
+        const requireFromProject = createRequire(join(options.cwd ?? process.cwd(), 'package.json'));
+        const chatAdapters = startChatAdapters({
+          entries: values.chat.adapters ?? [],
+          load: async (pkg) => ((await import(pathToFileURL(requireFromProject.resolve(pkg)).href)) as { default: never }).default,
+          lock: (name) => tryHoldAdvisoryLock(store.db, name),
+          secrets: store.secrets,
+          credential: async (name) => {
+            const { registration, credential } = await identity.localAdapterCredential(name);
+            return { credential, autoLinkByEmail: registration.autoLinkByEmail };
+          },
+          fetch: injectFetch(server.fastify),
+          clock: options.instanceLockClock ?? options.clock ?? systemClock,
+          out,
+        });
+        stoppers.push({ name: 'chat adapters', stop: () => chatAdapters.close() });
 
         modules = { store, logger, identity, access: accessModule, llm, runtime, chat, scheduler, browser, server };
         state = 'started';
