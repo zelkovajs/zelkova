@@ -155,7 +155,7 @@ describe('zelkova-browser login: the arguments', () => {
   });
 
   it('refuses a launch argument that turns off a part of the Chromium sandbox', async () => {
-    for (const arg of ['--no-sandbox', '--disable-setuid-sandbox', '-no-sandbox', '--disable-features=NetworkServiceSandbox']) {
+    for (const arg of ['--no-sandbox', '--disable-setuid-sandbox', '-no-sandbox', '--disable-features=NetworkServiceSandbox', '--single-process']) {
       const { text, streams: s } = streams();
       let launched = false;
       const exit = await main(['login', 'portal', '--url', 'https://z.test', '--channel', 'chrome', '--browser-arg', '--lang=de', '--browser-arg', arg], s, {

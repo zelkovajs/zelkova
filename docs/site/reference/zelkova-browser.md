@@ -17,7 +17,7 @@ zelkova-browser login <connection> --url <instance URL> [--identity-proxy]
 | `--identity-proxy` | Optional. Opens the instance URL first, for a sign-in to an identity proxy in front of the instance. The command then sends the cookies of that sign-in only to the instance URL |
 | `--channel` | Optional. Uses an installed browser in place of the Chromium of `playwright-core`, for example `chrome` for Google Chrome. The command gives the value to `playwright-core` |
 | `--executable-path` | Optional. Uses the browser program at this path. Do not use it together with `--channel` |
-| `--browser-arg` | Optional, and you can give it more than once. Adds one launch argument to the browser, for example `--browser-arg --lang=de`. The command refuses an argument that holds the text `sandbox` |
+| `--browser-arg` | Optional, and you can give it more than once. Adds one launch argument to the browser, for example `--browser-arg --lang=de`. The command refuses an argument that holds the text `sandbox` or `single-process` |
 | `--no-device-bound-sessions` | Optional. Turns off device-bound session credentials (DBSC) in the login browser. [Device-bound sessions](../guides/browser-adapter.md#device-bound-sessions) states when to use it |
 
 The command reads no configuration file and no environment variable. It asks for the
@@ -40,8 +40,8 @@ The command starts each browser with the Chromium sandbox. This applies also to
 `--channel` and `--executable-path`. The login browser can open any page, so the
 sandbox keeps a page away from the rest of your computer.
 
-- The command refuses a `--browser-arg` that holds the text `sandbox`, for example
-  `--no-sandbox` or `--disable-setuid-sandbox`. Such an argument can turn off a part
+- The command refuses a `--browser-arg` that holds the text `sandbox` or
+  `single-process`, for example `--no-sandbox` or `--single-process`. Such an argument can turn off a part
   of the sandbox. The command then exits with `2`.
 - If the browser cannot start with the sandbox, the command shows an error and exits
   with `1`. It does not start the browser without the sandbox.

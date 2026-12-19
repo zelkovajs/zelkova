@@ -96,10 +96,11 @@ const PLAYWRIGHT_ENABLED_FEATURES = ['CDPScreenshotNewSurface', 'SkipListAccount
 
 /**
  * A launch argument with this text can turn off a part of the Chromium sandbox, for
- * example `--no-sandbox` or `--disable-setuid-sandbox`. The login browser can open any
+ * example `--no-sandbox` or `--disable-setuid-sandbox`. `--single-process` runs each page
+ * in the browser process, which has no renderer sandbox. The login browser can open any
  * page, so the command refuses such an argument (#830).
  */
-const SANDBOX_ARG = /sandbox/i;
+const SANDBOX_ARG = /sandbox|single-process/i;
 
 /**
  * The texts of a launch failure of the Chromium sandbox. playwright-core 1.65 writes
