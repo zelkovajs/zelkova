@@ -238,7 +238,7 @@ export interface ApplyOptions extends PlanOptions {
 }
 
 /**
- * Steps 1 to 3 and 5 of `zelkova migrate`. The function holds the advisory lock on one
+ * The migrations part of `zelkova migrate`. The function holds the advisory lock on one
  * connection, checks the checksums, and applies each pending migration in its own
  * transaction. `afterApply` runs while the function holds the lock: `migrate` runs
  * the upgrade hooks there. `onLockWait` runs once if a different session holds the lock.

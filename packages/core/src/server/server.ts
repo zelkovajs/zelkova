@@ -103,7 +103,7 @@ export function createServer(options: ServerOptions): RunningServer {
   });
   const requestIdOf = (request: FastifyRequest): RequestId => request.id as RequestId;
 
-  // Step 1 of "Handling a web request": the request ID, the timer and the headers of each response.
+  // The first part of each request: the request ID, the timer and the headers of each response.
   fastify.addHook('onRequest', async (request, reply) => {
     started.set(request, clock.now().getTime());
     reply.header(REQUEST_ID_HEADER, request.id);

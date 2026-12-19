@@ -205,7 +205,10 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
     }
   };
 
-  /** `tools/call`: steps 2 to 4 of a tool call. The capability check of step 1 runs before it. */
+  /**
+   * `tools/call`: submits the run, waits a short time for its end, and returns the result or a
+   * task. The check of the client capabilities runs before it.
+   */
   const callTool = async (context: RequestContext, name: string, args: Record<string, unknown> | undefined): Promise<CallToolResult> => {
     const { caller, requestId } = context;
     return access.scope(async () => {

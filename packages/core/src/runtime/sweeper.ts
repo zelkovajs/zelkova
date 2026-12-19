@@ -219,7 +219,7 @@ export const MISSED_WAKE_AGE_MS = 30_000;
 export const MISSED_WAKE_BATCH = 100;
 
 /**
- * Sweeper task 3: sends the message of step 5 of "Answering a wait" again to each
+ * Sweeper task 3: sends the wake message of an answer again to each
  * waiting run that did not take its wait. The wait has no `delivered_at`, and either it
  * got its answer more than 30 seconds ago, or its `timeout_at` has passed.
  *

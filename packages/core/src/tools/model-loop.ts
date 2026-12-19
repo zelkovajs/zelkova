@@ -71,7 +71,7 @@ export function modelClient(options: ModelClientOptions): LlmClient {
   };
 
   return new LoopClient(async (name, request) => {
-    // Check 1: at the workflow level, with a name that is new in the run.
+    // The call runs at the workflow level, with a name that is new in the run.
     if (typeof name !== 'string' || name === '') throw new ZelkovaError('internal', 'A model call needs a name.');
     const current = hooks.current();
     if (current.step !== null) {
@@ -119,9 +119,9 @@ export function chatClient(llm: ModelTurns, caller: Caller): ChatClient {
 type ToolCallPart = Extract<ContentPart, { type: 'tool_call' }>;
 
 /**
- * The model call of a workflow or of a chat: check 2, the turns, the tool calls and the
- * structured output. `history` comes before the input. The provider runs checks 3, 4,
- * 5 and 7 before each turn.
+ * The model call of a workflow or of a chat: the check that the model is registered, the
+ * turns, the tool calls and the structured output. `history` comes before the input. The
+ * provider runs its checks before each turn.
  */
 async function generate(
   llm: ModelTurns,
@@ -133,7 +133,7 @@ async function generate(
   runTurn: RunTurn,
 ): Promise<GenerateResult<unknown>> {
   if (typeof request !== 'object' || request === null) throw new ZelkovaError('invalid_input', 'A model call needs a request.');
-  // Check 2, first part: the model is registered.
+  // The first part of the check of the model: the model is registered.
   const modelName = request.model ?? llm.defaults.model;
   const model = llm.modelOf(modelName);
   if (model === undefined) {

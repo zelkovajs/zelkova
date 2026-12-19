@@ -40,7 +40,7 @@ export interface NewWait {
 export type ReloginRule = (tx: Transaction<Database>) => Promise<AnswerRule | 'retry' | null>;
 
 /**
- * What step 2 of "Waits" reads. `expired` is an open wait whose `timeout_at` has passed.
+ * What the read of a wait gives. `expired` is an open wait whose `timeout_at` has passed.
  * For an open wait, `leftMs` is the time until `timeout_at`, or absent if the wait has
  * no timeout.
  */
@@ -48,18 +48,18 @@ export type WaitState =
   | { state: 'open'; leftMs?: number }
   | { state: 'expired' | 'answered' | 'timed_out' | 'cancelled' | 'missing' };
 
-/** The result of step 4 of "Waits": how the wait ended. */
+/** The result of the close of a wait: how the wait ended. */
 export type WaitEnd = 'answered' | 'timed_out' | 'cancelled';
 
 export interface WaitStore {
   /**
-   * Step 1 of "Waits": inserts the wait as `open` and moves the run from `running` to
+   * Opens a wait: inserts the wait as `open` and moves the run from `running` to
    * `waiting`. A second call for the same run and name keeps the first row.
    * @returns the ID of the wait row.
    */
   open(wait: NewWait): Promise<WaitId>;
   /**
-   * Step 1 of "Waits" for a re-login wait. In one transaction, it asks the rule and inserts
+   * Opens a re-login wait. In one transaction, it asks the rule and inserts
    * the wait with the rule and `humanOnly`. A replay finds the row of the first execution
    * and does not ask again.
    * @returns the ID of the wait row; 'retry' or null, from the rule, when no wait opens.
@@ -67,10 +67,10 @@ export interface WaitStore {
   openRelogin(wait: Omit<NewWait, 'answerableBy'>, rule: ReloginRule): Promise<WaitId | 'retry' | null>;
   /** The status of the wait, or `undefined` if the row does not exist. */
   status(waitId: WaitId): Promise<WaitStatus | undefined>;
-  /** Step 2 of "Waits": the state of the wait at the time of the clock. */
+  /** The state of the wait at the time of the clock. */
   read(waitId: WaitId): Promise<WaitState>;
   /**
-   * Step 4 of "Waits": closes the wait and sets `delivered_at`.
+   * Closes the wait and sets `delivered_at`.
    *
    * - An answered wait moves the run from `waiting` back to `running`.
    * - An open wait timed out. With a default answer, the wait becomes `answered` with the
