@@ -37,6 +37,7 @@ export async function applyMigrations(
     contributions: [
       ...moduleContributions({
         databaseUrl: access.databaseUrl,
+        linkProviders: config.values.identity.linkProviders ?? [],
         chatAdapters: config.values.chat.adapters ?? [],
         ...(upgrade !== undefined ? { upgrade, out } : {}),
       }),
