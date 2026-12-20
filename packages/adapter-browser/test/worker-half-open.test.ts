@@ -34,14 +34,11 @@ describe.skipIf(!hasChromium())('a half-open WebSocket to the worker (#870)', ()
   beforeAll(async () => {
     server = await chromium.launchServer({ headless: true });
     const target = new URL(server.wsEndpoint());
-    process.env['ZELKOVA_DEBUG_878'] = '1';
-    console.error('DEBUG 878 endpoint:', server.wsEndpoint());
     relay = createServer((client) => {
       sockets.add(client);
-      const upstream = connect(Number(target.port), target.hostname);
-      console.error('DEBUG 878 relay connection', sockets.size);
-      upstream.on('error', (error) => console.error('DEBUG 878 upstream error:', error));
-      upstream.on('close', () => console.error('DEBUG 878 upstream close'));
+      // `hostname` keeps the brackets of an IPv6 address, for example `[::1]` on a CI
+      // runner, and `connect` needs the address without them (#878).
+      const upstream = connect(Number(target.port), target.hostname.replace(/^\[(.*)\]$/, '$1'));
       client.on('data', (data: Buffer) => {
         if (!frozen.has(client)) upstream.write(data);
       });
@@ -72,8 +69,7 @@ describe.skipIf(!hasChromium())('a half-open WebSocket to the worker (#870)', ()
       loginUrl: 'https://portal.example/login',
     });
     try {
-      // The limit also covers each connect, and a connect on a busy runner can take more
-      // than 1 s (#875). So the limit is 5 s.
+      // The limit also covers each connect, so it allows for a busy runner (#875).
       const driver = adapter.bind(memoryPort(null), { url, secret: 'a'.repeat(64) }, { maxDownloadBytes: 1024, workerConnectTimeoutMs: 5_000 });
       const state = { cookies: [], origins: [] };
       expect(await driver.check(state)).toEqual(state);

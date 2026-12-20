@@ -204,8 +204,6 @@ async function connectWorker(worker: BrowserWorker, timeout: number): Promise<Br
   try {
     return await chromium.connect(worker.url, { headers: { Authorization: `Bearer ${worker.secret}` }, timeout });
   } catch (error) {
-    // TEMPORARY (#878): show the Playwright error in the CI log. Remove before the merge.
-    if (process.env['ZELKOVA_DEBUG_878'] === '1') console.error('DEBUG 878 connect error:', error);
     const status = /\b(401|428)\b/.exec(error instanceof Error ? error.message : '')?.[1];
     if (status !== undefined) {
       throw new ZelkovaError('source_unavailable', `The browser worker of browser.workerUrl refused the connection with the status ${status}.`, {
