@@ -1,7 +1,5 @@
 // `zelkova secrets export` and `zelkova secrets purge`: a move of the values of the table
 // `secrets` to a different store, from v0.8.0 or from the `database` store (#712).
-// SPECS.md, section "System store", parts "Upgrade from v0.8.0" and "A move to a
-// different store", state the steps.
 
 import { open } from 'node:fs/promises';
 

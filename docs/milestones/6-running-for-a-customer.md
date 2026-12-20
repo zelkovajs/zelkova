@@ -1,15 +1,15 @@
 # Milestone 6: running for a customer, by hand
 
 This checklist runs the milestone 6 scenario against real instances. The source of the
-scenario is `WHITEPAPER.md`, section Milestones, part "6. Running for a customer". Two
+scenario is `WHITEPAPER.md` (tag `v0.11.0`), section Milestones, part "6. Running for a customer". Two
 automated tests run the same scenario:
 
 - `examples/monthly-sales-report/test/customer-scenario.test.ts` runs it on the testing
   module, with a fake KMS and one instance.
 - `packages/core/test/instances-postgres.test.ts` runs two or three `zelkova start`
   processes on a local PostgreSQL server. It runs a `SIGKILL` during a run, a new
-  workflow version, `zelkova migrate` and a rolling restart. It also runs router tests 3,
-  4, 5, 32 and 45 of `SPECS.md`.
+  workflow version, `zelkova migrate` and a rolling restart. It also checks the queue, the
+  concurrency limit and the recovery of a run, also at a wait.
 
 A person does each step. Record the result as a comment on issue #618.
 [The comment on issue #618 about the run of 2026-12-11](https://github.com/zelkovajs/zelkova/issues/618#issuecomment-7614972490)
@@ -566,7 +566,7 @@ Add the grant again. Write down the time from the start of the run to the failur
 ## 16. Check the leave-out lists
 
 Read the part "Leave out" of each milestone 6 issue. Compare each list with the list of
-`WHITEPAPER.md` for milestone 6: "Everything in Limitations and future work".
+`WHITEPAPER.md` (tag `v0.11.0`) for milestone 6: "Everything in Limitations and future work".
 
 - [ ] Each item of each list is in that list, or it names a later milestone.
 - [ ] No step of this checklist uses AWS KMS, Vault, the S3 adapter or a cloud database.

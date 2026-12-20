@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-// A fake OpenID Connect provider for the link from Zelkova (flow 1). It answers as the
+// A fake OpenID Connect provider for the link from Zelkova, the link with the sign-in. It answers as the
 // Slack sign-in does: the ID token holds the user ID in `sub` and the team ID in
 // `https://slack.com/team_id`. A generic OpenID Connect provider ignores the team
 // claim. The same server also answers as Discord does, under `/oauth2/authorize`,

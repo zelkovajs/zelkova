@@ -1,5 +1,6 @@
 import { loadConfig, migrateApplication, migrationStatus, moduleContributions, storeAccess } from '@zelkovajs/core';
 import type { Configuration, RuntimeUpgrade, MigrationStatus, StoreAccess } from '@zelkovajs/core';
+import type { StoreContribution } from '@zelkovajs/core/internal';
 import { createIdentity } from '@zelkovajs/core/internal';
 import type { Account, AccountsTable, CreateOwnerInput } from '@zelkovajs/core/internal';
 import type { Kysely } from 'kysely';
@@ -27,20 +28,34 @@ export async function applyMigrations(
   config: Configuration,
   access: StoreAccess,
   upgrade?: RuntimeUpgrade,
+  app: { contributions?: readonly StoreContribution[]; baseline?: string } = {},
 ): Promise<ApplyResult> {
   const out = context.out ?? silent;
   return migrateApplication({
     config,
     access,
-    contributions: moduleContributions({ databaseUrl: access.databaseUrl, ...(upgrade !== undefined ? { upgrade, out } : {}) }),
+    contributions: [
+      ...moduleContributions({
+        databaseUrl: access.databaseUrl,
+        linkProviders: config.values.identity.linkProviders ?? [],
+        chatAdapters: config.values.chat.adapters ?? [],
+        ...(upgrade !== undefined ? { upgrade, out } : {}),
+      }),
+      ...(app.contributions ?? []),
+    ],
+    ...(app.baseline !== undefined ? { baseline: app.baseline } : {}),
     env: context.env,
     out: context.out ?? silent,
     onLockWait: () => context.print('A different zelkova migrate holds the lock zelkova.migrate. This command waits for it.'),
   });
 }
 
-export async function readMigrationStatus(config: Configuration, access: StoreAccess): Promise<MigrationStatus> {
-  return migrationStatus({ config, access, contributions: moduleContributions({ databaseUrl: access.databaseUrl }) });
+export async function readMigrationStatus(
+  config: Configuration,
+  access: StoreAccess,
+  app: readonly StoreContribution[] = [],
+): Promise<MigrationStatus> {
+  return migrationStatus({ config, access, contributions: [...moduleContributions({ databaseUrl: access.databaseUrl }), ...app] });
 }
 
 /**

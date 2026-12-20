@@ -4,8 +4,8 @@ import type { AccountId, SecretView } from '../contracts/index.js';
 
 import type { Database } from './database.js';
 
-// The interfaces in this file are copied from SPECS.md, section "System store",
-// part "2. Public interface". `StoreContribution.upgrade`, `RetentionTarget.idColumn` and
+// The interfaces in this file are the public interface of the system store.
+// `StoreContribution.upgrade`, `RetentionTarget.idColumn` and
 // the second argument of `RetentionTarget.beforeDelete` are the additions.
 
 export interface SystemStore {
@@ -77,8 +77,7 @@ export interface StoreContribution {
   secretReferences?: () => Record<string, string[]>; // secret name -> users, e.g. { 'connection.crm-db': ['adapter:crm-db'] }
   /**
    * The upgrade hook of the module. `zelkova migrate` calls it after it applies all
-   * migrations, while it holds the migrate lock. The spec names the hook but gives it
-   * no field, so this field is an addition.
+   * migrations, while it holds the migrate lock.
    */
   upgrade?: (store: SystemStore) => Promise<void>;
 }
@@ -88,14 +87,13 @@ export interface RetentionTarget {
   table: string;
   column: 'purge_after';
   /**
-   * The column that holds the ID of a row. The default is `id`. The spec names no
-   * such field, so this field is an addition.
+   * The column that holds the ID of a row. The default is `id`.
    */
   idColumn?: string;
   /**
    * Called with each batch's IDs before the batch is deleted. If it throws, the batch is kept.
-   * The spec gives the hook only the IDs. The second argument is an addition: a module
-   * contribution is a constant, so the hook gets the database from the job.
+   * A module contribution is a constant, so the hook gets the database from the job in
+   * the second argument.
    */
   beforeDelete?: (ids: string[], context: RetentionHookContext) => Promise<void>;
 }
@@ -128,6 +126,6 @@ export interface SqlMigration {
 export interface CodeMigration {
   id: string;                      // '<yyyymmddhhmm>_<module>_<what>', sorts in apply order
   version: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the spec types the transaction loosely, because each module has its own tables.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the transaction has a loose type, because each module has its own tables.
   up(tx: Transaction<any>): Promise<void>;
 }

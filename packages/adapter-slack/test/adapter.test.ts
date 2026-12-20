@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CredentialRefusedError } from '@zelkovajs/adapter-kit';
 import { fakeZelkova } from '@zelkovajs/adapter-kit/testing';
 import type { FakeZelkova } from '@zelkovajs/adapter-kit/testing';
 import { SlackAdapter } from '@zelkovajs/adapter-slack';
@@ -263,7 +264,7 @@ describe('the Slack adapter', () => {
     expect(sections[1]?.startsWith('&amp;')).toBe(true);
   });
 
-  it('acceptance 44 of Browser connections: sends a notice as one direct message to the Slack user, with a button that opens the link', async () => {
+  it('sends a notice as one direct message to the Slack user, with a button that opens the link', async () => {
     await setup();
     const url = 'https://zelkova.test/connections/portal/login';
     zelkova.push({ id: '1', kind: 'notice', account: 'acc_01', platformUser: 'U7', text: 'Log in to portal again.', url });
@@ -286,5 +287,24 @@ describe('the Slack adapter', () => {
     await setup();
     await adapter.stop();
     expect(socket.disconnected).toBe(true);
+  });
+
+  it('throws CredentialRefusedError from run when Slack refuses a token, and each other error as it is', async () => {
+    for (const [code, refused] of [['invalid_auth', true], ['ratelimited', false]] as const) {
+      zelkova = await fakeZelkova();
+      socket = new FakeSocket();
+      web = new FakeWeb();
+      web.auth.test = async () => {
+        throw Object.assign(new Error(`An API error occurred: ${code}`), { data: { error: code } });
+      };
+      adapter = new SlackAdapter({ url: zelkova.url, credential: zelkova.credential, clients: () => ({ socket, web }) });
+      const error: unknown = await adapter.run().catch((e: unknown) => e);
+      expect(error instanceof CredentialRefusedError).toBe(refused);
+      expect(socket.started).toBe(false);
+      done = Promise.resolve();
+      if (!refused) break;
+      await adapter.stop();
+      await zelkova.close();
+    }
   });
 });

@@ -104,7 +104,7 @@ describe('the application', () => {
     expect(ready.statusCode).toBe(200);
   });
 
-  it('system store acceptance 33: with ZELKOVA_SECRET_STORE unset and NODE_ENV=production, the instance starts with the database store', async () => {
+  it('with ZELKOVA_SECRET_STORE unset and NODE_ENV=production, the instance starts with the database store', async () => {
     const { dir } = await project(BASE_CONFIG);
     db = { ...db, masterKeyProvider: fakeKeyProvider() };
     await migrated(db, dir);
@@ -117,7 +117,7 @@ describe('the application', () => {
     expect((await store.health()).checks['secretStore']).toBe('ok');
   });
 
-  it('system store acceptance 23: with ZELKOVA_SECRET_STORE=env and NODE_ENV=production, the instance exits before it opens the store', async () => {
+  it('with ZELKOVA_SECRET_STORE=env and NODE_ENV=production, the instance exits before it opens the store', async () => {
     const { dir } = await project(BASE_CONFIG);
     const failure = await Zelkova.create(AppModule, {
       ...testOptions({ ...db, masterKeyProvider: fakeKeyProvider() }, dir, { NODE_ENV: 'production', ZELKOVA_SECRET_STORE: 'env' }),
@@ -131,7 +131,7 @@ describe('the application', () => {
     expect((await db.pg.query(`select to_regclass('schema_migrations') as t`)).rows).toEqual([{ t: null }]);
   });
 
-  it('system store acceptance 14 and 17: while the key service is down, a run completes, and /readyz answers 200', async () => {
+  it('while the key service is down, a run completes, and /readyz answers 200', async () => {
     const { dir } = await project(BASE_CONFIG);
     const provider = fakeKeyProvider();
     db = { ...db, masterKeyProvider: provider };
@@ -168,7 +168,7 @@ describe('the application', () => {
     expect(ready.statusCode).toBe(200);
   });
 
-  it('acceptance 1: a ZELKOVA__ variable wins over the file, and the configuration records the source', async () => {
+  it('a ZELKOVA__ variable wins over the file, and the configuration records the source', async () => {
     const { dir } = await project({ ...BASE_CONFIG, runtime: { maxRunning: 20 } });
     await migrated(db, dir);
     const engine: TestEngine = { memory: null, maxRunning: null };
@@ -183,7 +183,7 @@ describe('the application', () => {
     expect(app.config.source('logs.batchSize')).toEqual({ kind: 'default' });
   });
 
-  it('acceptance 2: a misspelt setting stops startup with the exit code 2 and names the key', async () => {
+  it('a misspelt setting stops startup with the exit code 2 and names the key', async () => {
     const { dir } = await project({ ...BASE_CONFIG, runtime: { maxRuning: 20 } });
     const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir)));
     expect(error.exitCode).toBe(2);
@@ -205,14 +205,14 @@ describe('the application', () => {
     expect(error.cause).toMatchObject({ code: 'invalid_input' });
   });
 
-  it('acceptance 2: a misspelt ZELKOVA__ variable also stops startup', async () => {
+  it('a misspelt ZELKOVA__ variable also stops startup', async () => {
     const { dir } = await project(BASE_CONFIG);
     const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir, { ZELKOVA__RUNTIME__MAX_RUNING: '5' })));
     expect(error.exitCode).toBe(2);
     expect(error.message).toContain('ZELKOVA__RUNTIME__MAX_RUNING');
   });
 
-  it('acceptance 4: a workflow that asks for a data context stops startup, and the error names the workflow', async () => {
+  it('a workflow that asks for a data context stops startup, and the error names the workflow', async () => {
     @Workflow({ name: 'nosy-report', description: 'Reads data directly.', input: z.object({}), version: 1, permissions: ['reports:run'] })
     class NosyReport {
       constructor(readonly crm: CrmContext) {}
@@ -238,7 +238,7 @@ describe('the application', () => {
     ]);
   });
 
-  it('acceptance 5: one application module connects to the host of each environment', async () => {
+  it('one application module connects to the host of each environment', async () => {
     const made = await newProject({
       'staging.config.ts': configFile({ ...BASE_CONFIG, app: { crm: { host: 'crm-staging.internal' } } }),
       'production.config.ts': configFile({ ...BASE_CONFIG, app: { crm: { host: 'crm-prod.internal' } } }),
@@ -253,14 +253,14 @@ describe('the application', () => {
     expect(opened).toEqual(['crm-staging.internal', 'crm-prod.internal']);
   });
 
-  it('acceptance 5: a setting that the configuration does not set stops startup and names the adapter', async () => {
+  it('a setting that the configuration does not set stops startup and names the adapter', async () => {
     const { dir } = await project({ server: BASE_CONFIG.server });
     const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir)));
     expect(error.exitCode).toBe(2);
     expect(error.problems).toContain('The adapter "crm-db" asks for setting(\'app.crm.host\'), which the configuration does not set.');
   });
 
-  it('acceptance 6: pending migrations stop startup at step 4, before any adapter opens', async () => {
+  it('pending migrations stop startup at step 4, before any adapter opens', async () => {
     const { dir } = await project(BASE_CONFIG);
     const app = await Zelkova.create(AppModule, testOptions(db, dir));
     const error = await startupError(app.start());
@@ -270,7 +270,25 @@ describe('the application', () => {
     expect(opened).toEqual([]);
   });
 
-  it('acceptance 10: a value under a key named password that is not a secret name stops startup with the exit code 2', async () => {
+  it('refuses to start while the system store lacks an application migration, and a bad ID stops step 2 (#800)', async () => {
+    const migration = { id: '209901010000_app_notes', sql: ['create table app_notes (id text primary key)'] };
+    @ZelkovaModule({ migrations: [migration] })
+    class MigratedModule {}
+    const { dir } = await project({ server: BASE_CONFIG.server });
+    await migrated(db, dir);
+    const app = await Zelkova.create(MigratedModule, testOptions(db, dir));
+    const error = await startupError(app.start());
+    expect(error.step).toBe(4);
+    expect(error.message).toContain('209901010000_app_notes');
+
+    @ZelkovaModule({ migrations: [{ id: 'notes', sql: ['select 1'] }] })
+    class BadModule {}
+    const bad = await startupError(Zelkova.create(BadModule, testOptions(db, dir)));
+    expect(bad.exitCode).toBe(2);
+    expect(bad.problems.join('\n')).toContain('The migration ID "notes"');
+  });
+
+  it('a value under a key named password that is not a secret name stops startup with the exit code 2', async () => {
     const { dir } = await project({ ...BASE_CONFIG, app: { crm: { host: 'crm-db.internal', password: 'Hunter2!' } } });
     const error = await startupError(Zelkova.create(AppModule, testOptions(db, dir)));
     expect(error.exitCode).toBe(2);

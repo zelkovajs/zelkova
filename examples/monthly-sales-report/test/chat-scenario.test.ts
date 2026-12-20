@@ -17,7 +17,7 @@ import type { Session } from './support/http.js';
 import { MemoryChat, link } from './support/memory-chat.js';
 import { ScriptedModel } from './support/scripted-model.js';
 
-// The milestone 4 scenario of WHITEPAPER.md, section Milestones: every night, and from
+// The scenario of `docs/milestones/4-every-night-and-from-slack.md`: every night, and from
 // Slack. The test starts the application module of the example on a local port with
 // `startTestInstance`. A chat service adapter of the adapter kit connects a chat platform in
 // memory, not Slack. Only the model and the database server are replaced: the model by a

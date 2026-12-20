@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller, RequestId } from '../../src/contracts/index.js';
-import { StartupError, Zelkova, ZelkovaModule } from '../../src/index.js';
+import { StartupError, Zelkova, ZelkovaModule, defineRoles } from '../../src/index.js';
 import type { StartedApplication } from '../../src/index.js';
 import { configureAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { BASE_CONFIG, configFile, migrated, newDatabase, newProject, testOptions } from '../support/app.js';
@@ -10,8 +10,8 @@ import type { Database, Project, TestEngine } from '../support/app.js';
 
 import { FakeBrowser, MARKER, OneConnection, TwoConnections, binds, calls, port, sessionWith } from './support.js';
 
-// The acceptance tests of SPECS.md, section "Browser connections", that need a whole
-// instance: 1, 7, 10 (the run), 12, and 28, 29, 34 and 36 of the re-login wait (#413).
+// The tests of browser connections that need a whole instance, with the re-login wait
+// (#413).
 // A fake browser adapter calls the port, as the adapter of #410 does.
 
 const ids = createIdGenerator(systemClock);
@@ -19,7 +19,7 @@ const ids = createIdGenerator(systemClock);
 let db: Database;
 let project: Project;
 // FakeBrowser is a browser adapter, so step 2 needs browser.workerUrl, and step 1 then needs the secret (#411).
-const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/', maxDownloadBytes: 2048 } };
+const CONFIG = { ...BASE_CONFIG, browser: { workerUrl: 'ws://browser-worker:3000/', maxDownloadBytes: 2048, workerIdleTimeout: '5m', workerConnectTimeout: '45s', workerMaxAge: '50m' } };
 const WORKER_ENV = { ZELKOVA_BROWSER_WORKER_SECRET: 'a'.repeat(64) };
 const apps: StartedApplication[] = [];
 
@@ -72,7 +72,7 @@ async function runVisit(app: StartedApplication, engine: TestEngine, caller: Cal
 }
 
 describe('the browser module in an instance', () => {
-  it('acceptance 1: the start adds a needs-login row for each connection, and declares connections:<name>', async () => {
+  it('the start adds a needs-login row for each connection, and declares connections:<name>', async () => {
     await started(TwoConnections);
     const { rows } = await db.pg.query<{ name: string; status: string; in_use: boolean; origins: string[] }>(
       'select name, status, in_use, origins from browser_connections order by name',
@@ -91,19 +91,75 @@ describe('the browser module in an instance', () => {
     expect((failure as StartupError).problems.join('\n')).toContain('No role grants "connections:portal"');
   });
 
-  it('binds each browser adapter at step 6, before its open, and gives its driver to the browser module (#410)', async () => {
+  it('binds each browser adapter at step 6, before its open, with its settings, and gives its driver to the browser module (#410, #806, #807)', async () => {
     binds.length = 0;
     const app = await started(TwoConnections);
     const modules = app.modules()!;
     expect(binds.map(({ connection, worker, settings, opened }) => ({ connection, worker, settings, opened })).sort((a, b) => a.connection.localeCompare(b.connection))).toEqual([
-      { connection: 'crm-web', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048 }, opened: false },
-      { connection: 'portal', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048 }, opened: false },
+      { connection: 'crm-web', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048, workerIdleTimeoutMs: 300_000, workerConnectTimeoutMs: 45_000, workerMaxAgeMs: 3_000_000 }, opened: false },
+      { connection: 'portal', worker: { url: CONFIG.browser.workerUrl, secret: WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET }, settings: { maxDownloadBytes: 2048, workerIdleTimeoutMs: 300_000, workerConnectTimeoutMs: 45_000, workerMaxAgeMs: 3_000_000 }, opened: false },
     ]);
-    for (const bind of binds) expect(bind.sessions).toBe(modules.browser.sessions);
+    // Each adapter gets a port for its own connection only (#824).
+    const signal = new AbortController().signal;
+    const own = binds.find((bind) => bind.connection === 'portal')!.sessions;
+    const before = await modules.browser.sessions.read('crm-web');
+    const refused = { code: 'internal', message: 'A browser adapter can use only its own connection.' };
+    await expect(own.lease('crm-web', signal)).rejects.toMatchObject(refused);
+    await expect(own.read('crm-web')).rejects.toMatchObject(refused);
+    await expect(own.write('crm-web', sessionWith('other', 'crm.example.test'), before.version)).rejects.toMatchObject(refused);
+    await expect(own.markExpired('crm-web', before.version)).rejects.toMatchObject(refused);
+    await expect(own.markActive('crm-web', before.version)).rejects.toMatchObject(refused);
+    expect(await modules.browser.sessions.read('crm-web')).toEqual(before);
+    expect(await own.read('portal')).toEqual(await modules.browser.sessions.read('portal'));
     expect(modules.browser.drivers.get('portal')).toBe(binds.find((bind) => bind.connection === 'portal')!.driver);
     // The adapter of `crm-web` has the name `crm`: the key is the connection name.
     expect(modules.browser.drivers.get('crm-web')).toBe(binds.find((bind) => bind.connection === 'crm-web')!.driver);
     expect(modules.browser.drivers.has('crm')).toBe(false);
+  });
+
+  it.each([
+    ['ws://browser-worker:3000/', true],
+    ['ws://10.0.0.5:3000/', true],
+    ['ws://127.0.0.1:3000/', false],
+    ['ws://127.1.2.3:3000/', false],
+    ['ws://localhost:3000/', false],
+    ['ws://worker.localhost:3000/', false],
+    ['ws://[::1]:3000/', false],
+    ['wss://browser-worker.example.com/', false],
+  ])('writes one warning at the start for a ws: URL of a host that is not a loopback host: %s (#821)', async (workerUrl, warns) => {
+    const other = await newProject({ 'zelkova.config.ts': configFile({ ...BASE_CONFIG, browser: { workerUrl } }) });
+    try {
+      const lines: Array<{ level: string; module: string; msg: string }> = [];
+      const options = { ...testOptions(db, other.dir, WORKER_ENV), out: (line: string) => lines.push(JSON.parse(line)) };
+      await Zelkova.create(OneConnection, options);
+      const warnings = lines.filter((line) => line.level === 'warn' && line.module === 'browser');
+      expect(warnings).toHaveLength(warns ? 1 : 0);
+      if (warns) expect(warnings[0]!.msg).toMatch(/browser\.workerUrl.*worker secret and each session.*clear text/);
+      // The secret is not in the output.
+      expect(lines.map((line) => JSON.stringify(line)).join('')).not.toContain(WORKER_ENV.ZELKOVA_BROWSER_WORKER_SECRET);
+    } finally {
+      await other.remove();
+    }
+  });
+
+  it('writes one warning at the start for each http: origin of a host that is not a loopback host (#823)', async () => {
+    const connection = (name: string, origins: string[]) => configureAdapter(FakeBrowser, { connection: name, origins, loginUrl: `${origins[0]}/login` });
+    @ZelkovaModule({
+      roles: defineRoles({ user: ['connections:intranet', 'connections:wiki', 'connections:local', 'connections:portal'] }),
+      adapters: {
+        intranet: connection('intranet', ['http://intranet.example', 'https://sso.example']),
+        wiki: connection('wiki', ['http://wiki.internal:8080']),
+        local: connection('local', ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']),
+        portal: connection('portal', ['https://portal.example']),
+      },
+    })
+    class HttpOrigins {}
+    const lines: Array<{ level: string; module: string; msg: string }> = [];
+    await Zelkova.create(HttpOrigins, { ...testOptions(db, project.dir, WORKER_ENV), out: (line: string) => lines.push(JSON.parse(line)) });
+    const warnings = lines.filter((line) => line.level === 'warn' && line.module === 'browser' && line.msg.includes('origin')).map((line) => line.msg);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toMatch(/browser connection "intranet".*origin "http:\/\/intranet\.example".*session cookies.*clear text/);
+    expect(warnings[1]).toMatch(/browser connection "wiki".*origin "http:\/\/wiki\.internal:8080"/);
   });
 
   it('refuses a bad connection at step 2 and lists each problem', async () => {
@@ -138,7 +194,7 @@ describe('the browser module in an instance', () => {
     }
   });
 
-  it('acceptance 7: a member without connections:portal gets permission_denied that names it, with no lease', async () => {
+  it('a member without connections:portal gets permission_denied that names it, with no lease', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const member = await person('member', 'visitor');
@@ -153,7 +209,7 @@ describe('the browser module in an instance', () => {
     expect(rows.map((row) => row.meta['missing'])).toContain('connections:portal');
   });
 
-  it('acceptance 10: a run that uses the session holds no marker in its result, its error or its log entries', async () => {
+  it('a run that uses the session holds no marker in its result, its error or its log entries', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const modules = app.modules()!;
@@ -173,7 +229,7 @@ describe('the browser module in an instance', () => {
     expect(JSON.stringify(view)).not.toContain(MARKER);
   });
 
-  it('acceptance 12: a connection that the code no longer declares keeps its row with inUse false', async () => {
+  it('a connection that the code no longer declares keeps its row with inUse false', async () => {
     const first = await started(TwoConnections);
     const admin = await person('admin');
     await first.modules()!.browser.connections.upload(admin, 'crm-web', sessionWith('keep', 'crm.example.test'));
@@ -191,7 +247,7 @@ describe('the browser module in an instance', () => {
     expect(list[0]?.session).not.toBeNull();
   });
 
-  it('acceptance 28 and 29: a run waits for the owner, and the login of the owner ends the wait', async () => {
+  it('a run waits for the owner, and the login of the owner ends the wait', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const modules = app.modules()!;
@@ -221,7 +277,7 @@ describe('the browser module in an instance', () => {
     expect(calls.leased).toBe(2);
   });
 
-  it('acceptance 34: an operation with onSourceFailure: partial waits for a login, and gives no partial result', async () => {
+  it('an operation with onSourceFailure: partial waits for a login, and gives no partial result', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const modules = app.modules()!;
@@ -236,7 +292,7 @@ describe('the browser module in an instance', () => {
     expect(done.result).toEqual({ value: { hasSession: true, version: 1 }, incomplete: false, unavailable: [] });
   });
 
-  it('acceptance 36: a connection with no owner gives the wait to the administrators, and a login of an administrator ends it', async () => {
+  it('a connection with no owner gives the wait to the administrators, and a login of an administrator ends it', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
     const modules = app.modules()!;

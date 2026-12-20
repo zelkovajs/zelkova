@@ -9,7 +9,7 @@ import { newIdentityHarness, send, stepClock, tokenOf } from './support/harness.
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { PASSWORD, attachAccess } from './support/oauth.js';
 
-// SPECS.md, section Identity: chat service adapter registrations, `Authenticator.adapter` and
+// Identity: chat service adapter registrations, `Authenticator.adapter` and
 // `Authenticator.adapterOnly`.
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -230,8 +230,26 @@ describe('Authenticator.adapterOnly', () => {
   });
 });
 
+describe('IdentityModule.localAdapterCredential', () => {
+  it('gives a credential in memory that replaces the last one, keeps the stored one, and stops at a revoke', async () => {
+    const h = await open();
+    const { id, credential } = await slack(h);
+    await expect(h.identity.localAdapterCredential('slack-unknown')).rejects.toMatchObject({ code: 'not_found' });
+    const first = await h.identity.localAdapterCredential('slack-main');
+    expect(first.registration).toMatchObject({ id, autoLinkByEmail: false });
+    await expect(h.identity.authenticate.adapterOnly(first.credential)).resolves.toMatchObject({ id });
+    const second = await h.identity.localAdapterCredential('slack-main');
+    await expect(h.identity.authenticate.adapterOnly(first.credential)).rejects.toMatchObject({ code: 'unauthenticated' });
+    await expect(h.identity.authenticate.adapterOnly(second.credential)).resolves.toMatchObject({ id });
+    await expect(h.identity.authenticate.adapterOnly(credential)).resolves.toMatchObject({ id });
+    await h.identity.admin.revokeAdapter(h.alice, id);
+    await expect(h.identity.authenticate.adapterOnly(second.credential)).rejects.toMatchObject({ code: 'unauthenticated' });
+    await expect(h.identity.localAdapterCredential('slack-main')).rejects.toMatchObject({ code: 'not_found' });
+  });
+});
+
 describe('the adapter credential', () => {
-  it('acceptance 17: appears in no table, log entry or later response after it is first returned', async () => {
+  it('appears in no table, log entry or later response after it is first returned', async () => {
     const h = await open();
     const { id, credential } = await slack(h);
     const rotated = await h.identity.admin.rotateAdapterCredential(h.alice, id);

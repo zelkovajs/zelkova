@@ -7,8 +7,8 @@ import { encodeBlob, runRetention } from '../../src/store/index.js';
 import { PUBLIC_URL, newChatHarness, say, script } from './support/harness.js';
 import type { ChatHarness } from './support/harness.js';
 
-// SPECS.md, section "Chat session manager": the relays, the outbox and the answer flow.
-// Acceptance tests 9, 10 and 11. The model is scripted.
+// The chat session manager: the relays, the outbox and the answer flow. The model is
+// scripted.
 
 const DAY_MS = 24 * 60 * 60_000;
 // PGlite and the application start in each test, which takes several seconds on a busy machine.
@@ -217,7 +217,7 @@ describe('the relays', () => {
 });
 
 describe('the answer flow', () => {
-  it('acceptance 9: a text answer shows the parsed value and asks for a yes; only the yes answers the run', async () => {
+  it('a text answer shows the parsed value and asks for a yes; only the yes answers the run', async () => {
     const h = await open();
     const { alice, thread, runId } = await startFromChat(h, 'send-report');
     const [question] = await next(h);
@@ -249,7 +249,7 @@ describe('the answer flow', () => {
     expect(result!.text).toContain('The report is not sent.');
   }, TIMEOUT_MS);
 
-  it('acceptance 10: an approver answers a humanOnly wait through the adapter, and the run records the approver', async () => {
+  it('an approver answers a humanOnly wait through the adapter, and the run records the approver', async () => {
     const h = await open();
     const { thread, runId } = await startFromChat(h, 'pay-invoice');
     const [question] = await next(h);
@@ -293,7 +293,7 @@ describe('the outbox endpoints', () => {
   const get = (h: ChatHarness, query: string, headers: Record<string, string>) =>
     h.modules.server.fastify.inject({ method: 'GET', url: `/v1/adapter/outbox${query}`, headers });
 
-  it('acceptance 11: an adapter that did not ack gets the same items again, and an ack removes them', async () => {
+  it('an adapter that did not ack gets the same items again, and an ack removes them', async () => {
     const h = await open();
     const { runId } = await startFromChat(h, 'send-report');
     await next(h);

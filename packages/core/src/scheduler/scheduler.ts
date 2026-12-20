@@ -31,8 +31,8 @@ import type { SchedulesTable } from './migrations.js';
 import { resolveSchedulerSettings } from './settings.js';
 import type { SchedulerSettingsInput } from './settings.js';
 
-// The scheduler of SPECS.md, section "Scheduled tasks". Decision 0004 chose the tick of
-// the spec over the scheduled workflows of DBOS.
+// The scheduler of the scheduled tasks. Decision 0004 chose the tick over the scheduled
+// workflows of DBOS.
 
 /**
  * The columns that a save writes from what the administrator sends. A tick writes the due
@@ -64,7 +64,7 @@ export const schedulerContribution: StoreContribution = {
 /** Every method needs zelkova:schedules in a session and writes an admin log entry. */
 export interface SchedulerAdmin {
   list(actor: Caller): Promise<Schedule[]>;
-  /** An addition to the spec: one schedule, for `GET /v1/admin/schedules/{id}`. */
+  /** One schedule, for `GET /v1/admin/schedules/{id}`. */
   get(actor: Caller, id: ScheduleId): Promise<Schedule>;
   create(actor: Caller, input: ScheduleInput): Promise<Schedule>;
   update(actor: Caller, id: ScheduleId, changes: Partial<ScheduleInput>): Promise<Schedule>;
@@ -72,8 +72,8 @@ export interface SchedulerAdmin {
   fireNow(actor: Caller, id: ScheduleId): Promise<Firing>;
   firings(actor: Caller, id: ScheduleId, cursor?: string): Promise<FiringPage>;
   /**
-   * An addition to the spec: each workflow that a schedule can name, with its input schema,
-   * for `GET /v1/admin/schedules/workflows`. The list does not depend on the permissions of
+   * Each workflow that a schedule can name, with its input schema, for
+   * `GET /v1/admin/schedules/workflows`. The list does not depend on the permissions of
    * the actor. It writes no log entry, as `list` does not.
    */
   workflows(actor: Caller): Promise<StartableWorkflow[]>;
@@ -184,7 +184,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
   const requireAdmin = (actor: Caller, attempt: string): Promise<void> =>
     access.scope(() => access.require(actor, [SCHEDULES_PERMISSION], { attempt }));
 
-  // SPECS.md, section System store, part "A lost master key": a lost input does not fail the view.
+  // A lost master key: a lost input does not fail the view.
   const toSchedule = async (row: ScheduleRow): Promise<Schedule> => {
     const input = await unlessLost(store.crypto.decrypt(row.input_enc, encContext(row.id)));
     const schedule: Schedule = {
@@ -263,7 +263,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
   };
 
   /**
-   * The checks on save of SPECS.md: the workflow exists, the input passes its schema, the
+   * The checks on save: the workflow exists, the input passes its schema, the
    * cron expression and the time zone parse, and `runAs` is an active account that may
    * start the workflow now.
    * @throws {ZelkovaError} `invalid_input`, or `permission_denied` that names the account.
@@ -292,7 +292,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     }
   };
 
-  /** The schedule input with each default of the spec. */
+  /** The schedule input with each default. */
   const withDefaults = (input: ScheduleInput): Required<ScheduleInput> => ({
     ...input,
     missed: input.missed ?? 'skip',
@@ -414,12 +414,13 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
   };
 
   /**
-   * Steps 1 to 3 and 5 of the tick for one claimed schedule, inside the claim
-   * transaction. Returns the due times to fire. Their firing rows exist when the
-   * transaction commits, so the router call (step 4) runs after the commit.
+   * The tick for one claimed schedule, inside the claim transaction: the due times, the
+   * missed due times, the overlap policy and the next due time. Returns the due times to
+   * fire. Their firing rows exist when the transaction commits, so the router call runs
+   * after the commit.
    */
   const plan = async (tx: Transaction, row: ScheduleRow, now: Date): Promise<DueFiring[]> => {
-    // Step 1: the due times from next_due_at up to now.
+    // The due times from next_due_at up to now.
     const dues: Date[] = [];
     let next = row.next_due_at;
     while (next !== null && next <= now && dues.length < MAX_DUE_TIMES) {
@@ -431,13 +432,13 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     const missed = dues.filter((due) => due.getTime() < graceStart);
     const fresh = dues.filter((due) => due.getTime() >= graceStart);
 
-    // Step 2: missed due times. A catch-up schedule keeps the newest ones. If more missed
+    // Missed due times. A catch-up schedule keeps the newest ones. If more missed
     // due times follow this batch, the newest ones are in a later batch, so this batch keeps none.
     const moreMissed = next !== null && next.getTime() < graceStart;
     const kept = row.missed === 'catch-up' && !moreMissed ? missed.slice(Math.max(0, missed.length - settings.maxCatchUp)) : [];
     const skippedMissed = missed.slice(0, missed.length - kept.length);
 
-    // Step 3: the overlap policy. A due time that waits for the previous run is never missed.
+    // The overlap policy. A due time that waits for the previous run is never missed.
     const candidates = [...(row.queued_due_at !== null ? [row.queued_due_at] : []), ...kept, ...fresh];
     let toFire: Date[] = [];
     let skippedOverlap: Date[] = [];
@@ -471,7 +472,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       }
     }
 
-    // Step 5: the next due time. A one-off schedule disables itself after its due time.
+    // The next due time. A one-off schedule disables itself after its due time.
     const done = row.cron === null && next === null && queued === null;
     await tx
       .updateTable('schedules')
@@ -504,7 +505,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
     }
   };
 
-  /** One tick of SPECS.md. Each instance runs it every `scheduler.tick`. */
+  /** One tick of the scheduler. Each instance runs it every `scheduler.tick`. */
   const tickOnce = async (): Promise<void> => {
     await retryPending();
     const now = clock.now();

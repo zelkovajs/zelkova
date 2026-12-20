@@ -26,7 +26,7 @@ export function localTimeValue(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** The form values of a schedule, or the defaults of SPECS.md for a new schedule. */
+/** The form values of a schedule, or the defaults for a new schedule. */
 export function draftOf(schedule?: Schedule): ScheduleDraft {
   if (schedule === undefined) {
     return { name: '', workflow: '', repeat: true, cron: '', timezone: 'UTC', at: '', runAs: '', missed: 'skip', overlap: 'skip', enabled: true };

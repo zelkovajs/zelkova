@@ -126,7 +126,7 @@ describe('run retention', () => {
 });
 
 describe('run retention on DBOS', () => {
-  it('acceptance 34: the retention job deletes an expired run, and its DBOS workflow and saved steps go too', async () => {
+  it('the retention job deletes an expired run, and its DBOS workflow and saved steps go too', async () => {
     const dbos = new FakeDbos();
     const h = await start({ executor: dbosExecutor({ instanceId: 'host-1', databaseUrl: 'postgres://db/zelkova', dbos }) });
     const contribution = dbosRuntimeContribution({ databaseUrl: 'postgres://db/zelkova', dbos });

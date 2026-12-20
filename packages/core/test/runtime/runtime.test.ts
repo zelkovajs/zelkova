@@ -45,7 +45,7 @@ async function count(h: Harness, table: string): Promise<number> {
 }
 
 describe('router.submit', () => {
-  it('acceptance 1: refuses a caller without reports:run, and records no run', async () => {
+  it('refuses a caller without reports:run, and records no run', async () => {
     const h = await start();
     const bob = sessionCaller(h.bob);
 
@@ -161,7 +161,7 @@ describe('router.submit', () => {
     }
   });
 
-  it('acceptance 2: a repeated key k1 returns the same run with created false; different input fails with conflict', async () => {
+  it('a repeated key k1 returns the same run with created false; different input fails with conflict', async () => {
     const h = await start();
     const alice = sessionCaller(h.alice);
     const submit = (input: unknown) =>
@@ -181,7 +181,7 @@ describe('router.submit', () => {
     expect(await count(h, 'runs')).toBe(1);
   });
 
-  it('acceptance 6 of the core contracts: the same account sends key k again, then with different input', async () => {
+  it('the same account sends key k again, then with different input', async () => {
     const h = await start();
     const caller = sessionCaller(h.alice);
     const first = await scoped(h, () =>
@@ -235,7 +235,7 @@ describe('router.submit', () => {
     const alice = sessionCaller(h.alice);
     const req = () => request(alice, 'monthly-sales-report', { month: '2026-10' }, { idempotencyKey: 'k3' });
     await scoped(h, () => h.runtime.router.submit(req()));
-    // Check 4 comes before check 5, so each repeat takes the second place. It then gives the place back.
+    // The check of the start rate comes before the check of the key, so each repeat takes the second place. It then gives the place back.
     for (let repeat = 0; repeat < 3; repeat += 1) {
       expect((await scoped(h, () => h.runtime.router.submit(req()))).created).toBe(false);
     }
@@ -287,7 +287,7 @@ describe('router.startable', () => {
 });
 
 describe('runs.get', () => {
-  it('acceptance 19: gives not_found to Bob, who has no wait to answer and is not an administrator', async () => {
+  it('gives not_found to Bob, who has no wait to answer and is not an administrator', async () => {
     const h = await start();
     const { run } = await scoped(h, () =>
       h.runtime.router.submit(request(sessionCaller(h.alice), 'monthly-sales-report', { month: '2026-10' })),
@@ -454,7 +454,7 @@ describe('runs.list', () => {
 });
 
 describe('runs.settle and runs.onChange', () => {
-  it('acceptance 22: resolves in about 2 seconds with the result, for a run that finishes in 2 seconds', async () => {
+  it('resolves in about 2 seconds with the result, for a run that finishes in 2 seconds', async () => {
     // The in-memory engine executes the run. Its one step takes 2 seconds.
     const h = await start({ memory: {}, workflows: [QuickCall] });
     const alice = sessionCaller(h.alice);
@@ -480,7 +480,7 @@ describe('runs.settle and runs.onChange', () => {
     expect(error.code).toBe('not_found');
   });
 
-  it('acceptance 38 and 39: with a known status, resolves when a queued run starts, and at once if the status already differs', async () => {
+  it('with a known status, resolves when a queued run starts, and at once if the status already differs', async () => {
     const h = await start();
     const alice = sessionCaller(h.alice);
     const { run } = await scoped(h, () => h.runtime.router.submit(request(alice, 'monthly-sales-report', { month: '2026-10' })));

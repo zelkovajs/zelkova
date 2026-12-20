@@ -17,8 +17,7 @@ import { z } from 'zod';
 import { useWorker, workerProxy } from '../src/worker.js';
 import { freePort, hasChromium } from './support/worker.js';
 
-// The test helpers of `@zelkovajs/adapter-browser/testing` (#418), and acceptance test
-// 54 of SPECS.md, section "Browser connections". The guide
+// The test helpers of `@zelkovajs/adapter-browser/testing` (#418). The guide
 // docs/site/guides/testing.md imports the regions of this file.
 
 /** The origin of the fake site. The test sets it after the site starts. */
@@ -220,7 +219,7 @@ describe('a workflow test with fakeContext', () => {
   });
 });
 
-describe.skipIf(!hasChromium())('acceptance 54: the fake site, the test worker and a test instance', () => {
+describe.skipIf(!hasChromium())('the fake site, the test worker and a test instance', () => {
   const email = 'ada@example.com';
   const password = 'correct horse battery';
   let before: Set<number>;

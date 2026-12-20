@@ -11,8 +11,7 @@ import { FakeDbos } from './support/fake-dbos.js';
 import { newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
-// The upgrade hook of SPECS.md, section "Router and runs", part "4. Behavior"
-// (Upgrades), and its acceptance test 16, on one instance with the in-memory engine.
+// The upgrade hook, on one instance with the in-memory engine.
 
 type Script = (input: { marker?: string }, ctx: WorkflowContext) => Promise<unknown>;
 let script: Script = async () => null;
@@ -112,7 +111,7 @@ const waitThenFinish: Script = async (_input, ctx) => {
 };
 
 describe('the upgrade hook of the runtime', () => {
-  it('acceptance 16: cancels the unfinished runs of version 1 with the reason upgrade, and keeps the runs of a kept version', async () => {
+  it('cancels the unfinished runs of version 1 with the reason upgrade, and keeps the runs of a kept version', async () => {
     const h = await start();
     script = waitThenFinish;
     const old = await submit(h, 'changed');

@@ -11,8 +11,7 @@ export const EXIT_CODES: Readonly<Record<ExitCode, string>> = {
 };
 
 /**
- * The error that stops startup. `step` is the startup step of SPECS.md, section
- * "Application, configuration, and command line", part "4. Behavior". Steps 1 to 3
+ * The error that stops startup. `step` is the startup step of the application. Steps 1 to 3
  * give the exit code 2. Each later step gives the exit code 1.
  */
 export class StartupError extends Error {

@@ -2,7 +2,7 @@
 
 This checklist runs the milestone 7 scenario against a real instance, a real
 PostgreSQL server, a real browser worker and a real Slack workspace. The source of the
-scenario is `WHITEPAPER.md`, section Milestones, part "7. Websites without an API". The
+scenario is `WHITEPAPER.md` (tag `v0.11.0`), section Milestones, part "7. Websites without an API". The
 automated form of the same scenario is
 `examples/monthly-sales-report/test/browser-scenario.test.ts`. That test uses a chat
 platform in memory, not Slack.
@@ -79,6 +79,7 @@ Run these commands in a new terminal, at the root of the repository:
     export ZELKOVA_BROWSER_WORKER_SECRET=$(openssl rand -hex 32)
     echo $ZELKOVA_BROWSER_WORKER_SECRET
     docker run --rm --init --network host --shm-size 1g --name zelkova-m7-worker \
+      --security-opt seccomp=packages/adapter-browser/worker/seccomp.json \
       -e ZELKOVA_BROWSER_WORKER_SECRET -e ZELKOVA_WORKER_HOST=127.0.0.1 zelkova-browser-worker
 
 Copy the secret that `echo` prints. The terminal of the instance needs the same value.
@@ -270,7 +271,7 @@ automated test gives Bob such a test role. Its `access.denied` entry then names 
 ## 12. Check the leave-out lists
 
 Read the part "Leave out" of each milestone 7 issue. Compare each list with the list of
-`WHITEPAPER.md` for milestone 7.
+`WHITEPAPER.md` (tag `v0.11.0`) for milestone 7.
 
 - [ ] Each item of each list is in the whitepaper list, or it names a later milestone
       that the whitepaper names.

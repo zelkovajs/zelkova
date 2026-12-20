@@ -12,9 +12,9 @@ import { suspendedError } from './engine/better-auth.js';
 import { normalizeEmail } from './accounts.js';
 import { insertLink } from './links.js';
 import { hashToken, newToken } from './tokens.js';
-import type { AdapterRegistration, Authenticator, IdentityAdmin } from './types.js';
+import type { AdapterRegistration, Authenticator, IdentityAdmin, IdentityModule } from './types.js';
 
-// SPECS.md, section Identity: chat service adapter registrations, `Authenticator.adapter` and
+// Identity: chat service adapter registrations, `Authenticator.adapter` and
 // `Authenticator.adapterOnly`.
 
 // The core contracts own the permission, because the console reads it.
@@ -60,15 +60,22 @@ function notFound(id: unknown): ZelkovaError {
   return new ZelkovaError('not_found', 'The adapter registration does not exist.', { adapterId: id });
 }
 
-/** `Authenticator.adapter` and `Authenticator.adapterOnly`. */
-export function createAdapterAuth(deps: IdentityDeps): Pick<Authenticator, 'adapter' | 'adapterOnly'> {
+/**
+ * `Authenticator.adapter`, `Authenticator.adapterOnly` and `IdentityModule.localAdapterCredential`.
+ * The credentials of the local adapters are in memory only: the hash of each one, with its registration ID.
+ */
+export function createAdapterAuth(deps: IdentityDeps): Pick<Authenticator, 'adapter' | 'adapterOnly'> & Pick<IdentityModule, 'localAdapterCredential'> {
+  const local = new Map<string, string>();
+
   /** The active registration of the credential. Each call reads it, so a rotation or a revoke applies at once. */
   const registrationOf = async (credential: string): Promise<Selectable<AdapterRegistrationsTable>> => {
     if (typeof credential !== 'string' || !credential.startsWith(ADAPTER_CREDENTIAL_PREFIX)) throw badCredential();
+    const hash = hashToken(credential);
+    const id = local.get(hash.toString('hex'));
     const row = await deps.store.db
       .selectFrom('adapter_registrations')
       .selectAll()
-      .where('credential_hash', '=', hashToken(credential))
+      .where(id === undefined ? 'credential_hash' : 'id', '=', id ?? hash)
       .where('status', '=', 'active')
       .executeTakeFirst();
     if (row === undefined) throw badCredential();
@@ -89,7 +96,7 @@ export function createAdapterAuth(deps: IdentityDeps): Pick<Authenticator, 'adap
   };
 
   /**
-   * Flow 3 of "Linking a channel account": the automatic link by email. The account
+   * The link by email of a channel account: the automatic link. The account
    * email is unique, so at most one active person account matches.
    */
   const linkByEmail = async (
@@ -169,6 +176,20 @@ export function createAdapterAuth(deps: IdentityDeps): Pick<Authenticator, 'adap
       const registration = await registrationOf(credential);
       await used(registration.id);
       return toRegistration(registration);
+    },
+
+    async localAdapterCredential(name) {
+      const row = await deps.store.db
+        .selectFrom('adapter_registrations')
+        .selectAll()
+        .where('name', '=', name)
+        .where('status', '=', 'active')
+        .executeTakeFirst();
+      if (row === undefined) throw new ZelkovaError('not_found', 'No active adapter registration has this name.', { name });
+      const credential = newCredential();
+      for (const [hash, id] of local) if (id === row.id) local.delete(hash);
+      local.set(hashToken(credential).toString('hex'), row.id);
+      return { registration: toRegistration(row), credential };
     },
   };
 }

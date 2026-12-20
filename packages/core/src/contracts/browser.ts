@@ -2,9 +2,9 @@ import type { BrowserStatus } from '@zelkovajs/adapter-kit/contracts';
 
 import type { AccountId, Timestamp } from './ids.js';
 
-// The types of SPECS.md, section "Browser connections", part "2. Public interface", that
-// the console reads, so the core contracts hold them. `BrowserConnectionList` and
-// `IssuedUploadCode` are the bodies of `/v1/browser-connections`.
+// The types of browser connections that the console reads, so the core contracts hold
+// them. `BrowserConnectionList` and `IssuedUploadCode` are the bodies of
+// `/v1/browser-connections`.
 
 export type { BrowserStatus };
 

@@ -254,6 +254,7 @@ function AdminForms({
               ))}
             </NativeSelect>
           )}
+          <p className="text-sm text-muted-foreground">{t('connections.ownerHelp')}</p>
           <div>
             <Button type="submit" disabled={pending}>
               {t('connections.saveOwner')}

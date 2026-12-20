@@ -34,7 +34,7 @@ export const TEST_CLIENT_DOCUMENT: ClientMetadataDocument = {
 };
 
 /**
- * The in-process fetch transport of SPECS.md, section Testing module. It answers a
+ * The in-process fetch transport of the testing module. It answers a
  * client ID on a host under `.test` from `documents`, and 404 for an unknown one on
  * such a host. It refuses each other host, so a test never reads the network.
  * @throws {ZelkovaError} `invalid_input` if a document has a client ID that is not an HTTPS URL on a `.test` host.

@@ -44,7 +44,7 @@ declare module '../store/index.js' {
 }
 
 /**
- * The migrations of the logger. The Application spec orders the modules as system
+ * The migrations of the logger. The application orders the modules as system
  * store, logger, identity and runtime, so each ID sorts after each store migration.
  */
 export const loggerMigrations: Migration[] = [

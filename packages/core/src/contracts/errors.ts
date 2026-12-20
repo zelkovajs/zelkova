@@ -39,7 +39,7 @@ export const ERROR_RULES: { readonly [C in ErrorCode]: Readonly<ErrorRule> } = {
   internal: { retry: 'never', httpStatus: 500 },
 };
 
-/** Each error code, in the order of the table in the spec. */
+/** Each error code, in the order of `ERROR_RULES`. */
 export const ERROR_CODES = Object.keys(ERROR_RULES) as readonly ErrorCode[];
 
 /** Returns true if the value is a known error code. */

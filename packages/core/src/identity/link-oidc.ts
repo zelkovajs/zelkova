@@ -2,8 +2,8 @@ import { ZelkovaError } from '../contracts/index.js';
 
 import type { LinkProviderSetting } from './settings.js';
 
-// The OpenID Connect client of the link from Zelkova: SPECS.md, section Identity,
-// part 4, "Linking a channel account", flow 1. It uses the authorization code flow
+// The OpenID Connect client of the link from Zelkova: the link with the sign-in of a
+// channel account. It uses the authorization code flow
 // with a client secret. Discord is not an OpenID Connect provider, so it uses the
 // OAuth 2.0 part of the same flow and reads the user from the Discord API.
 

@@ -2,9 +2,9 @@ import type { z } from 'zod';
 
 import type { Permission } from '../contracts/index.js';
 
-// The types in this file are copied from SPECS.md, section "LLM provider", part
-// "2. Public interface". `LlmProvider` itself is in `provider.ts`. The types of a model
-// adapter are in `@zelkovajs/adapter-kit/contracts`.
+// The types in this file are the public interface of the LLM provider. `LlmProvider`
+// itself is in `provider.ts`. The types of a model adapter are in
+// `@zelkovajs/adapter-kit/contracts`.
 
 export interface GenerateRequest<S extends z.ZodTypeAny | undefined = undefined> {
   model?: string;                     // a registered name; default llm.defaultModel

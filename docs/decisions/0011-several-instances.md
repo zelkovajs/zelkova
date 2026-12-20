@@ -8,7 +8,7 @@
 ## Question
 
 Milestone 6 runs Zelkova for a customer, with more than one instance on one PostgreSQL
-server. SPECS.md, section "Router and runs", part 4, states the rules for a crash, a
+server. The specification, section "Router and runs", part 4, states the rules for a crash, a
 shutdown and a rolling upgrade. No test ran those rules with two real instances. A
 survey of the code found five open points:
 
@@ -26,7 +26,7 @@ survey of the code found five open points:
 
 | Step | Result |
 | --- | --- |
-| 1. `SIGKILL` during a step | **Works as SPECS states.** The other instance recovers the run after `runtime.instanceTimeout`. The step that the kill stopped runs again from its start. With the defaults, the run ended 66.2 s after the kill. |
+| 1. `SIGKILL` during a step | **Works as the specification states.** The other instance recovers the run after `runtime.instanceTimeout`. The step that the kill stopped runs again from its start. With the defaults, the run ended 66.2 s after the kill. |
 | 2. `SIGTERM` while a run waits | **Defect #645.** The shutdown took 30.1 s, the full `runtime.shutdownGrace`. With no run, it took 0.1 s. Two more defects came out of this step: #647 and #648. |
 | 3. A rolling upgrade | **The upgrade hook works. Sweeper task 4 is missing (#613).** `zelkova migrate` cancels the version 1 runs. A version 1 run that an old instance admits after the migrate stays `waiting` without an end. |
 | 4. A recovery of an unknown version | **The run stays without an end (#613).** DBOS puts the run back in its queue `trial-wait@1`, and no live instance reads that queue. Only an instance with the old code can take it. |
@@ -34,7 +34,7 @@ survey of the code found five open points:
 
 Four fix issues come from the trial: #645, #646, #647 and #648. Each one is in
 milestone 6, and #612 blocks each one. Sweeper task 4 (#613) fixes the result of
-steps 3 and 4. The part "Gaps in SPECS.md" lists the rules that #612 must add.
+steps 3 and 4. The part "Gaps in the specification" lists the rules that #612 must add.
 
 ## Versions
 
@@ -75,7 +75,7 @@ defaults: 10s, 60s and 10s. Each step keeps the default `runtime.shutdownGrace` 
 ## Evidence
 
 `node trial.mjs` ran on 2026-12-10 on one Linux computer with 12 CPU threads. Other
-work ran on the same computer, so each time is a sample. `GAP` marks a rule of SPECS
+work ran on the same computer, so each time is a sample. `GAP` marks a rule of the specification
 that the trial found broken, with the issue that fixes it. Each PASS line below has
 no JSON detail. The record also leaves out each empty `cancelReason` and `errorCode`.
 `...` marks a cut line. The script printed these lines:
@@ -186,7 +186,7 @@ exit code 0.
 **2b. A run at a wait.** `SIGTERM` to the instance of the run took 30.1 s to the exit.
 DBOS printed `Shutting down while 1 workflows are still running: <run id>`.
 `DBOS.shutdown` waits for each workflow of the process to complete. A workflow in
-`DBOS.recv` does not complete, so the drain takes the full grace. SPECS asks for a
+`DBOS.recv` does not complete, so the drain takes the full grace. The specification asks for a
 drain "until runs reach a step boundary or a wait". Issue #645 fixes the code.
 
 After the exit, the instance had `stopped_at`. The other instance then had the run at
@@ -263,7 +263,7 @@ Instances A and B ran version 1 of `trial-wait`. Two runs waited.
    instance ID.
 3. The old B admitted a run at version 1, and B ran it to its wait. The new A admitted
    a run at version 2. Only A read the queue `trial-wait@2`.
-4. After five sweeps of the new A, the version 1 run was still `waiting`. SPECS states
+4. After five sweeps of the new A, the version 1 run was still `waiting`. The specification states
    that the sweeper of the first new instance cancels it. Sweeper task 4 does that,
    and #613 adds it.
 5. `SIGTERM` to B took 30.1 s, because of the run at its wait (#645). B then started
@@ -321,7 +321,7 @@ run:
 - PostgreSQL cannot see this cycle, because one part of it is in the first process.
   Only `store.statementTimeout` (30s) ended it.
 
-`schema_migrations` held each migration once, and DBOS had its 14 tables. SPECS states that "a
+`schema_migrations` held each migration once, and DBOS had its 14 tables. The specification states that "a
 second `migrate` waits for it". Issue #646 fixes the wait: a loop of
 `pg_try_advisory_lock` keeps no transaction open.
 
@@ -330,9 +330,9 @@ Two commands with the version 2 code started at the same time. Both ended with e
 code 0 in about 3 s. The commands cancelled each run with the reason `upgrade`. The
 log had one `run.state` entry to `cancelled` for each run.
 
-## Gaps in SPECS.md
+## Gaps in the specification
 
-#612 adds these rules to SPECS.md, items 7 and 8 of that issue:
+#612 adds these rules to the specification, items 7 and 8 of that issue:
 
 1. **The drain.** State what the shutdown waits for: a run at a wait or a sleep ends
    the drain for that run. State if a run continues past a step boundary during the

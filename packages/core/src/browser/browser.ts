@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { ADAPTERS_PERMISSION, ZelkovaError, createIdGenerator, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, IdGenerator, OutputLine, Permission } from '../contracts/index.js';
+import { isLoopbackHost } from '../browser-worker.js';
 import { currentOperationCaller } from '../access/index.js';
 import type { AccessManagement, AnswerRule, DeclaredPermissions } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
@@ -36,7 +37,7 @@ import { resolveBrowserSettings } from './settings.js';
 import type { BrowserSettingsInput } from './settings.js';
 import type { BrowserConnection, BrowserConnections, BrowserModule } from './types.js';
 
-// The browser module of SPECS.md, section "Browser connections". This file holds the
+// The browser module. This file holds the
 // connection records, the sessions, the port of the browser adapters, the upload codes
 // and the check of an upload, the rule of the re-login wait, the re-login notice, the
 // session check on a schedule and the login view (#417).
@@ -138,6 +139,22 @@ function originOf(value: unknown): string | null {
   const plain = url.pathname === '/' && url.search === '' && url.hash === '' && url.username === '' && url.password === '';
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !plain || !/^https?:\/\/[^/?#]+\/?$/.test(value)) return null;
   return url.origin;
+}
+
+/**
+ * An `http:` origin sends the session cookies from the browser worker to the site in
+ * clear text. A loopback host keeps them on one computer.
+ * @returns one warning of the startup for each connection and each such origin.
+ */
+export function browserOriginWarnings(declarations: readonly BrowserDeclaration[]): string[] {
+  return declarations.flatMap(({ name, origins }) =>
+    origins
+      .filter((origin) => origin.startsWith('http:') && !isLoopbackHost(new URL(origin).hostname))
+      .map(
+        (origin) =>
+          `The browser connection "${name}" has the origin "${origin}", an http: origin, so the session cookies go from the browser worker to the site in clear text. This is safe only on a private network that no other host or tenant shares. If the site has TLS, use its https: origin.`,
+      ),
+  );
 }
 
 /** `connections:<name>` for each browser connection, for `DeclaredPermissions`. */
@@ -449,8 +466,18 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
    * connection. After the commit, the runtime wakes their runs.
    */
   const saveFromPerson = async (name: string, state: StorageState, actor: AccountId, via: 'cli' | 'login-view' | 'test'): Promise<ConnectionRow> => {
+    // Access management reads outside the transaction, so this read comes before it.
+    const admin = via !== 'test' && (await holdsAdapters({ accountId: actor, accountKind: 'person', via: { kind: 'session' } }));
     const saved = await store.transaction(async (tx) => {
       const row = await rowOf(name, tx);
+      // The right can go between the start of a login and its save, for example at a change
+      // of the owner during an open login view. The lock on the row makes the owner check exact (#817).
+      if (via !== 'test' && row.owner_id !== actor && !admin) {
+        throw new ZelkovaError('permission_denied', 'Only the owner of the browser connection or an administrator can save its session.', {
+          connection: name,
+          reason: 'not_owner',
+        });
+      }
       const filtered = filterStorageState(state, row.origins);
       const now = clock.now();
       await tx
@@ -462,6 +489,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           expired_at: null,
           session_updated_at: now,
           session_updated_by: actor,
+          session_login_by: actor,
+          session_login_version: sql<number>`session_version + 1` as unknown as number,
           updated_at: now,
         })
         .where('name', '=', name)
@@ -478,9 +507,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   };
 
   /**
-   * The rule of a re-login wait (section "Browser connections", part 4). The lock `for
-   * share` makes a save of a session wait for the insert of the wait. The save then
-   * answers the new wait too.
+   * The rule of a re-login wait. The lock `for share` makes a save of a session wait
+   * for the insert of the wait. The save then answers the new wait too.
    */
   const reloginRule = async (name: string, sessionVersion: number | null, tx: Transaction): Promise<AnswerRule | 'retry' | null> => {
     if (!declared.has(name)) return null;
@@ -526,8 +554,29 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
             throw new ZelkovaError('invalid_input', 'The owner of a browser connection must be an active person.', { field: 'owner' });
           }
         }
-        await tx.updateTable('browser_connections').set({ owner_id: owner, updated_at: now }).where('name', '=', name).execute();
-        await audit(tx, caller.accountId, 'browser.set-owner', name, { owner: owner ?? 'none' });
+        // The session is the login of the old owner, so a different owner does not get it (#817).
+        const sessionDeleted = owner !== current.owner_id && current.has_session;
+        await tx
+          .updateTable('browser_connections')
+          .set({
+            owner_id: owner,
+            updated_at: now,
+            ...(sessionDeleted
+              ? {
+                  session_enc: null,
+                  session_version: sql<number>`session_version + 1` as unknown as number,
+                  status: 'needs-login' as const,
+                  expired_at: null,
+                  session_updated_at: now,
+                  session_updated_by: caller.accountId,
+                  session_login_by: null,
+                  session_login_version: null,
+                }
+              : {}),
+          })
+          .where('name', '=', name)
+          .execute();
+        await audit(tx, caller.accountId, 'browser.set-owner', name, { owner: owner ?? 'none', sessionDeleted });
       }
       if (changes.check !== undefined) {
         const check = changes.check;
@@ -601,6 +650,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
             expired_at: null,
             session_updated_at: now,
             session_updated_by: caller.accountId,
+            session_login_by: null,
+            session_login_version: null,
             updated_at: now,
           })
           .where('name', '=', name)
@@ -659,7 +710,7 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       return viewOf(await saveFromPerson(name, checked, actor, 'cli'));
     },
 
-    async openLoginView(caller, name, viewport, signal = new AbortController().signal) {
+    async openLoginView(caller, name, viewport, signal = new AbortController().signal, signedIn = async () => true) {
       if (caller.via.kind !== 'session') sessionRequired();
       await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
       const driver = drivers.get(name);
@@ -709,11 +760,29 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         })());
       try {
         await entry({ event: 'start' });
-        const page = await driver.openLoginView((await sessions.read(name)).state, size);
+        // Only the person of the last login gets the stored session. Each other person
+        // starts with an empty context, so the view never shows the account of a different person (#816).
+        const stored = await store.db
+          .selectFrom('browser_connections')
+          .select('session_enc')
+          .where('name', '=', name)
+          .where('session_login_by', '=', actor)
+          .whereRef('session_login_version', '=', 'session_version')
+          .executeTakeFirst();
+        const state = stored?.session_enc == null ? null : await store.crypto.decrypt<StorageState>(stored.session_enc, encContext(name));
+        const page = await driver.openLoginView(state, size);
         view = await startLoginView({
           page,
           viewport: size,
           timeoutMs: settings.loginViewTimeoutMs,
+          // The right can go while the view is open (#822). A suspended owner keeps the owner
+          // column, so the account status has its own check.
+          allowed: async () => {
+            if (!(await signedIn())) return false;
+            const account = await store.db.selectFrom('accounts').select('status').where('id', '=', actor).executeTakeFirst();
+            if (account?.status !== 'active') return false;
+            return (await rowOf(name)).owner_id === actor || holdsAdapters(caller);
+          },
           save: async (state) => {
             await saveFromPerson(name, state, actor, 'login-view');
           },
@@ -760,6 +829,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           session_version: sql<number>`session_version + 1` as unknown as number,
           session_updated_at: clock.now(),
           session_updated_by: null,
+          // The write-back keeps the person of the login. After a write of an older release, the versions differ and stay different.
+          session_login_version: sql<number>`case when session_login_version = session_version then session_version + 1 else session_login_version end` as unknown as number,
           updated_at: clock.now(),
         })
         .where('name', '=', name)
@@ -855,6 +926,20 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   return {
     connections,
     sessions,
+    // A defect in an adapter must not read or change the session of a different connection (#824).
+    sessionsFor(connection) {
+      const own = (name: string): string => {
+        if (name !== connection) throw new ZelkovaError('internal', 'A browser adapter can use only its own connection.', { connection });
+        return name;
+      };
+      return {
+        lease: async (name, signal) => sessions.lease(own(name), signal),
+        read: async (name) => sessions.read(own(name)),
+        write: async (name, state, version) => sessions.write(own(name), state, version),
+        markExpired: async (name, version) => sessions.markExpired(own(name), version),
+        markActive: async (name, version) => sessions.markActive(own(name), version),
+      };
+    },
     store: browserContribution,
 
     async start() {

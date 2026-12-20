@@ -23,9 +23,8 @@ export interface ContainerOptions {
 }
 
 /**
- * The dependency injection container of SPECS.md, section "Application, configuration,
- * and command line", part "4. Behavior". It makes one instance of each class, and it
- * fills each constructor parameter by the type in the decorator metadata.
+ * The dependency injection container of the application. It makes one instance of each
+ * class, and it fills each constructor parameter by the type in the decorator metadata.
  *
  * Milestone 1 injects into workflows and providers only. The data module makes the
  * data contexts, and class tools arrive in milestone 2.

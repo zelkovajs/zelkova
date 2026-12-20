@@ -2,7 +2,7 @@
 
 This checklist runs the milestone 4 scenario against a real instance, a real
 PostgreSQL server, a real model and a real Slack workspace. The source of the scenario
-is `WHITEPAPER.md`, section Milestones, part "4. Every night, and from Slack". The
+is `WHITEPAPER.md` (tag `v0.11.0`), section Milestones, part "4. Every night, and from Slack". The
 automated form of the same scenario is
 `examples/monthly-sales-report/test/chat-scenario.test.ts`. That test uses a chat
 platform in memory, not Slack.
@@ -202,9 +202,8 @@ Open the run of the newest firing.
 
 ## 10. Check DBOS by hand
 
-SPECS.md, section "Testing module", requires a person to check the behaviour on DBOS
-before a milestone ships. The automated tests run the run rules on an engine in
-memory, not on DBOS. Use the run ID of step 5.
+A person checks the behaviour on DBOS before a milestone ships. The automated tests
+run the run rules on an engine in memory, not on DBOS. Use the run ID of step 5.
 
 1. The saved steps. Run this command:
 
@@ -233,7 +232,7 @@ memory, not on DBOS. Use the run ID of step 5.
 ## 11. Check the leave-out lists
 
 Read the part "Leave out" of each milestone 4 issue. Compare each list with the list of
-`WHITEPAPER.md` for milestone 4.
+`WHITEPAPER.md` (tag `v0.11.0`) for milestone 4.
 
 - [ ] Each item of each list is in the whitepaper list, or it names a later milestone
       that the whitepaper names.

@@ -5,7 +5,7 @@ holds the results.
 
 - `lib.mjs` is the trial server. It holds Better Auth with the plugins `passkey`,
   `twoFactor`, `jwt` and `mcp` on PGlite. It also serves a small console and the
-  Content-Security-Policy of SPECS.md.
+  Content-Security-Policy of the console.
 - `app.js` and `index.html` are the console pages: `/sign-in`, `/invite/<token>`,
   `/enroll`, `/account` and `/consent`.
 - `migration.sql` is the migration for the two new plugins. `checks.mjs` compares it

@@ -67,7 +67,7 @@ export interface RunServiceOptions {
 
 /**
  * Makes the view of a run for a caller. With `full`, the view holds the result and
- * the error message. SPECS.md gives those only to the starter and to administrators.
+ * the error message. Only the starter and the administrators get those.
  */
 export async function viewOf(records: RunRecords, row: RunRow, full: boolean): Promise<RunView> {
   const view: RunView = {
@@ -84,7 +84,7 @@ export async function viewOf(records: RunRecords, row: RunRow, full: boolean): P
     // Context names come from the code, so they are not organization data either.
     restrictedContexts: row.restricted_contexts,
   };
-  // SPECS.md, section System store, part "A lost master key": a lost value does not fail the view.
+  // A lost master key: a lost value does not fail the view.
   const lost: NonNullable<RunView['lost']> = [];
   if (full && row.result_enc !== null) {
     const result = await unlessLost(records.result(row));
@@ -121,7 +121,7 @@ export interface RunService extends Runs {
   cancelRun(row: RunRow, reason: string): Promise<boolean>;
 }
 
-/** The run service of SPECS.md, section "Router and runs": reads, lists, answers, cancels and settles runs. */
+/** The run service: reads, lists, answers, cancels and settles runs. */
 export function createRunService(options: RunServiceOptions): RunService {
   const { store, records, access, clock, subscribe } = options;
   const { db, crypto } = store;
@@ -201,7 +201,7 @@ export function createRunService(options: RunServiceOptions): RunService {
   const get = async (caller: Caller, id: RunId): Promise<RunView> => render(await visible(caller, id));
 
   /**
-   * SPECS.md, section "Router and runs", part "4. Behavior" (Cancellation). The guarded
+   * Cancellation. The guarded
    * update moves the run to `cancelled` and cancels its open wait in one transaction. If
    * the status changed first, the update reads the run again and tries again. Then the
    * engine cancels its workflow.
@@ -323,12 +323,12 @@ export function createRunService(options: RunServiceOptions): RunService {
       const row = typeof id === 'string' && hasIdPrefix(id, 'run') ? await records.read(id) : undefined;
       if (row === undefined) throw new ZelkovaError('not_found', 'The run does not exist.', { runId: id });
       const waitId = answer?.waitId;
-      // Step 1: the run waits, and the wait ID names its open wait.
+      // The run waits, and the wait ID names its open wait.
       const wait = await openWait(row);
       if (wait === undefined || wait.id !== waitId) {
         throw new ZelkovaError('conflict', 'The run has no open wait with this ID.', { runId: id, waitId });
       }
-      // Step 2: the rule of the wait.
+      // The rule of the wait.
       if (!(await mayAnswer(caller, row, wait))) {
         throw new ZelkovaError('permission_denied', 'The caller may not answer this wait.', { runId: id, waitId });
       }
@@ -340,7 +340,7 @@ export function createRunService(options: RunServiceOptions): RunService {
           reason: 'login_required',
         });
       }
-      // Step 3: the stored JSON Schema.
+      // The stored JSON Schema.
       const value = answer.value;
       checkAnswer(wait.answer_schema, value);
       let text: string | undefined;
@@ -351,7 +351,7 @@ export function createRunService(options: RunServiceOptions): RunService {
       }
       if (text === undefined) throw new ZelkovaError('invalid_input', 'The answer is not JSON.', { field: 'value' });
 
-      // Step 4: the guarded update. Of two answers at once, one changes no row.
+      // The guarded update. Of two answers at once, one changes no row.
       const answerEnc = await crypto.encrypt(JSON.parse(text) as unknown, waitEncContext('answer_enc', wait.id));
       const updated = await store.transaction((tx) =>
         tx
@@ -373,7 +373,7 @@ export function createRunService(options: RunServiceOptions): RunService {
         meta: { event: 'answered', answeredBy: caller.accountId },
       });
 
-      // Step 5: wake the run. The answer is already committed. If the message fails, the
+      // Wake the run. The answer is already committed. If the message fails, the
       // run reads its wait again later, so the answer stays valid.
       try {
         await options.send?.(row.id as RunId, waitTopic(wait.id));

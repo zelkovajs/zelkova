@@ -25,8 +25,7 @@ import { totpCode } from '../identity/support/factors.js';
 import { FAKE_CLIENT_SECRET } from '../identity/support/oidc.js';
 
 // These tests drive the built console in Chromium with Playwright, against an
-// instance on the embedded PostgreSQL. SPECS.md, section "Console", part "7.
-// Acceptance tests". Run `pnpm exec playwright install chromium` once on a new machine.
+// instance on the embedded PostgreSQL. Run `pnpm exec playwright install chromium` once on a new machine.
 
 const BROWSER_TIMEOUT_MS = 120_000;
 
@@ -85,9 +84,9 @@ async function signIn(page: Page, person: Person): Promise<void> {
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-/** The heading of the landing page at `/`. The instance sets `console.links`, so `/` shows it. */
+/** The heading of the Apps page at `/`. The instance sets `console.links`, so `/` shows it. */
 function landingHeading(page: Page) {
-  return page.getByRole('heading', { name: 'Pages', level: 1 });
+  return page.getByRole('heading', { name: 'Apps', level: 1 });
 }
 
 /** Signs in from `/sign-in` and waits for the landing page. */
@@ -336,7 +335,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 1: a member signs in and sees Home, Workflows and Runs, and no administration pages', async () => {
+  it('a member signs in and sees Home, Workflows and Runs, and no administration pages', async () => {
     const { page, problems } = await newTab();
     await page.goto('/');
     // Without a session, GET /v1/me answers 401, and the console goes to sign-in.
@@ -353,8 +352,9 @@ describe('console in the browser', () => {
     expect(new URL(page.url()).pathname).toBe('/home');
     expect(await page.getByRole('banner').getByText(CONSOLE_TITLE, { exact: true }).count()).toBe(1);
 
-    // The header shows no link of `console.links`.
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs']);
+    // The sidebar shows no link of `console.links`. Apps opens the list of the links.
+    expect(await navLinks(page).allTextContents()).toEqual(['Apps', 'Home', 'Inbox', 'Workflows', 'Runs']);
+    expect(await navLinks(page).getByText('Apps').getAttribute('href')).toBe('/');
     expect(await navLinks(page).getByText('Home').getAttribute('href')).toBe('/home');
     // My account is in the header beside Sign out, for each person.
     expect(await page.getByRole('banner').getByRole('link', { name: 'My account' }).getAttribute('href')).toBe('/account');
@@ -396,6 +396,9 @@ describe('console in the browser', () => {
     expect(await name.getAttribute('href')).toBe('/');
     await name.click();
     await landingHeading(page).waitFor();
+    // On `/`, only the Apps item of the sidebar is current.
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Apps']);
 
     // The application serves its own page at /services/. A route of the browser stands in for it.
     await page.route('**/services/', (route) =>
@@ -450,8 +453,9 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    // The instance sets `console.links`, so the main group starts with Apps.
     // The instance has browser connections, and an owner sees each one, so the main group also holds Connections.
-    const all = ['Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
+    const all = ['Apps', 'Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
@@ -459,7 +463,7 @@ describe('console in the browser', () => {
     const nav = page.getByRole('navigation', { name: 'Main' });
     await navLinks(page).getByText('Connections', { exact: true }).waitFor();
     expect(await navLinks(page).allTextContents()).toEqual(all);
-    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(5));
+    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(6));
     expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
     expect(await menuButton.isVisible()).toBe(false);
     const headerItems = [CONSOLE_TITLE, 'Signed-in account', 'My account', 'Sign out'];
@@ -497,7 +501,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 8: a run whose result is <script>alert(1)</script> shows the text, and no script runs', async () => {
+  it('a run whose result is <script>alert(1)</script> shows the text, and no script runs', async () => {
     const { page, problems, dialogs } = await signedIn(instance.bob);
     const id = await startFromForm(page);
     await instance.start(id);
@@ -522,7 +526,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 12: the starter watches a running run, and the change appears within a second without a reload', async () => {
+  it('the starter watches a running run, and the change appears within a second without a reload', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const id = await startFromForm(page);
     await instance.start(id);
@@ -547,7 +551,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 12: a queued run starts, and the run page shows running within a few seconds', async () => {
+  it('a queued run starts, and the run page shows running within a few seconds', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const id = await startFromForm(page);
     const status = page.locator('[data-run-status]');
@@ -863,7 +867,7 @@ describe('console in the browser', () => {
     expect(member.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('logs, acceptance 15: an administrator chooses one workflow, and the Logs page shows only its entries', async () => {
+  it('an administrator chooses one workflow, and the Logs page shows only its entries', async () => {
     // No workflow of the instance has these names, so only these two entries have them.
     const reportEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZWB';
     const reminderEntry = 'log_7ZZZZZZZZZZZZZZZZZZZZZZZWA';
@@ -950,7 +954,7 @@ describe('console in the browser', () => {
     expect(admin.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 10: after the session expires, Cancel run goes to sign-in, and nothing is cancelled without a second click', async () => {
+  it('after the session expires, Cancel run goes to sign-in, and nothing is cancelled without a second click', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const id = await startFromForm(page);
     await instance.start(id);
@@ -1451,7 +1455,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 7: the credential of a new adapter registration shows once, and no later network response holds it', async () => {
+  it('the credential of a new adapter registration shows once, and no later network response holds it', async () => {
     const tab = await newTab();
     const { page } = tab;
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -1581,6 +1585,37 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('adapters: the page shows the state of each adapter in the instance process (#845)', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // The instance has no entry in chat.adapters, so the page shows no table of them.
+    await page.goto('/admin/chat-services');
+    await page.getByRole('heading', { name: 'Chat services', level: 1 }).waitFor();
+    const section = page.getByRole('region', { name: 'Adapters in the instance process' });
+    expect(await section.count()).toBe(0);
+
+    const inProcess = [
+      { registration: 'slack-here', package: '@zelkovajs/adapter-slack', state: 'running', instance: 'instance-a', error: null },
+      { registration: 'slack-there', package: '@zelkovajs/adapter-slack', state: 'running', instance: null, error: null },
+      { registration: 'slack-off', package: '@zelkovajs/adapter-slack', state: 'off', instance: null, error: null },
+      { registration: 'slack-failed', package: '@zelkovajs/adapter-slack', state: 'failed', instance: null, error: 'Slack is not available.' },
+      { registration: 'slack-refused', package: '@zelkovajs/adapter-slack', state: 'refused', instance: null, error: 'Slack refused a token: invalid_auth.' },
+    ];
+    await page.route('**/v1/admin/adapters', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...((await response.json()) as object), inProcess } });
+    });
+    await page.reload();
+    await section.waitFor();
+    const state = (registration: string) => section.locator(`tr[data-in-process="${registration}"]`);
+    expect(await state('slack-here').textContent()).toContain('Running on this instance (instance-a)');
+    expect(await state('slack-there').textContent()).toContain('Running on a different instance');
+    expect(await state('slack-off').textContent()).toContain('Off');
+    expect(await state('slack-failed').textContent()).toContain('FailedSlack is not available.');
+    expect(await state('slack-refused').textContent()).toContain('Token refusedSlack refused a token: invalid_auth.');
+    await page.unroute('**/v1/admin/adapters');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('adapters: a member who opens /admin/chat-services or /admin/adapters sees the message with zelkova:adapters', async () => {
     const { page, problems } = await signedIn(instance.bob);
     const items = await navLinks(page).allTextContents();
@@ -1595,7 +1630,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 2: a person without zelkova:secrets opens /admin/secrets and sees the message that names it, after a 403', async () => {
+  it('a person without zelkova:secrets opens /admin/secrets and sees the message that names it, after a 403', async () => {
     // Each built-in administrator holds zelkova:secrets, and an application role grants no
     // zelkova: permission. So the test uses a member. The API refuses each caller without it the same way.
     const { page, problems } = await signedIn(instance.bob);
@@ -1607,7 +1642,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 6: an owner changes the reference of the CRM password, no response or page holds a value, and the next CRM operation uses the new password with no restart', async () => {
+  it('an owner changes the reference of the CRM password, no response or page holds a value, and the next CRM operation uses the new password with no restart', async () => {
     const { page, problems } = await signedIn(instance.alice);
     const NEW_PASSWORD = 'crm-password-2';
     expect(await instance.crmCredential()).not.toBe(NEW_PASSWORD);
@@ -1901,7 +1936,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 4: an approver opens the inbox and approves, and the run continues, recorded as answered by them', async () => {
+  it('an approver opens the inbox and approves, and the run continues, recorded as answered by them', async () => {
     const { id, waitId } = await aliceWaitingRun();
 
     // The starter sees the question as text, and no form: the rule of the wait excludes her.
@@ -2808,7 +2843,7 @@ async function signOut(page: Page): Promise<void> {
 }
 
 describe('console in the browser: passkeys and two-factor', () => {
-  it('acceptance 13: an administrator accepts her invitation with a passkey, and then signs in with it, with no password and no TOTP', async () => {
+  it('an administrator accepts her invitation with a passkey, and then signs in with it, with no password and no TOTP', async () => {
     const pia = await invitePerson('pia@example.com', 'Pia', 'admin');
     const { page, problems } = await newTab();
     const credentials = await virtualAuthenticator(page);
@@ -2947,7 +2982,7 @@ describe('console in the browser: the factor rule for administrators', () => {
     return person;
   }
 
-  it('acceptance 11: an owner makes a member an administrator on the Administrators page, and the next sign-in asks for a factor, and the pages change', async () => {
+  it('an owner makes a member an administrator on the Administrators page, and the next sign-in asks for a factor, and the pages change', async () => {
     const mona = await activeMember('mona@example.com', 'Mona');
     const { page, problems } = await ruledTab();
     await virtualAuthenticator(page);
@@ -2995,7 +3030,7 @@ describe('console in the browser: the factor rule for administrators', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 14: an administrator with no factor signs in with a password and enrolls TOTP on /enroll with an SVG QR code', async () => {
+  it('an administrator with no factor signs in with a password and enrolls TOTP on /enroll with an SVG QR code', async () => {
     const nora = await activeMember('nora@example.com', 'Nora');
     await ruled.identity.admin.setSystemRole(owner, nora.id, 'admin');
     const { page, problems } = await ruledTab();
@@ -3039,8 +3074,7 @@ describe('console in the browser: the factor rule for administrators', () => {
   }, BROWSER_TIMEOUT_MS);
 });
 
-// SPECS.md, section "Browser connections", part "7. Acceptance tests", tests 47 to 49, and
-// section "Console". No browser adapter runs. The tests set each status through the
+// The pages of browser connections in the console. No browser adapter runs. The tests set each status through the
 // browser module of the instance.
 describe('console in the browser: browser connections', () => {
   let alice: Caller;
@@ -3083,7 +3117,7 @@ describe('console in the browser: browser connections', () => {
     await expire('portal');
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 47: the owner sees the status of her connection, and an expired connection shows a clear expired state', async () => {
+  it('the owner sees the status of her connection, and an expired connection shows a clear expired state', async () => {
     const { page, problems } = await signedIn(dana);
     await navLinks(page).getByText('Connections', { exact: true }).click();
     await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
@@ -3113,7 +3147,7 @@ describe('console in the browser: browser connections', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 47: a member who owns no connection opens /connections and sees a message that names zelkova:adapters', async () => {
+  it('a member who owns no connection opens /connections and sees a message that names zelkova:adapters', async () => {
     const { page, problems } = await signedIn(instance.bob);
     await page.goto('/connections');
     await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
@@ -3188,7 +3222,7 @@ describe('console in the browser: browser connections', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 47: an administrator creates an upload code, it shows once, and no later network response holds it; a log out needs a confirmation', async () => {
+  it('an administrator creates an upload code, it shows once, and no later network response holds it; a log out needs a confirmation', async () => {
     const tab = await newTab();
     const { page } = tab;
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -3242,7 +3276,7 @@ describe('console in the browser: browser connections', () => {
     expect(tab.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 48: the starter of a run with a re-login wait sees the question and a "Log in" link, and no answer form', async () => {
+  it('the starter of a run with a re-login wait sees the question and a "Log in" link, and no answer form', async () => {
     await instance.browser.connections.setOwner(alice, 'crm-web', instance.alice.id);
     await expire('crm-web');
     const { id } = await aliceReloginRun('crm-web');
@@ -3254,7 +3288,7 @@ describe('console in the browser: browser connections', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('acceptance 49: after the owner is suspended, an administrator finds the connection in the Inbox, and her login ends the wait', async () => {
+  it('after the owner is suspended, an administrator finds the connection in the Inbox, and her login ends the wait', async () => {
     await expire('portal');
     const { id, waitId } = await aliceReloginRun('portal');
     // The wait keeps Dana as its rule. Then Dana is suspended.
@@ -3286,8 +3320,7 @@ describe('console in the browser: browser connections', () => {
   }, BROWSER_TIMEOUT_MS);
 });
 
-// The login view of SPECS.md, section "Browser connections", part 4 (#417), and section
-// "Console". The driver of the connection opens a page in a local Chromium, so the test
+// The login view in the console (#417). The driver of the connection opens a page in a local Chromium, so the test
 // sees each key and each click that reaches the site. The test in
 // packages/adapter-browser/test/login-view.test.ts runs the view on the test worker.
 describe('console in the browser: the login view', () => {
@@ -3395,8 +3428,8 @@ describe('console in the browser: the login view', () => {
   }, BROWSER_TIMEOUT_MS);
 });
 
-// SPECS.md, section "Console", part "Secrets": with the `database` secret store, the form
-// has a write-only value field (#712). Test 6 of the console: no page and no response
+// The page Secrets: with the `database` secret store, the form
+// has a write-only value field (#712). No page and no response
 // holds a value after the save.
 describe('console in the browser: the database secret store', () => {
   let stored: Instance;

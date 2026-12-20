@@ -4,7 +4,7 @@ import { resolveLogSettings } from '../../src/logger/index.js';
 import type { LogSettingsInput } from '../../src/logger/index.js';
 
 describe('resolveLogSettings', () => {
-  it('applies the defaults of the spec', () => {
+  it('applies the defaults', () => {
     expect(resolveLogSettings()).toEqual({
       flushIntervalMs: 1_000,
       batchSize: 200,

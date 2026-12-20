@@ -17,8 +17,7 @@ import { z } from 'zod';
 import { useWorker } from '../src/worker.js';
 import { hasChromium } from './support/worker.js';
 
-// The login view of SPECS.md, section "Browser connections", part 4 (#417), on the test
-// worker and the fake site of #418: acceptance test 50, a link to a different origin,
+// The login view (#417), on the test worker and the fake site of #418: the login, a link to a different origin,
 // and a cancel. The test plays the console: it sends the keys of the person through the
 // login view WebSocket, as the page /connections/<name>/login does. The console browser
 // tests in packages/core check that page.
@@ -219,7 +218,7 @@ describe.skipIf(!hasChromium())('the login view on the test worker and the fake 
     }
   };
 
-  it('acceptance 50: the owner types the user name, the password and the code; the session saves, and the waiting run continues', async () => {
+  it('the owner types the user name, the password and the code; the session saves, and the waiting run continues', async () => {
     await instance.browser.expireSession('portal');
     const { id } = await api('/v1/workflows/read-orders/runs', { method: 'POST', body: JSON.stringify({ input: {} }) });
     const waiting = await api(`/v1/runs/${id}?wait=30`);

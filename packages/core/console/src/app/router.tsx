@@ -123,7 +123,7 @@ const appRoute = createRoute({
   ),
 });
 
-/** `/` shows the landing page when `console.links` has entries. Else it sends the person to Home. */
+/** `/` shows the Apps page when `console.links` has entries. Else it sends the person to Home. */
 const landingRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/',
@@ -248,7 +248,7 @@ export function createConsoleRouter(queryClient: QueryClient) {
   onUnauthorized(() => {
     const location = router.state.location;
     if (PUBLIC_PATHS.some((path) => location.pathname.startsWith(path))) return;
-    // SPECS.md: a later `401` also goes to sign-in, and keeps the page as the `return` parameter.
+    // A later `401` also goes to sign-in, and keeps the page as the `return` parameter.
     void router.navigate({ to: '/sign-in', search: { return: location.href }, replace: true });
   });
   return router;

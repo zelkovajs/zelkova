@@ -51,7 +51,7 @@ describe('the schedule form', () => {
     expect(inputOf({ ...draft, at: '' }, {}).when).toEqual({ at: '' });
   });
 
-  it('gives a new schedule the defaults of SPECS', () => {
+  it('gives a new schedule the defaults', () => {
     expect(inputOf({ ...draftOf(), timezone: ' ' }, {})).toMatchObject({ when: { cron: '', timezone: 'UTC' }, missed: 'skip', overlap: 'skip', enabled: true });
   });
 

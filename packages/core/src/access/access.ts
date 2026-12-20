@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { AdapterLifecycle } from '@zelkovajs/adapter-kit/contracts';
 
 import { ZelkovaError, isAdministrator, positiveDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
 import type { AccountId, Caller, Clock, Duration, ErrorCode, OutputLine, Permission, Timestamp } from '../contracts/index.js';
@@ -31,7 +32,7 @@ const MISSING_META_MAX = 256;
  */
 const ADAPTER_OPEN_WAIT_MS = 5_000;
 
-/** The settings of SPECS.md, section "Access management", part "6. Configuration". */
+/** The settings of access management. */
 export interface AccessSettingsInput {
   /** `access.credentialDrainTimeout`: the longest time an old adapter stays open for its operations after a credential changes. */
   credentialDrainTimeout?: Duration;
@@ -129,13 +130,15 @@ interface AdapterState {
   swap: CredentialSwap<BoundInstance> | undefined;
   lastErrorCode: ErrorCode | null;
   lastErrorAt: Timestamp | null;
+  /** The `details.reason` of the last error, if it is a string. */
+  lastErrorReason: string | null;
 }
 
 /**
- * Starts access management. It runs the startup checks of SPECS.md, section
- * "Access management", part "4. Behavior", and opens each adapter.
- * @throws {ZelkovaError} with the code `invalid_input` if the checks 1 to 3 find a
- *   problem. `details.problems` lists each problem. The instance then does not start.
+ * Starts access management. It runs the startup checks of access management, and
+ * opens each adapter.
+ * @throws {ZelkovaError} with the code `invalid_input` if the checks of the roles file
+ *   find a problem. `details.problems` lists each problem. The instance then does not start.
  */
 export async function createAccess(options: AccessOptions): Promise<RunningAccess> {
   const clock = options.clock ?? systemClock;
@@ -143,7 +146,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
   const bindings = options.bindings ?? [];
   const { identity, logger, secrets } = options;
 
-  // Startup checks 1 to 3.
+  // The checks of the roles file.
   const { problems, warnings } = checkRoles(options.roles, options.declared);
   const seen = new Set<string>();
   for (const binding of bindings) {
@@ -157,7 +160,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
 
   const roles = new Map<string, RoleDefinition>(Object.entries(options.roles));
 
-  // Startup check 4: each assigned role that the roles file does not define.
+  // Each assigned role that the roles file does not define.
   const assigned = await identity.assignedAppRoles();
   for (const [role, accounts] of assigned) {
     if (roles.has(role)) continue;
@@ -167,23 +170,25 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     });
   }
 
-  // Startup step 5: read each credential and open each adapter. Startup waits at most
+  // Read each credential and open each adapter. Startup waits at most
   // ADAPTER_OPEN_WAIT_MS for the opens. An adapter whose open has not ended then is
   // unavailable until the open ends. A change of a credential later opens a fresh
-  // adapter, as part "Connection credentials" states.
+  // adapter.
   const drainTimeoutMs = positiveDuration(
     'access.credentialDrainTimeout',
     options.settings?.credentialDrainTimeout ?? ACCESS_SETTING_DEFAULTS.credentialDrainTimeout,
   );
   const failure = (state: AdapterState) => (stage: CredentialFailureStage, error: unknown, replacing: boolean): void => {
-    // The message of the error can hold the credential, so the line holds the code only.
-    const code = toZelkovaError(error).code;
-    const fields = { adapter: state.binding.adapter, secret: state.binding.secret, errorCode: code };
+    // The message of the error can hold the credential, so the line holds the code and the reason only.
+    const { code, details } = toZelkovaError(error);
+    const reason = typeof details?.reason === 'string' ? details.reason : null;
+    const fields = { adapter: state.binding.adapter, secret: state.binding.secret, errorCode: code, ...(reason !== null ? { reason } : {}) };
     if (stage === 'close') {
       writeLine(out, 'access', 'error', 'An adapter did not close.', fields);
       return;
     }
     state.lastErrorCode = code;
+    state.lastErrorReason = reason;
     state.lastErrorAt = clock.now().toISOString();
     const keeps = replacing && state.swap?.available === true;
     const message =
@@ -208,7 +213,7 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
   });
   await Promise.all(
     bindings.map(async (binding) => {
-      const state: AdapterState = { binding, swap: undefined, lastErrorCode: null, lastErrorAt: null };
+      const state: AdapterState = { binding, swap: undefined, lastErrorCode: null, lastErrorAt: null, lastErrorReason: null };
       adapters.set(binding.adapter, state);
       state.swap = await openCredentialSwap<BoundInstance>({
         secret: binding.secret ?? undefined,
@@ -442,6 +447,17 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     },
 
     store: contribution,
+
+    pendingMigrations() {
+      return [...adapters.values()]
+        .filter((state) => {
+          const instance = state.swap?.current()?.value as Partial<AdapterLifecycle> | undefined;
+          // An open adapter reports the missing migrations that a call found.
+          if (instance !== undefined) return (instance.pendingMigrations?.().length ?? 0) > 0;
+          return state.lastErrorReason === 'pending_migrations';
+        })
+        .map((state) => state.binding.adapter);
+    },
 
     async close() {
       unsubscribe?.();

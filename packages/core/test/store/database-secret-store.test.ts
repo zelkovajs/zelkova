@@ -57,7 +57,7 @@ describe('the database secret store', () => {
     await harness.pg.close();
   });
 
-  it('acceptance 34: stores the value encrypted, lists the name as the reference, and refuses a ref', async () => {
+  it('stores the value encrypted, lists the name as the reference, and refuses a ref', async () => {
     const marker = 'MARKER-database-store-value';
     await store.secrets.put(CRM, 'connection', { value: marker }, admin);
 
@@ -122,7 +122,7 @@ describe('the database secret store', () => {
     expect(await secretRows(store)).toEqual([]);
   });
 
-  it('acceptance 35: a value that one instance puts reaches a second instance at its next check, without a notification', async () => {
+  it('a value that one instance puts reaches a second instance at its next check, without a notification', async () => {
     await store.secrets.put(CRM, 'connection', { value: 'old' }, admin);
     const clock = manualClock(new Date());
     // B gets no notification: its listener drops each one.
@@ -165,7 +165,7 @@ describe('the database secret store', () => {
     }
   });
 
-  it('acceptance 36: a value survives zelkova keys rewrap, and no row of secrets changes', async () => {
+  it('a value survives zelkova keys rewrap, and no row of secrets changes', async () => {
     await store.secrets.put(CRM, 'connection', { value: 'kept-value' }, admin);
     const before = await secretRows(store);
     await store.close();
@@ -209,7 +209,7 @@ describe('the upgrade from v0.8.0 with the database store', () => {
     await harness.pg.close();
   });
 
-  it('acceptance 38: zelkova migrate adds the reference, the instance reads the value, and purge refuses', async () => {
+  it('zelkova migrate adds the reference, the instance reads the value, and purge refuses', async () => {
     const store = await openSystemStore({ ...harness.options, secretStore: 'database' });
     try {
       expect(await store.db.selectFrom('secret_refs').select(['name', 'kind', 'ref', 'updated_by']).execute()).toEqual([
@@ -258,7 +258,7 @@ describe('the upgrade from v0.8.0 with the database store', () => {
     }
   });
 
-  it('acceptance 39: an instance with the env store makes no read of the reference, and lists invalid_input', async () => {
+  it('an instance with the env store makes no read of the reference, and lists invalid_input', async () => {
     const env = envSecretStore({ ZELKOVA_SECRET__CRM_DB: 'from-env' });
     const refs: string[][] = [];
     const counted = { ...env, read: (list: readonly string[]) => (refs.push([...list]), env.read(list)) };

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-import type { Clock, IdGenerator, Metrics } from '../contracts/index.js';
+import type { ChatAdapterState, Clock, IdGenerator, Metrics } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { BrowserConnections } from '../browser/index.js';
 import type { ChatSessionManager } from '../chat/index.js';
@@ -15,7 +15,7 @@ import type { OpenSystemStore, OutputLine, StoreContribution } from '../store/in
 
 import type { ConsoleSettingsInput, ServerSettingsInput } from './settings.js';
 
-// `Server` is copied from SPECS.md, section "Entry points", part "2. Public interface".
+// `Server` is the public interface of the web server.
 
 export interface Server {
   listen(): Promise<void>;
@@ -44,12 +44,12 @@ export interface ServerModules {
   schedules?: SchedulerAdmin | null;
   /** Milestone 7: the browser connections, for `/v1/browser-connections`. Without them, those routes answer `not_found`. */
   browser?: BrowserConnections | null;
+  /** The state of each entry of `chat.adapters` in this instance, for `GET /v1/admin/adapters`. Without it, the list is empty. */
+  chatAdapters?: () => ChatAdapterState[];
 }
 
 /**
- * The input of `createServer`. The spec gives `createServer` the application. The
- * application module does not exist yet, so the server takes the modules that the
- * application will start.
+ * The input of `createServer`: the modules that the application starts.
  */
 export interface ServerOptions extends ServerModules {
   /** The `server` settings of the configuration. */
@@ -59,6 +59,11 @@ export interface ServerOptions extends ServerModules {
    * their migrations is pending. Without the list, `/readyz` does not check migrations.
    */
   contributions?: readonly StoreContribution[];
+  /**
+   * The names of the adapters whose database lacks a migration, at the open or at a
+   * call. `/readyz` answers 503 while one exists.
+   */
+  pendingAdapterMigrations?: () => readonly string[];
   /**
    * The directory of the console's static files. Without it, the server serves no
    * console, and an unknown path outside `/v1` is `not_found`.

@@ -14,7 +14,7 @@ import type { TestInstance } from '../../src/testing/index.js';
 
 import { PASSWORD, acceptInvite, mcpRpc } from './support.js';
 
-// SPECS.md, section "Entry points": the methods tasks/get, tasks/update and tasks/cancel
+// The methods tasks/get, tasks/update and tasks/cancel
 // of the MCP Tasks extension. The tests send raw JSON-RPC over HTTP, as Claude Code does.
 
 @Workflow({ name: 'ask-month', description: 'Asks for a month.', input: z.object({}), version: 1, permissions: [] })

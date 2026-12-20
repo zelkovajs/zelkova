@@ -12,9 +12,8 @@ import type { Database, Project, TestEngine } from '../support/app.js';
 
 import { sessionWith } from './support.js';
 
-// The re-login notice of SPECS.md, section "Browser connections", part 4, and the notices
-// of section "Chat session manager": acceptance tests 43, 45 and 46 of Browser connections
-// (#415). Test 44 is in the tests of the adapter kit and of the Slack adapter.
+// The re-login notice and the notices of the chat session manager (#415). The tests of
+// the adapter kit and of the Slack adapter hold the test of the notice text.
 
 const ids = createIdGenerator(systemClock);
 const LOGIN_URL = 'http://localhost:8080/connections/portal/login';
@@ -194,7 +193,7 @@ async function poll(s: Setup, credential: string, query: string): Promise<{ item
 }
 
 describe('the re-login notice', () => {
-  it('acceptance 43: three runs that wait on one expiry give one notice item, only on the registration of the owner', async () => {
+  it('three runs that wait on one expiry give one notice item, only on the registration of the owner', async () => {
     const s = await setup();
     await s.modules.browser.connections.upload(s.owner, 'portal', sessionWith(STALE));
     const runs = [await visit(s), await visit(s), await visit(s)];
@@ -243,7 +242,7 @@ describe('the re-login notice', () => {
     expect((await db.pg.query('select seq from chat_outbox')).rows).toEqual([]);
   });
 
-  it('acceptance 45: an adapter that does not ask for the notices gets none, and its cursor moves past them', async () => {
+  it('an adapter that does not ask for the notices gets none, and its cursor moves past them', async () => {
     const s = await setup();
     await s.modules.chat.notify(s.owner.accountId, { text: 'Log in to portal again.', url: LOGIN_URL, key: 'k1' });
     const first = await poll(s, s.linked.credential, '');
@@ -256,7 +255,7 @@ describe('the re-login notice', () => {
     expect((await poll(s, s.linked.credential, '&kinds=notice')).items).toMatchObject([{ kind: 'notice', platformUser: 'U1' }]);
   });
 
-  it('acceptance 45: an outbox read without the notices pages past more than 100 of them to the next run item', async () => {
+  it('an outbox read without the notices pages past more than 100 of them to the next run item', async () => {
     const s = await setup();
     for (let i = 0; i < 101; i++) await s.modules.chat.notify(s.owner.accountId, { text: 'x', url: LOGIN_URL, key: `k${i}` });
     // The connection never had a session, so the run waits and adds no notice.
@@ -269,7 +268,7 @@ describe('the re-login notice', () => {
     expect(Number(page.cursor)).toBe(102);
   });
 
-  it('acceptance 46: a run from a Slack thread with a re-login wait gives a question item with no question field and the login link', async () => {
+  it('a run from a Slack thread with a re-login wait gives a question item with no question field and the login link', async () => {
     const s = await setup();
     await s.modules.browser.connections.upload(s.owner, 'portal', sessionWith(STALE));
     const runId = await visit(s);

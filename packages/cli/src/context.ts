@@ -16,6 +16,8 @@ export interface CliContext {
   connection?: StoreConnection;
   /** The default reads the master key settings from the environment. */
   masterKeyProvider?: MasterKeyProvider;
+  /** The connection for the migrations of an adapter. The default connects to `ZELKOVA_MIGRATE_URL__<ADAPTER>`. */
+  migrateConnection?: (adapter: string) => StoreConnection;
 }
 
 export function defaultContext(): CliContext {

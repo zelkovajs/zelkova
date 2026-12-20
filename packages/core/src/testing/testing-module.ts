@@ -5,7 +5,7 @@ import { sql } from 'kysely';
 
 import { METADATA_SETTINGS, StartupError, Zelkova, ZelkovaModule, migrateApplication, moduleContributions } from '../index.js';
 import type { ExecutorDeps, RunningModules, StartedApplication } from '../index.js';
-import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, toZelkovaError } from '../contracts/index.js';
+import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, timerMs, toZelkovaError } from '../contracts/index.js';
 import type { AccountId, BudgetScope, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, Schedule, ScheduleInput, WaitId } from '../contracts/index.js';
 import type { RoleDefinition } from '../access/index.js';
 import { contextOf, operationsOf } from '../data/index.js';
@@ -26,8 +26,8 @@ import { fakeFileContextOf, isFakeContext } from './fakes.js';
 import type { FakeContext } from './fakes.js';
 import { pgliteConnection } from './pglite.js';
 
-// The types in this file follow SPECS.md, section "Testing module", part "2. Public
-// interface". `TestingModule.run` is an addition.
+// The types in this file are the public interface of the testing module.
+// `TestingModule.run` is an addition.
 
 /** The input of `SchedulerAdmin.create`, with a test caller as the account of each run. */
 export interface TestScheduleInput extends Omit<ScheduleInput, 'runAs'> {
@@ -678,7 +678,7 @@ class Changes {
       const timer = setTimeout(() => {
         this.#waiters.delete(waiter);
         resolve(false);
-      }, ms);
+      }, timerMs(ms));
       this.#waiters.add(waiter);
     });
   }

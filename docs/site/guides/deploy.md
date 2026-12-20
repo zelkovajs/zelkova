@@ -267,6 +267,8 @@ prints `The database has no pending migrations.` The command needs
   startup.
 - The command reads the workflows of the application. It cancels each unfinished run
   of a workflow version that the new code does not have.
+- The command also applies the migrations of the application.
+  [Migrate an application database](./app-migrations.md) states them.
   [Change a workflow](../concepts/workflows-and-runs.md#change-a-workflow) states when
   to increase `version`.
 
@@ -474,10 +476,42 @@ Put the worker on a private network with the instances. Publish no port of the w
 A process on the Docker host can reach a container on a private network. So keep the
 secret also on a single host.
 
-`compose.yaml` of a new project shows the instance, PostgreSQL and the worker on one
-private network. Only the instance publishes a port, on `127.0.0.1`:
+Do not put the worker on the network of PostgreSQL. The worker opens websites, so it
+must not reach the database.
+
+`compose.yaml` of a new project shows two private networks. The instance and
+PostgreSQL share the network `private`. The instance and the worker share the network
+`browser`. Only the instance publishes a port, on `127.0.0.1`:
 
 <<< ../../../packages/create-zelkova/template/compose.yaml{yaml}
+
+### TLS between the instance and the worker
+
+The gate has no TLS. With a `ws:` URL, the worker secret and each stored session go
+to the worker in clear text.
+
+A `ws:` URL is safe in two cases:
+
+- The worker is on the same computer as the instance, at a loopback host such as
+  `127.0.0.1` or `localhost`.
+- The worker is on a private network that no other host and no other tenant shares.
+  The container network of one host is an example.
+
+For a `ws:` URL of a host that is not a loopback host, the instance writes one
+warning to its log at startup. The instance still starts. No setting hides the
+warning, so read it against the two cases above.
+
+On each other network, use a `wss:` URL:
+
+1. Put a reverse proxy in front of the gate. The proxy ends TLS, and it passes each
+   connection on to port 3000 of the worker.
+2. Configure the proxy to pass on the WebSocket upgrade and each request header. The
+   gate reads the `Authorization` header.
+3. Keep the proxy and the worker on one computer, or on one private network.
+4. Give the proxy a certificate that Node.js on the instance trusts.
+5. Set `browser.workerUrl` to the proxy, for example `wss://browser-worker.example.com/`.
+
+The worker secret stays the same. The instance sends it through the TLS connection.
 
 ### The Chromium sandbox and the users of the container
 
@@ -490,11 +524,17 @@ docker run --security-opt seccomp=node_modules/@zelkovajs/adapter-browser/worker
 ```
 
 The profile is the default profile of Docker with one more rule. The rule lets a
-process make a user namespace. Without the profile, Chromium runs without its
-sandbox. The worker then writes a line about it at its start.
+process make a user namespace.
 
-- On a platform without a custom seccomp profile, the worker runs without the
-  sandbox. The two users below are then the second layer of defense.
+If Chromium cannot run with its sandbox, the worker stops at its start with the exit
+code 2. Its message names the seccomp profile and the variable
+`ZELKOVA_WORKER_ALLOW_NO_SANDBOX`.
+
+- Some platforms permit no custom seccomp profile. There, set
+  `ZELKOVA_WORKER_ALLOW_NO_SANDBOX` to `1` on the worker container. The worker then
+  starts without the sandbox, and it writes a warning at its start.
+- Without the sandbox, a harmful page that breaks out of Chromium runs as the user
+  `pwuser` in the container. The two users below are then the only layer of defense.
 - The container must start as root, the default user of the image. Do not set a
   different user, for example with `docker run --user`.
 - The worker starts Chromium as the user `pwuser`. Then the worker becomes the user
@@ -537,6 +577,53 @@ with `source_unavailable`, and its step tries again. The instance continues, and
 connects again at the next operation. So restart the worker at any time, for example
 with a restart policy of your platform.
 
+### The connection to the worker
+
+Each instance keeps one WebSocket connection to the worker. All browser adapters of
+the instance share it. The first browser call opens the connection.
+
+- Without `browser.workerIdleTimeout`, the connection stays open until the instance
+  stops.
+- With `browser.workerIdleTimeout`, the instance closes the connection after that time
+  with no call. A call is a browser operation, a session check or an open login view.
+  The next call opens a new connection.
+- With `browser.workerMaxAge`, a new call after that age of the connection opens a new
+  connection. The old connection stays open for the calls and the login views that
+  use it, and it closes after the last of them. Without the setting, the connection
+  has no maximum age.
+- If the connection closes just before a call opens its browser context, the call
+  connects again once. No work of the call started, so the call does not fail.
+- `browser.workerConnectTimeout` limits each connect. The default is `30s`. A connect
+  that takes longer fails with `source_unavailable`, and the step tries again.
+- The same time limits the wait for a new browser context. A platform can end the
+  connection without a close, and the worker then never answers. At the limit, the
+  call closes that connection and connects again once. If the new connection does not
+  answer either, the call fails with `source_unavailable`, and the step tries again.
+- The close at that limit ends each call on the same connection. So do not set a low
+  `browser.workerConnectTimeout` for a slow worker.
+
+### A worker on a serverless platform
+
+A serverless platform, for example Cloud Run, counts the open WebSocket as one request
+in progress. Read these points before you put the worker on such a platform.
+
+- The platform does not stop the worker while the connection is open. So the worker
+  scales to zero only with `browser.workerIdleTimeout`.
+- One instance sends all its browser work through one connection. The platform then
+  starts no second worker for one instance.
+- Cloud Run ends a request after 60 minutes at most. It then closes the connection.
+  A browser operation in progress fails with `source_unavailable`, and its step tries
+  again.
+- Set `browser.workerMaxAge` below the request timeout of the platform. Keep a margin
+  for the longest browser operation and the longest login view. For example, with a
+  timeout of 60 minutes and a `browser.loginViewTimeout` of `10m`, set `45m`.
+- After a scale to zero, the next connect waits for the start of the worker.
+  Chromium can need more than `30s` to start. If the first connect fails, set a longer
+  `browser.workerConnectTimeout`.
+- Each scheduled session check of a browser connection opens the connection. So the
+  check schedules wake the worker, and they set the lowest cost of a worker that
+  scales to zero.
+
 ### The local worker of `zelkova dev`
 
 `zelkova dev` starts a local worker in Docker when three conditions are true. The
@@ -547,7 +634,9 @@ at its start. So restart it after you add a browser adapter.
 The command builds the image, and it writes a new secret to
 `.zelkova/browser-worker.secret`. It publishes the worker port on `127.0.0.1` only.
 It gives the container the seccomp profile of the package, so Chromium runs with its
-sandbox.
+sandbox. If your computer still refuses a user namespace, the worker stops. Then set
+`ZELKOVA_WORKER_ALLOW_NO_SANDBOX` to `1` in the environment of `zelkova dev`. The
+command gives that variable to the container.
 At its end, it stops the worker. Without Docker, the command stops and tells you to
 install Docker.
 

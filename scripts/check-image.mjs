@@ -1,7 +1,11 @@
 #!/usr/bin/env node
-// Check the container image of a new project, as SPECS.md, section "Deployment",
-// acceptance tests 1 to 3, states. Then check that the example project builds its
-// image with the same runtime stage.
+// Check the container image of a new project with three checks. Then check that the
+// example project builds its image with the same runtime stage.
+//
+// 1. `start` with a database answers /readyz with 200, and the process runs as UID 65532.
+// 2. `migrate` as a one-off command applies each migration and ends with exit code 0.
+// 3. The image holds no dev dependency of the project and no shell. It holds the
+//    `LICENSE` and `NOTICE` of each @zelkovajs package and /usr/share/doc/*/copyright.
 //
 // Usage: node scripts/check-image.mjs [npm|pnpm|yarn]
 //
@@ -105,14 +109,14 @@ async function checkProjectImage() {
 
   const env = ['-e', `ZELKOVA_DATABASE_URL=postgres://postgres:check@${db}:5432/zelkova`, '-e', `ZELKOVA_MASTER_KEY=${Buffer.alloc(32, 7).toString('base64')}`];
 
-  // Acceptance test 2: `migrate` as a one-off command on an empty database.
+  // Check 2: `migrate` as a one-off command on an empty database.
   const migrate = spawnSync('docker', ['run', '--rm', '--network', network, ...env, image, 'migrate'], { encoding: 'utf8' });
   console.log(migrate.stdout, migrate.stderr);
   check(migrate.status === 0 && /^Applied [1-9]\d* migration\(s\):$/m.test(migrate.stdout), 'migrate applies the migrations and ends with the exit code 0');
   const status = run('docker', ['run', '--rm', '--network', network, ...env, image, 'migrate', '--status']);
   check(/^Applied migrations: [1-9]/m.test(status) && /^Pending migrations: 0$/m.test(status), 'migrate --status shows no pending migration');
 
-  // Acceptance test 1: `start` answers /readyz with 200, as the user with UID 65532.
+  // Check 1: `start` answers /readyz with 200, as the user with UID 65532.
   const app = `${id}-app`;
   run('docker', ['run', '-d', '--name', app, '--network', network, '-p', '127.0.0.1::8080', ...env, image]);
   cleanup.unshift(['rm', '-f', app]);
@@ -129,7 +133,7 @@ async function checkProjectImage() {
   const proc = run('docker', ['exec', app, '/nodejs/bin/node', '-e', "process.stdout.write(require('fs').readFileSync('/proc/1/status', 'utf8'))"]);
   check(/^Uid:\s+65532\s/m.test(proc), 'the process runs as UID 65532');
 
-  // Acceptance test 3: the files of the image.
+  // Check 3: the files of the image.
   const container = run('docker', ['create', image]).trim();
   cleanup.unshift(['rm', '-f', container]);
   const files = run('sh', ['-c', `docker export ${container} | tar -t`]).split('\n');

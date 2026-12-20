@@ -16,7 +16,7 @@ import type { TestInstance } from '../../src/testing/index.js';
 import { PASSWORD, acceptInvite, mcpRpc } from './support.js';
 import type { RpcOptions } from './support.js';
 
-// SPECS.md, section "Entry points": the MCP server, with tools/list and tools/call.
+// The MCP server, with tools/list and tools/call.
 // The tests send raw JSON-RPC over HTTP, as Claude Code does, and use the SDK client once.
 
 @Workflow({ name: 'greet', description: 'Greets a person.', input: z.object({ name: z.string() }), version: 1, permissions: [] })

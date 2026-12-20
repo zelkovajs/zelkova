@@ -9,7 +9,7 @@ import { newHarness, openMigrated } from './support/harness.js';
 import type { Harness } from './support/harness.js';
 
 describe('blob format', () => {
-  it('writes the layout of the spec byte by byte', () => {
+  it('writes the blob layout byte by byte', () => {
     const nonce = Buffer.from('000102030405060708090a0b', 'hex');
     const ciphertext = Buffer.from('c0ffee', 'hex');
     const tag = Buffer.from('f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff', 'hex');
@@ -71,7 +71,7 @@ describe('Crypto', () => {
     await expect(store.crypto.decrypt(blob, ctx)).rejects.toMatchObject({ code: 'internal' });
   });
 
-  it('acceptance 5: a blob copied from row A to row B fails to decrypt with internal', async () => {
+  it('a blob copied from row A to row B fails to decrypt with internal', async () => {
     await sql`create table things (id text primary key, data_enc bytea not null)`.execute(store.db);
     const rowA = { table: 'things', column: 'data_enc', rowId: 'row-a' };
     const rowB = { table: 'things', column: 'data_enc', rowId: 'row-b' };

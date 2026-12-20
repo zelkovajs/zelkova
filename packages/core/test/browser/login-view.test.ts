@@ -2,8 +2,10 @@ import type { AddressInfo } from 'node:net';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller, LoginViewMessage } from '../../src/contracts/index.js';
 import { browserMigrations, createBrowser } from '../../src/browser/index.js';
+import { LOGIN_VIEW_CHECK_MS } from '../../src/browser/login-view.js';
 import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import type { SqlMigration } from '../../src/store/index.js';
@@ -13,8 +15,7 @@ import type { BrowserDriver, LoginViewPage, StorageState } from '@zelkovajs/adap
 
 import { MARKER, sessionWith } from './support.js';
 
-// The login view of SPECS.md, section "Browser connections", part 4 (#417), on a fake
-// page: acceptance tests 51 to 53, and the relay of the frames and the input. The test
+// The login view (#417) on a fake page: the limits of the view, and the relay of the frames and the input. The test
 // in packages/adapter-browser/test/login-view.test.ts runs the view on a real worker.
 
 let h: ServerHarness;
@@ -34,6 +35,10 @@ interface FakePage extends LoginViewPage {
 }
 
 let pages: FakePage[];
+/** The interval of the checks of a login view in the test. A test of the interval makes it short. */
+let checkMs: number;
+/** The state that each `openLoginView` call got. */
+let opened: Array<StorageState | null>;
 
 function fakePage(): FakePage {
   let onFrame: (frame: { data: string; sessionId: number }) => void = () => {};
@@ -66,7 +71,8 @@ function fakePage(): FakePage {
 
 const driver: BrowserDriver = {
   check: async () => null,
-  openLoginView: async () => {
+  openLoginView: async (state) => {
+    opened.push(state);
     const page = fakePage();
     pages.push(page);
     return page;
@@ -75,7 +81,7 @@ const driver: BrowserDriver = {
 
 beforeAll(async () => {
   h = await newServerHarness();
-  for (const statement of (browserMigrations[0] as SqlMigration).sql) await h.pg.query(statement);
+  for (const migration of browserMigrations as SqlMigration[]) for (const statement of migration.sql) await h.pg.query(statement);
 });
 
 afterAll(async () => {
@@ -92,6 +98,7 @@ async function startBrowser(settings: BrowserSettingsInput = {}): Promise<void> 
     access: h.access,
     declarations: [{ name: 'portal', adapter: 'portal', origins: ['https://portal.example.test'], loginUrl: 'https://portal.example.test/login', maxContexts: 1 }],
     settings,
+    clock: { ...systemClock, setTimeout: (callback, ms) => systemClock.setTimeout(callback, ms === LOGIN_VIEW_CHECK_MS ? checkMs : ms) },
     instanceId: 'test-instance',
     out: (line) => h.lines.push(JSON.parse(line) as Record<string, unknown>),
   });
@@ -106,6 +113,8 @@ async function startBrowser(settings: BrowserSettingsInput = {}): Promise<void> 
 beforeEach(async () => {
   await browser?.close();
   pages = [];
+  opened = [];
+  checkMs = LOGIN_VIEW_CHECK_MS;
   await h.pg.query('delete from browser_leases');
   await h.pg.query('delete from browser_connections');
   await h.pg.query("delete from logs where kind = 'admin'");
@@ -172,7 +181,7 @@ async function liveLeases(): Promise<number> {
 }
 
 describe('the login view WebSocket', () => {
-  it('acceptance 51: a member who is not the owner, and a page on a different origin, get 403', async () => {
+  it('a member who is not the owner, and a page on a different origin, get 403', async () => {
     expect(await refused(h.bob.cookie, PUBLIC_URL)).toBe('Unexpected server response: 403');
     await setOwner(h.bob.id);
     expect(await refused(h.bob.cookie, 'https://evil.example')).toBe('Unexpected server response: 403');
@@ -220,7 +229,7 @@ describe('the login view WebSocket', () => {
     await client.closed;
   });
 
-  it('acceptance 52: a second person gets busy; after the cancel, nothing is saved and no context stays open', async () => {
+  it('a second person gets busy; after the cancel, nothing is saved and no context stays open', async () => {
     await setOwner(h.bob.id);
     const first = await open(h.bob.cookie);
     await expect.poll(() => first.messages[0]?.type).toBe('ready');
@@ -276,6 +285,172 @@ describe('the login view WebSocket', () => {
     expect((await viewEntries()).map((meta) => meta['result'] ?? meta['event'])).toEqual(['start', 'saved']);
   });
 
+  it('gives the stored session only to the person of the last login (#816)', async () => {
+    await setOwner(h.bob.id);
+    await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
+    // The write-back of a run keeps the person of the login.
+    const { version } = await browser.sessions.read('portal');
+    await browser.sessions.write('portal', sessionWith('after-a-run'), version);
+
+    // alice holds zelkova:adapters, but the login is not hers.
+    const admin = await open(h.alice.cookie);
+    await expect.poll(() => admin.messages[0]?.type).toBe('ready');
+    admin.ws.close();
+    await admin.closed;
+    await expect.poll(liveLeases).toBe(0);
+    const owner = await open(h.bob.cookie);
+    await expect.poll(() => owner.messages[0]?.type).toBe('ready');
+    owner.ws.close();
+    await owner.closed;
+
+    expect(opened[0]).toBeNull();
+    expect(JSON.stringify(opened[1])).toContain('after-a-run');
+  });
+
+  it('gives no stored session after a session write of an older release', async () => {
+    await setOwner(h.bob.id);
+    await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
+    // An older instance saves a login of a different person, and writes neither login column.
+    await h.pg.query(`update browser_connections set session_version = session_version + 1, session_updated_by = $1`, [h.alice.id]);
+    const { version } = await browser.sessions.read('portal');
+    await browser.sessions.write('portal', sessionWith('after-a-run'), version);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    client.ws.close();
+    await client.closed;
+    expect(opened).toEqual([null]);
+  });
+
+  it('gives the login person only to a row that a person saved, at the migration', async () => {
+    const second = (browserMigrations as SqlMigration[])[1]!;
+    await h.pg.query('alter table browser_connections drop column session_login_by, drop column session_login_version');
+    await h.pg.query(
+      `insert into browser_connections (name, adapter, origins, login_url, status, session_enc, session_version, session_updated_by)
+       values ('by-person', 'a', '{}', 'https://a.test/', 'active', decode('00', 'hex'), 3, $1), ('by-run', 'a', '{}', 'https://a.test/', 'active', decode('00', 'hex'), 5, null),
+              ('logged-out', 'a', '{}', 'https://a.test/', 'needs-login', null, 2, $1)`,
+      [h.bob.id],
+    );
+    for (const statement of second.sql) await h.pg.query(statement);
+    const rows = await h.pg.query<{ name: string; session_login_by: string | null; session_login_version: string | null }>(
+      `select name, session_login_by, session_login_version::text from browser_connections where name <> 'portal' order by name`,
+      [],
+    );
+    expect(rows.rows).toEqual([
+      { name: 'by-person', session_login_by: h.bob.id, session_login_version: '3' },
+      { name: 'by-run', session_login_by: null, session_login_version: null },
+      { name: 'logged-out', session_login_by: null, session_login_version: null },
+    ]);
+  });
+
+  it('gives no stored session after a log out', async () => {
+    await setOwner(h.bob.id);
+    await browser.saveSession('portal', sessionWith('login-of-bob'), h.bob.id);
+    await browser.connections.logOut(session(h.bob.id), 'portal');
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    client.ws.close();
+    await client.closed;
+    expect(opened).toEqual([null]);
+  });
+
+  it('saves no session of a person who lost the owner role during the view (#817)', async () => {
+    await setOwner(h.bob.id);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    await setOwner(h.alice.id);
+    const page = pages[0]!;
+    page.state = sessionWith('login-of-bob');
+    page.navigate();
+    await client.closed;
+    expect(client.messages.at(-1)).toEqual({ type: 'closed', reason: 'error' });
+    expect(await browser.sessions.read('portal')).toMatchObject({ state: null });
+    expect(await browser.connections.get(session(h.alice.id), 'portal')).toMatchObject({ status: 'needs-login', session: null });
+  });
+
+  /** Opens the view of the owner Bob with a short interval. */
+  async function openForBob(): Promise<Client> {
+    await setOwner(h.bob.id);
+    checkMs = 50;
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    return client;
+  }
+
+  /** The view ended with `error` at a check of the interval, and saved nothing. */
+  async function endedWithoutSave(client: Client): Promise<void> {
+    await client.closed;
+    expect(client.messages.at(-1)).toEqual({ type: 'closed', reason: 'error' });
+    expect(pages[0]!.closed).toBe(true);
+    expect(await liveLeases()).toBe(0);
+    expect(await browser.sessions.read('portal')).toMatchObject({ state: null });
+    expect((await viewEntries()).map((meta) => meta['result'] ?? meta['event'])).toEqual(['start', 'error']);
+  }
+
+  it('ends at the next check after the suspension of the account, and saves nothing (#822)', async () => {
+    const client = await openForBob();
+    // The harness shares the account, so the test changes only the status and puts it back.
+    await h.pg.query(`update accounts set status = 'suspended' where id = $1`, [h.bob.id]);
+    // Bob is the owner still, so only the new check stops the save of this session.
+    pages[0]!.state = sessionWith('login-of-bob');
+    try {
+      await endedWithoutSave(client);
+    } finally {
+      await h.pg.query(`update accounts set status = 'active' where id = $1`, [h.bob.id]);
+    }
+  });
+
+  it('checks the person before the save, also between two checks of the interval (#822)', async () => {
+    await setOwner(h.bob.id);
+    const client = await open(h.bob.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    await h.pg.query(`update accounts set status = 'suspended' where id = $1`, [h.bob.id]);
+    try {
+      // The interval is 5 seconds here, so only the check before the save can stop this save.
+      pages[0]!.state = sessionWith('login-of-bob');
+      pages[0]!.navigate();
+      await endedWithoutSave(client);
+    } finally {
+      await h.pg.query(`update accounts set status = 'active' where id = $1`, [h.bob.id]);
+    }
+  });
+
+  it('ends at the next check after the end of the session of the person, and saves nothing (#822)', async () => {
+    const client = await openForBob();
+    // A different token is the same as a deleted session row. The test puts the token back.
+    await h.pg.query(`update auth_sessions set token = token || '-revoked' where user_id = $1`, [h.bob.id]);
+    // Bob is the owner still, so only the new check stops the save of this session.
+    pages[0]!.state = sessionWith('login-of-bob');
+    try {
+      await endedWithoutSave(client);
+    } finally {
+      await h.pg.query(`update auth_sessions set token = replace(token, '-revoked', '') where user_id = $1`, [h.bob.id]);
+    }
+  });
+
+  it('ends at the next check after the person lost the owner role, and saves nothing (#822)', async () => {
+    const client = await openForBob();
+    await setOwner(h.alice.id);
+    await endedWithoutSave(client);
+  });
+
+  it('ends after a lost right also when the session check of the site does not answer (#822)', async () => {
+    const client = await openForBob();
+    pages[0]!.loggedIn = () => new Promise(() => {});
+    pages[0]!.navigate();
+    await setOwner(h.alice.id);
+    await endedWithoutSave(client);
+  });
+
+  it('keeps the view of a person who keeps the right open across the checks (#822)', async () => {
+    const client = await openForBob();
+    await systemClock.sleep(300);
+    expect(client.messages).toEqual([{ type: 'ready', width: 800, height: 600 }]);
+    expect(pages[0]!.closed).toBe(false);
+    client.ws.close();
+    await client.closed;
+    await expect.poll(() => liveLeases()).toBe(0);
+  });
+
   it('ends at browser.loginViewTimeout and saves nothing', async () => {
     await startBrowser({ loginViewTimeout: '1s' });
     const client = await open(h.alice.cookie);
@@ -296,7 +471,7 @@ describe('the login view WebSocket', () => {
     expect(await liveLeases()).toBe(0);
   });
 
-  it('acceptance 53: no log entry, output line or reply holds a frame, a key or the session', async () => {
+  it('no log entry, output line or reply holds a frame, a key or the session', async () => {
     await setOwner(h.bob.id);
     const client = await open(h.bob.cookie);
     await expect.poll(() => client.messages[0]?.type).toBe('ready');

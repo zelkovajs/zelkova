@@ -1,7 +1,7 @@
 import { ERROR_RULES, ZelkovaError, toZelkovaError } from '../contracts/index.js';
 import type { ErrorCode, RequestId } from '../contracts/index.js';
 
-/** The API error body of SPECS.md, section "Core contracts", part "Errors". */
+/** The API error body of the core contracts. */
 export interface ErrorBody {
   error: {
     code: ErrorCode;

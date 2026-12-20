@@ -169,7 +169,7 @@ try {
   const alice = server.invite('alice@example.com', 'Alice', 'owner');
   const a = await newBrowser(A);
   const headers = (await a.page.goto(`${A}/invite/${alice.token}`)).headers();
-  check('check 8: the trial sends the CSP of SPECS.md unchanged', headers['content-security-policy'] === CSP, headers['content-security-policy']);
+  check('check 8: the trial sends the CSP of the console unchanged', headers['content-security-policy'] === CSP, headers['content-security-policy']);
   await statusAfter(a.page, /Choose/);
   await a.page.click('#invite-passkey');
   const aliceStatus = await statusAfter(a.page, /Signed in|failed/);

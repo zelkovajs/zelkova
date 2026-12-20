@@ -50,8 +50,7 @@ export interface ResetReport {
 }
 
 /**
- * The logic of `zelkova keys reset`. SPECS.md, section "System store", part "Key
- * rotation", states the rules. Without `confirm`, the call makes the checks and changes
+ * The logic of `zelkova keys reset`. Without `confirm`, the call makes the checks and changes
  * nothing. With `confirm`, it cancels each unfinished run whose input is lost, marks
  * each chat outbox item that is lost as acknowledged, and then marks the lost data keys
  * in one transaction. A failure after the cancel leaves the data keys as they were, so a

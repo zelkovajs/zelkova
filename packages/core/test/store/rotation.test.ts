@@ -88,7 +88,7 @@ describe('data key rotation', () => {
     await harness.pg.close();
   });
 
-  it('acceptance 18: an active key older than store.dataKeyRotation makes a new key, retires the old one, and writes one keys.rotate entry', async () => {
+  it('an active key older than store.dataKeyRotation makes a new key, retires the old one, and writes one keys.rotate entry', async () => {
     const store = await open();
     const [first] = await dataKeys(store);
 
@@ -117,7 +117,7 @@ describe('data key rotation', () => {
     ]);
   });
 
-  it('acceptance 6: rows written before and after a rotation both decrypt', async () => {
+  it('rows written before and after a rotation both decrypt', async () => {
     const store = await open();
     const before = await store.crypto.encrypt({ n: 1 }, ctx);
     clock.advance(31 * DAY_MS);
@@ -245,7 +245,7 @@ describe('data key rotation', () => {
     await encryptWithNewKey(restarted, 'new instance', first!.id);
   });
 
-  it('acceptance 19: a blob of a key that the instance did not load fails with source_unavailable while the key service is down', async () => {
+  it('a blob of a key that the instance did not load fails with source_unavailable while the key service is down', async () => {
     const a = await open();
     const b = await open();
     clock.advance(30 * DAY_MS);
@@ -281,7 +281,7 @@ describe('health of the key service', () => {
     await harness.pg.close();
   });
 
-  it('acceptance 17: two health checks within 60 seconds make one probe; masterKey is unavailable, and ok stays true', async () => {
+  it('two health checks within 60 seconds make one probe; masterKey is unavailable, and ok stays true', async () => {
     const provider = fakeKeyProvider();
     const clock = testClock();
     const options = { ...harness.options, masterKeyProvider: provider, clock };
@@ -306,7 +306,7 @@ describe('health of the key service', () => {
     }
   });
 
-  it('acceptance 14: while the key service is down, secret reads continue, and the health check reports it', async () => {
+  it('while the key service is down, secret reads continue, and the health check reports it', async () => {
     const provider = fakeKeyProvider();
     const options = { ...harness.options, masterKeyProvider: provider };
     await migrate(options);

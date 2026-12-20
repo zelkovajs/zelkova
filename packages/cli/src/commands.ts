@@ -44,6 +44,8 @@ export const COMMAND_VARIABLES: Readonly<Record<string, string>> = {
   ZELKOVA_NEW_MASTER_KEY: 'The new master key for the `env` provider: 32 bytes in Base64.',
   ZELKOVA_NEW_MASTER_KEY_REF:
     'The new master key for the `gcp-kms` provider: the resource name of the CryptoKey, without a key version.',
+  'ZELKOVA_MIGRATE_URL__*':
+    'The URL of the database of a PostgreSQL adapter with migrations, such as `ZELKOVA_MIGRATE_URL__CRM_DB` for the adapter `crm-db`. Use a role that can change the tables. Only `zelkova migrate` and `zelkova dev` read it. The running instance does not need it.',
 };
 
 export const COMMANDS: readonly CommandInfo[] = [
@@ -69,13 +71,13 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'dev',
     usage: ['Run from source, and restart on changes'],
     description:
-      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change. The application allows each new model automatically. If the project depends on `@zelkovajs/adapter-browser`, the application module of the entry has a browser adapter and `browser.workerUrl` is not set, the command also starts a local browser worker in Docker. It writes the worker secret to `.zelkova/browser-worker.secret`, and it stops the worker at its end.',
+      'Reads the development master key from `.zelkova/dev.key`, or creates it. Then it applies the pending migrations of Zelkova and of the application, and invites an owner if the database has no active owner. Last, it compiles the source, runs the application, and restarts it after each change. Before each restart, it applies the application migrations of the new source. It applies the migrations of a PostgreSQL adapter only if `ZELKOVA_MIGRATE_URL__<ADAPTER>` is set. The application allows each new model automatically. If the project depends on `@zelkovajs/adapter-browser`, the application module of the entry has a browser adapter and `browser.workerUrl` is not set, the command also starts a local browser worker in Docker. It writes the worker secret to `.zelkova/browser-worker.secret`, and it stops the worker at its end.',
     options: [
       { name: '--src', value: '<dir>', description: 'The source directory. The default is `src`.' },
       { name: '--entry', value: '<file>', description: 'The entry file in the source directory. The default is `src/main.ts`.' },
     ],
     // `zelkova dev` sets the master key variables and `ZELKOVA_DEV` itself.
-    variables: [...CONFIG_VARIABLES, 'ZELKOVA_DATABASE_URL', 'NODE_ENV', ...APP_VARIABLES.filter((name) => name !== 'ZELKOVA_DEV')],
+    variables: [...CONFIG_VARIABLES, 'ZELKOVA_DATABASE_URL', 'NODE_ENV', 'ZELKOVA_MIGRATE_URL__*', ...APP_VARIABLES.filter((name) => name !== 'ZELKOVA_DEV')],
     exitCodes: {
       0: 'zelkova dev stopped after SIGTERM or SIGINT.',
       2: 'The command line or the configuration is not valid, `NODE_ENV` is `production`, or the local browser worker did not start.',
@@ -108,9 +110,15 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'migrate',
     usage: ['Apply the migrations, or list them'],
     description:
-      'Applies each pending migration of the application and its modules. Then it cancels each unfinished run of a workflow version that the application does not have, with the reason `upgrade`.',
+      'Applies each pending migration of the Zelkova modules and of the application to the system store. Then it cancels each unfinished run of a workflow version that the application does not have, with the reason `upgrade`. Then it applies the migrations of each PostgreSQL adapter to the database of that adapter.',
     options: [
-      { name: '--status', description: 'List the applied and the pending migrations. Apply no migration.' },
+      { name: '--status', description: 'List the applied and the pending migrations of each database. Apply no migration.' },
+      {
+        name: '--baseline',
+        value: '<id>',
+        description:
+          'Record each pending application migration up to this ID as applied, and run none of them. Use it once for a database that has the tables already. Apply no other migration.',
+      },
       {
         name: '--entry',
         value: '<file>',
@@ -118,7 +126,7 @@ export const COMMANDS: readonly CommandInfo[] = [
           'The built entry file. Without it and without a built entry file, the command compiles `src/main.ts`. Without an application, the command cancels no run.',
       },
     ],
-    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
+    variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES, 'ZELKOVA_MIGRATE_URL__*'],
   },
   {
     name: 'keys rewrap',

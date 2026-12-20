@@ -3,7 +3,7 @@
 //
 // `checks.mjs` runs it against a local fake server. `manual.mjs` runs it against a real
 // runtime. #488 can copy the mapping into `packages/model-openai`. The prototype throws
-// a plain `TrialError` with the code of SPECS.md, in place of `ZelkovaError` of
+// a plain `TrialError` with the code of Zelkova, in place of `ZelkovaError` of
 // `@zelkovajs/adapter-kit`, so the trial needs no package of the workspace.
 
 /** The vendor name in a `vendor` part that this adapter writes and reads. */
@@ -80,7 +80,7 @@ function toMessages(message) {
     return message.content.map((part) => {
       if (part.type !== 'tool_result') throw new TrialError('invalid_input', `A tool message cannot hold the content part "${part.type}".`);
       // Chat Completions has no error flag on a tool result. The content already holds
-      // `{ "error": ... }` for an error (SPECS.md, section "LLM provider", the tool loop).
+      // `{ "error": ... }` for an error (the tool loop of the LLM provider).
       return { role: 'tool', tool_call_id: part.callId, content: part.content };
     });
   }
@@ -233,8 +233,8 @@ export async function send(url, init) {
 const CONTEXT_TOO_LONG = /context_length_exceeded|maximum context length|context length|context window|too many (input )?tokens|prompt is too long/i;
 
 /**
- * Maps an error reply to a `TrialError` with the rules of SPECS.md, section "Shipped
- * adapters", part "Model adapters". It reads the error body of OpenAI and vLLM,
+ * Maps an error reply to a `TrialError` with the rules of the model adapters.
+ * It reads the error body of OpenAI and vLLM,
  * `{ error: { message, type, code } }`, the older body of vLLM, `{ message, type, code }`,
  * and the body of Ollama, `{ error: "text" }`.
  */

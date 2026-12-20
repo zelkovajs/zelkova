@@ -171,14 +171,14 @@ The files below are for the contributors.
 
 | File | What it holds |
 | --- | --- |
-| [`WHITEPAPER.md`](WHITEPAPER.md) | The design of Zelkova, and the plan of the milestones |
-| [`SPECS.md`](SPECS.md) | The specification of each module |
 | [`docs/releasing.md`](docs/releasing.md) | The steps of a release |
 | [`docs/decisions/`](docs/decisions) | The records of design decisions |
 | [`.cluedoc/`](.cluedoc/README.md) | One paper for each feature, with diagrams |
 | [`packages/core/README.md`](packages/core/README.md) | The application module, with an example |
 | [`packages/cli/README.md`](packages/cli/README.md) | The `zelkova` command |
 | [`packages/create-zelkova/README.md`](packages/create-zelkova/README.md) | The `create-zelkova` command |
+
+The old design document, `WHITEPAPER.md`, is in the git history at the tag `v0.11.0`.
 
 ## Work on the repository
 

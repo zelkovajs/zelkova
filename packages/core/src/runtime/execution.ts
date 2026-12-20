@@ -299,7 +299,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       return;
     }
 
-    // SPECS.md, "Cancellation": the notification of a cancel reaches each instance. On the
+    // Cancellation: the notification of a cancel reaches each instance. On the
     // instance that executes the run, it aborts `ctx.signal`, so a step can stop early.
     const cancel = new AbortController();
     const unsubscribe = host.subscribe?.((id, status) => {
@@ -329,7 +329,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     const retentionMs = workflow.retentionMs ?? settings.defaultRetentionMs;
     const timeoutMs = workflow.timeoutMs ?? settings.defaultRunTimeoutMs;
 
-    // Step 1 of "Running a run": queued to running, in a step.
+    // The run moves from queued to running, in a step.
     const started = await durable.step(START_STEP, async () => {
       if (await records.transition({ id: runId, from: 'queued', to: 'running' })) return true;
       // A replay after a crash finds the run already running.
@@ -449,7 +449,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         const retryable = rule === 'always' || (rule === 'step-timeout' && failure.scope === 'step');
         // A step that started a `repeatSafe: false` tool never retries, whatever its error.
         if (failure.unsafe === true && failure.code !== 'non_retryable') {
-          // SPECS.md, "Router and runs", "Errors and edge cases": the run fails with
+          // After an unsafe step fails, the run fails with
           // `non_retryable`. `details.cause` keeps the code of the step's own error.
           const error = new ZelkovaError('non_retryable', message, { ...failure.details, step: name, cause: failure.code });
           errorSteps.set(error, name);
@@ -590,7 +590,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     let unnamedWaits = 0;
 
     /**
-     * A wait: SPECS.md, section "Router and runs", part "4. Behavior" (Waits). The run
+     * A wait. The run
      * waits in `Durable.recv`, and it keeps its place in its queue and in the instance
      * limit (decision 0002). The engine names of its steps start with `$wait:`. A user
      * step always has `#<attempt>` after its name, so the names never collide.
@@ -631,7 +631,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       // The time until the wait counts toward the run timeout. The time of the wait does not.
       await boundary();
       const prefix = `$wait:${name}`;
-      // Step 1: open the wait, and move the run to `waiting`.
+      // Open the wait, and move the run to `waiting`.
       const waitId = await durable.step(`${prefix}#open`, () =>
         waits.open({
           id: ids('wait'),
@@ -648,10 +648,10 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       return follow(name, waitId, schema);
     };
 
-    /** Steps 2 to 5 of "Waits": waits for the answer or the timeout of the open wait, and returns the answer. */
+    /** Waits for the answer or the timeout of the open wait, closes the wait, and returns the answer. */
     const follow = async (name: string, waitId: WaitId, schema: z.ZodTypeAny): Promise<WaitAnswer> => {
       const prefix = `$wait:${name}`;
-      // Steps 2 and 3: read the wait in a step. While it is open, wait for a message or
+      // Read the wait in a step. While it is open, wait for a message or
       // for its timeout. The step decides both, so a replay makes the same calls.
       let read: WaitState;
       for (let n = 1; ; n += 1) {
@@ -664,7 +664,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       // A cancel ended the wait. The cancel gave the run its status.
       if (read.state === 'cancelled' || read.state === 'missing') throw new Ended();
 
-      // Step 4: close the wait. An answered wait moves the run back to `running`. A wait
+      // Close the wait. An answered wait moves the run back to `running`. A wait
       // that timed out without a default fails the run.
       const end = await durable.step(`${prefix}#close`, () => waits.close({ runId, waitId, name, retentionMs }));
       if (end !== 'answered') {
@@ -675,7 +675,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       checkAbandoned();
       mark = clock.now().getTime();
 
-      // Step 5: parse the saved answer again with the zod schema of the code.
+      // Parse the saved answer again with the zod schema of the code.
       const answer = await waits.answer(waitId);
       const parsed = schema.safeParse(answer.value);
       if (!parsed.success) {
@@ -693,8 +693,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     let reloginWaits = 0;
 
     /**
-     * A re-login wait: SPECS.md, section "Router and runs", part "4. Behavior" (Re-login
-     * waits). The step `#open` asks the rule source of the browser module in the
+     * A re-login wait. The step `#open` asks the rule source of the browser module in the
      * transaction of the insert. The wait then ends when a person saves a session.
      * @returns true after the login, or at once if the source gives 'retry'; false if no
      *   source or no rule exists, so the error stays an ordinary error.
@@ -761,9 +760,9 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     };
 
     /**
-     * SPECS.md, section "Router and runs", part "4. Behavior" (Tools that must never
-     * repeat). The insert commits before the tool runs. If the row exists already, an
-     * earlier attempt started the tool, so the tool does not run again.
+     * A tool that must never repeat. The insert commits before the tool runs. If the row
+     * exists already, an earlier attempt started the tool, so the tool does not run
+     * again.
      */
     const markUnsafe = async (tool: string): Promise<void> => {
       const current = frames.getStore()?.current;
@@ -789,8 +788,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
     };
 
     /**
-     * SPECS.md, section "Tools, data contexts, and adapters", part "4. Behavior" (The
-     * commit of a restriction). The update commits at once, outside each step, so the
+     * The commit of a restriction. The update commits at once, outside each step, so the
      * restriction stays when the step fails later. The first restriction sets the models.
      * Each later one keeps only the models in both lists, in their order. One `UPDATE`
      * also adds the context, with the models after the read, at its first read. So the

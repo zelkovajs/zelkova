@@ -10,8 +10,7 @@ import { chromium } from 'playwright-core';
 import { INSTALL_CHROMIUM } from './install-chromium.js';
 import { startLocalWorker } from './local-worker.js';
 
-// The test helpers of `@zelkovajs/adapter-browser/testing` (#418). SPECS.md, section
-// "Testing module", part 4, states them. No helper reaches a real website.
+// The test helpers of `@zelkovajs/adapter-browser/testing` (#418). No helper reaches a real website.
 
 /** A file that a page of the fake site gives as a download. */
 export interface FakeFile {

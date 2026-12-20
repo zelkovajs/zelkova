@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 // The operator guides of the documentation website import the files of
-// examples/deployment/. This test checks each file against SPECS.md, section Deployment.
+// examples/deployment/. This test checks each file against the rules of the deployment.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = (path: string): string => readFileSync(join(root, path), 'utf8');
 

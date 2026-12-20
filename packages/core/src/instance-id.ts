@@ -19,8 +19,7 @@ const INSTANCE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
  *
  * Two instances with the same ID must not run at the same moment. At startup step 4,
  * the application takes the advisory lock `zelkova.instance.<id>`, so a second
- * instance with the ID stops. SPECS.md, section "Router and runs", part "The instance
- * ID", states the rule.
+ * instance with the ID stops.
  * @throws {StartupError} at step 1 if `ZELKOVA_INSTANCE_ID` holds a bad value.
  */
 export function instanceIdOf(cwd: string, env: Environment, host: string = hostname()): string {

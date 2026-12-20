@@ -9,7 +9,7 @@ import { PUBLIC_URL, newIdentityHarness, send, stepClock, tokenOf } from './supp
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { PASSWORD, attachAccess } from './support/oauth.js';
 
-// SPECS.md, section Identity, part 4: "Linking a channel account", flows 2 and 3.
+// Identity: the link of a chat account from the chat service, with a code or by email.
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -64,7 +64,7 @@ function linkTokenOf(url: string): string {
   return url.slice(`${PUBLIC_URL}/link/`.length);
 }
 
-/** Flow 2 up to the code: the bot starts a challenge for the platform user, and the person confirms it on the web. */
+/** The link with the code, up to the code: the bot starts a challenge for the platform user, and the person confirms it on the web. */
 async function confirmed(h: Harness, person: Caller, user = 'U1'): Promise<{ token: string; code: string }> {
   const { url } = await h.identity.links.startFromChannel(h.adapterId, user, 'alice.slack');
   const token = linkTokenOf(url);
@@ -99,7 +99,7 @@ describe('the link from a chat channel', () => {
     await expect(h.identity.links.startFromChannel(h.adapterId, 'U1')).rejects.toMatchObject({ code: 'not_found' });
   });
 
-  it('acceptance 8: a correct code from a different platform user gives no-match, and no link exists', async () => {
+  it('a correct code from a different platform user gives no-match, and no link exists', async () => {
     const h = await open();
     const { code } = await confirmed(h, h.alice, 'U1');
     expect(await h.identity.links.confirmFromChannel(h.adapterId, 'U2', code)).toBe('no-match');
@@ -108,7 +108,7 @@ describe('the link from a chat channel', () => {
     expect(await rows(h, 'select attempts from link_challenges')).toEqual([{ attempts: 0 }]);
   });
 
-  it('acceptance 9: the correct code from the same platform user links it with channel-code, and writes an admin entry', async () => {
+  it('the correct code from the same platform user links it with channel-code, and writes an admin entry', async () => {
     const h = await open();
     const { code } = await confirmed(h, h.alice, 'U1');
     expect(await h.identity.links.confirmFromChannel(h.adapterId, 'U1', code)).toBe('linked');
@@ -135,7 +135,7 @@ describe('the link from a chat channel', () => {
     ]);
   });
 
-  it('acceptance 10: five wrong codes delete the challenge, and the right code then gives no-match', async () => {
+  it('five wrong codes delete the challenge, and the right code then gives no-match', async () => {
     const h = await open();
     const { code } = await confirmed(h, h.alice, 'U1');
     for (let i = 1; i < LINK_CODE_MAX_ATTEMPTS; i += 1) {
@@ -148,7 +148,7 @@ describe('the link from a chat channel', () => {
     expect(await rows(h, 'select id from linked_identities')).toEqual([]);
   });
 
-  it('acceptance 12: a link of a chat account that Alice holds gives conflict for Bob, and her link does not change', async () => {
+  it('a link of a chat account that Alice holds gives conflict for Bob, and her link does not change', async () => {
     const h = await open();
     const first = await confirmed(h, h.alice, 'U1');
     expect(await h.identity.links.confirmFromChannel(h.adapterId, 'U1', first.code)).toBe('linked');
@@ -206,7 +206,7 @@ describe('the link from a chat channel', () => {
     await expect(h.identity.links.confirmOnWeb(byGrant, linkTokenOf(url))).rejects.toMatchObject({ code: 'permission_denied' });
   });
 
-  it('acceptance 17: the link token and the code appear in no table, log entry or later response', async () => {
+  it('the link token and the code appear in no table, log entry or later response', async () => {
     const h = await open();
     const { token, code } = await confirmed(h, h.alice, 'U1');
     const read = await h.identity.links.challenge(h.alice, token);
@@ -250,7 +250,7 @@ describe('the link from a chat channel', () => {
 });
 
 describe('the automatic link by email', () => {
-  it('acceptance 11: gives not_linked without autoLinkByEmail, and links on that request with the flag', async () => {
+  it('gives not_linked without autoLinkByEmail, and links on that request with the flag', async () => {
     const off = await open();
     await expect(off.identity.authenticate.adapter(off.credential, 'U1', { verifiedEmail: 'bob@example.com' })).rejects.toMatchObject({
       code: 'unauthenticated',

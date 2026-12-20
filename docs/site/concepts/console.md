@@ -13,7 +13,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Add a factor | `/enroll` | The passkey button and the form for an authenticator app, for an owner or an administrator with no factor. The section [Sign in](#sign-in) states the page |
 | Connect a client | `/consent` | The client that asks for access, and the permissions that it gets. The next section states the page |
 | Link a chat account | `/link/<token>` | The chat account that asks for a link, and the six-digit code for the bot. The section [Link a chat account](#link-a-chat-account) states the page |
-| Landing page | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
+| Apps | `/` | The console and the links of the application. The section [Links of the application](#links-of-the-application) states the page |
 | Home | `/home` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer, and the browser connections that you must log in to again |
 | Workflows | `/workflows` | Each workflow with its description and its version |
@@ -39,7 +39,7 @@ The header starts with the name of the console. The name links to `/`. The heade
 also shows your display name and your email, the link **My account** and **Sign out**.
 
 The sidebar at the left of each page holds the navigation. Its first group holds Home,
-Inbox, Workflows and Runs. It also holds Connections when you see a browser connection.
+Inbox, Workflows and Runs. It holds Apps before Home when `console.links` has a link. It also holds Connections when you see a browser connection.
 The group **Administration** holds People, Roles, Schedules, Chat services, Adapters,
 Secrets, Data contexts, Models, Logs, System and Administrators. The sidebar marks the
 page that is open.
@@ -294,12 +294,14 @@ Each link holds a `label` and an `href`. The `href` is a path on the origin of t
 console, such as `/services/`, or an `https` URL. Startup refuses each other value.
 The browser loads the page of a link in full, so the page need not be a console page.
 
-With one or more links, `/` is a landing page. The first entry has the name of the
-console and opens Home at `/home`. Each link follows in its order in the list. An entry
-with an `https` URL has a mark that shows a different site. The header shows no link
-of `console.links`.
+With one or more links, `/` is the page **Apps**, and the sidebar shows Apps as its
+first item. The first entry of the page has the name of the console and opens Home at
+`/home`. Each link follows in its order in the list. An entry with an `https` URL has a
+mark that shows a different site. The header and the sidebar show no link of
+`console.links`.
 
-With no link, the console has no landing page, and `/` opens Home at `/home`. A sign-in
+With no link, the console has no Apps page, and the sidebar has no Apps item. `/`
+opens Home at `/home`. A sign-in
 with a `return` path opens that path. A sign-in without one opens `/`.
 
 The variable `ZELKOVA__CONSOLE__LINKS` sets the links as a JSON array.
@@ -322,8 +324,10 @@ The server keeps these paths for itself: `/v1`, `/auth`, `/oauth2`, `/jwks`,
 Identity serves the OAuth metadata under `/.well-known`.
 
 A custom console must serve the pages that identity sends a person to: `/sign-in`,
-`/invite/<token>`, `/consent` and `/link/<token>`. The section "Console" of `SPECS.md` states the values and the
-calls of each page. To serve no console, set `console.enabled` to `false`. The API
+`/invite/<token>`, `/consent` and `/link/<token>`.
+[Build a custom console](../guides/custom-console.md) states the values and the
+calls of the first three pages. [Link a chat account](#link-a-chat-account) states the
+last page. To serve no console, set `console.enabled` to `false`. The API
 stays.
 
 The `/v1` API can change in a minor version before 1.0. The release notes name each
@@ -577,6 +581,26 @@ new credential to the adapter at once.
 
 To close the dialog and change nothing, click **Cancel**. After the revoke, the next
 request of the adapter fails. You cannot undo a revoke.
+
+### Adapters in the instance process
+
+If the setting `chat.adapters` has an entry, the section **Adapters in the instance
+process** shows the state of each entry:
+
+| State | What it means |
+| --- | --- |
+| Running on this instance | This instance runs the adapter. The text gives the ID of the instance |
+| Running on a different instance | A different instance holds the lock of the adapter and runs it |
+| Off | The first try did not end yet, or the adapter stopped and waits for the next try |
+| Failed | The last try or run failed on this instance. The instance tries again 60 seconds later |
+| Token refused | The chat service refused a token. The adapter starts again after a change of its secrets |
+
+The column **Last error** shows the error of a failed adapter or a refused token. The
+instance removes each token from the error before the page gets it.
+
+The instance that answers the request gives the state. Each instance keeps the state of
+its own tries. A failed instance releases the lock, so the next instance tries and gets
+its own error. A different instance can show a different state for up to 60 seconds.
 
 The list refreshes every 15 seconds. If a refresh fails, the page keeps the last list
 and the values that you typed in the form. It shows the error above them.
@@ -1029,6 +1053,10 @@ Zelkova saves the session. Each run that waits for the login then continues. The
 console then opens the page of the connection, and the page says that the login is
 complete.
 
+The view starts with the stored session only for the person of the last login. That
+person can, for example, skip a device check of the site. Each other person starts
+with an empty browser, and never sees the account of a different person.
+
 The view shows the size of the screen, at most 1280 × 720. The site can open only the
 allowed origins of the connection. A link to a different origin shows an error page.
 
@@ -1041,6 +1069,9 @@ The view closes, and Zelkova saves nothing, in these cases:
 - You click **Cancel**.
 - You leave the page or close the tab.
 - The time `browser.loginViewTimeout` passes. The default is 10 minutes.
+- You can no longer use the view. Zelkova checks this every 5 seconds. The check fails
+  when your session ends, or when an administrator suspends your account. It also
+  fails when you are no longer the owner and do not hold `zelkova:adapters`.
 
 The view works only with a Chromium browser on the worker. The page opens the WebSocket
 `GET /v1/browser-connections/<name>/login-view`. The route accepts only a request from
@@ -1059,6 +1090,10 @@ a cron expression and a time zone, for example `0 7 * * *` in `Asia/Seoul`. A
 connection without an owner cannot get a check setting. If an administrator removes
 or suspends the owner, the check setting stays. The page then shows that the check
 does not run.
+
+The session is the login of its owner. So a save of a different owner, or of no owner,
+deletes the session. The status becomes **Needs login**, and the new owner logs in. A
+save of the same owner keeps the session.
 
 The Adapters page links each browser adapter to the page of its connection.
 

@@ -2,7 +2,7 @@
 
 This checklist runs the milestone 2 scenario against a real instance, a real PostgreSQL
 server, a real model and a real Google Drive. The source of the scenario is
-`WHITEPAPER.md`, section Milestones, part "2. Approval". The automated form of the same
+`WHITEPAPER.md` (tag `v0.11.0`), section Milestones, part "2. Approval". The automated form of the same
 scenario is `examples/monthly-sales-report/test/scenario.test.ts`.
 
 A person does each step. Record the result as a comment on issue #239.

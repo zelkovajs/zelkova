@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-import { ZelkovaError, parseDuration, standardOutput, systemClock, writeLine } from './contracts/index.js';
+import { ZelkovaError, parseDuration, standardOutput, systemClock, timerMs, writeLine } from './contracts/index.js';
 import type { Clock, OutputLine, Permission, Timer } from './contracts/index.js';
 import { checkRoles, createAccess } from './access/index.js';
 import type { DeclaredPermissions, RunningAccess } from './access/index.js';
-import { CheckSession, browserBuiltIns, browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
+import { CheckSession, browserBuiltIns, browserOriginWarnings, browserPermissions, createBrowser, defineBrowserConnections, resolveBrowserSettings } from './browser/index.js';
 import type { BrowserDeclaration, RunningBrowser } from './browser/index.js';
-import { createChat, resolveChatSettings } from './chat/index.js';
-import type { ChatSessionManager } from './chat/index.js';
+import { createChat, injectFetch, resolveChatSettings, startChatAdapters } from './chat/index.js';
+import type { ChatSessionManager, LocalChatAdapters } from './chat/index.js';
 import { CONSOLE_ROOT } from './console.js';
 import { createData, defineAdapters, defineContexts } from './data/index.js';
 import type { AdapterRegistry, ContextRegistry } from './data/index.js';
@@ -27,14 +29,15 @@ import { createScheduler, resolveSchedulerSettings } from './scheduler/index.js'
 import type { RunningScheduler } from './scheduler/index.js';
 import { createServer } from './server/index.js';
 import type { ConsoleSettingsInput, RunningServer } from './server/index.js';
-import { BROWSER_WORKER_SECRET, browserAdapterProblems, browserWorkerProblems } from './browser-worker.js';
+import { BROWSER_WORKER_SECRET, browserAdapterProblems, browserWorkerProblems, browserWorkerWarning } from './browser-worker.js';
 import { checkStoreEnvironment, readsBootstrapVariables, openSystemStore, readSecretStore, startRetentionJob, tryHoldAdvisoryLock } from './store/index.js';
 import type { SecretStoreChoice } from './store/index.js';
-import type { HeldLock, MasterKeyProvider, OpenSystemStore, StoreConnection, StoreContribution } from './store/index.js';
+import type { HeldLock, MasterKeyProvider, OpenSystemStore, SqlMigration, StoreConnection, StoreContribution } from './store/index.js';
 import { chatClient, createTools, defineTools, mergeDeclared, modelClient, runtimeTools } from './tools/index.js';
 import type { ModelToolSet, ToolRegistry, ToolsModule } from './tools/index.js';
 import type { PushMetricExporter } from '@opentelemetry/sdk-metrics';
 
+import { appContributions, appMigrationsOf } from './app-migrations.js';
 import { moduleContributions, storeAccess } from './bootstrap.js';
 import type { CustomExecutorRetention } from './bootstrap.js';
 import type { StoreAccess } from './bootstrap.js';
@@ -50,8 +53,8 @@ import { resolveSettingRefs } from './setting.js';
 import { startTelemetry } from './telemetry.js';
 import type { AdapterAvailability, TelemetrySources } from './telemetry.js';
 
-// `ZelkovaApplication` is copied from SPECS.md, section "Application, configuration,
-// and command line", part "2. Public interface". `config` is an addition.
+// `ZelkovaApplication` is the public interface of the application. `config` is an
+// addition.
 
 export interface ZelkovaApplication {
   start(): Promise<void>;
@@ -179,6 +182,8 @@ interface Registries {
   /** The browser connections of the browser adapters. */
   browser: BrowserDeclaration[];
   container: Container;
+  /** The application migrations for the system store. */
+  migrations: SqlMigration[];
 }
 
 export const Zelkova = {
@@ -203,11 +208,14 @@ export const Zelkova = {
     const access = await storeAccess(config, env, options, cwd);
     const workerProblems = browserWorkerProblems(config, env);
     if (workerProblems.length > 0) throw new StartupError(1, workerProblems);
+    const workerWarning = browserWorkerWarning(config);
+    if (workerWarning !== undefined) writeLine(out, 'browser', 'warn', workerWarning);
     const secretStore = options.secretStore ?? (await secretStoreOf(env, cwd));
     const instanceId = instanceIdOf(cwd, env);
 
     // Steps 2 and 3.
     const registries = buildRegistries(optionsOfModule(appModule), config, out);
+    for (const warning of browserOriginWarnings(registries.browser)) writeLine(out, 'browser', 'warn', warning);
     return createApplication({ options, config, access, secretStore, registries, version: versionOf(cwd, env), instanceId, out, env });
   },
 };
@@ -351,6 +359,7 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
   };
   const adapters = attempt(() => defineAdapters(adapterInput));
   const browser = attempt(() => defineBrowserConnections(adapterInput));
+  const appMigrations = attempt(() => appMigrationsOf(options.migrations ?? [], adapterInput));
   const contexts = adapters === null ? null : attempt(() =>
     defineContexts(contextClasses, { adapters, others: [...workflowClasses, ...providers, ...toolClasses], models: Object.keys(models) }),
   );
@@ -388,7 +397,17 @@ function buildRegistries(options: ZelkovaModuleOptions, config: Configuration, o
     problems.push(...checkRoles(roles, declared).problems);
   }
   if (problems.length > 0) throw new StartupError(2, problems);
-  return { adapters: adapters!, contexts: contexts!, tools: tools!, workflows: workflows!, models, roles, browser: browser!, container };
+  return {
+    adapters: adapters!,
+    contexts: contexts!,
+    tools: tools!,
+    workflows: workflows!,
+    models,
+    roles,
+    browser: browser!,
+    container,
+    migrations: appMigrations!.store,
+  };
 }
 
 /** Each data and storage adapter of access management, and each model of the LLM provider. */
@@ -481,13 +500,17 @@ function createApplication(parts: ApplicationParts): StartedApplication {
   // its `runs` target must not call DBOS.
   const customExecutor: CustomExecutorRetention | undefined =
     options.executor === undefined ? undefined : { beforeDeleteRuns: options.beforeDeleteRuns };
-  const contributions: StoreContribution[] = moduleContributions({
-    databaseUrl: access.databaseUrl,
-    ...(customExecutor !== undefined ? { customExecutor } : {}),
-    bindings: registries.adapters.bindings(),
-    models: registries.models,
-    linkProviders: values.identity.linkProviders ?? [],
-  });
+  const contributions: StoreContribution[] = [
+    ...moduleContributions({
+      databaseUrl: access.databaseUrl,
+      ...(customExecutor !== undefined ? { customExecutor } : {}),
+      bindings: registries.adapters.bindings(),
+      models: registries.models,
+      linkProviders: values.identity.linkProviders ?? [],
+      chatAdapters: values.chat.adapters ?? [],
+    }),
+    ...appContributions(registries.migrations),
+  ];
 
   /** Stops each started module in reverse order. A failure of one module does not stop the others. */
   const stopModules = async (): Promise<void> => {
@@ -573,7 +596,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         step = 5;
         const logger = createLogger({ store, settings: values.logs, metrics, ...clockOption, ...quiet });
         store.attachLogger(logger);
-        // The spec flushes the logger after the runtime stops and before the adapters close.
+        // Flush the logger after the runtime stops and before the adapters close.
         let loggerClosed = false;
         const closeLogger = async (): Promise<void> => {
           if (loggerClosed) return;
@@ -617,14 +640,20 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           ...clockOption,
           ...quiet,
         });
-        const { maxDownloadBytes } = resolveBrowserSettings(values.browser);
+        const { maxDownloadBytes, workerIdleTimeoutMs, workerConnectTimeoutMs, workerMaxAgeMs } = resolveBrowserSettings(values.browser);
+        const adapterSettings = {
+          maxDownloadBytes,
+          workerConnectTimeoutMs,
+          ...(workerIdleTimeoutMs !== undefined ? { workerIdleTimeoutMs } : {}),
+          ...(workerMaxAgeMs !== undefined ? { workerMaxAgeMs } : {}),
+        };
         const bindBrowser = (connection: string, instance: BrowserConnectionAdapter): void => {
           const url = values.browser.workerUrl;
           const secret = env[BROWSER_WORKER_SECRET];
           // Startup steps 1 and 2 refuse a browser adapter without them, so this is a defect.
           if (url === undefined || secret === undefined) throw new ZelkovaError('internal', 'The browser worker has no URL or no secret.');
           const proxy = options.browserWorkerProxy;
-          const driver = instance.bind(browser.sessions, { url, secret, ...(proxy !== undefined ? { proxy } : {}) }, { maxDownloadBytes });
+          const driver = instance.bind(browser.sessionsFor(connection), { url, secret, ...(proxy !== undefined ? { proxy } : {}) }, adapterSettings);
           browser.drivers.set(connection, driver);
         };
         const accessModule = await createAccess({
@@ -744,7 +773,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // createRuntime got the rule source before its executor started. From now on, each
         // save of a session also answers the re-login waits of its connection.
         browser.useRelogins(runtime.relogins);
-        // A suspension cancels each unfinished run of the account (SPECS.md, "Cancellation").
+        // A suspension cancels each unfinished run of the account.
         // Identity emits the event after the commit, on the instance that suspended the account.
         let runtimeOpen = true;
         identity.on('account.suspended', (accountId) => {
@@ -805,7 +834,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         stoppers.push({ name: 'scheduler', stop: () => scheduler.close() });
         // The first tick comes one scheduler.tick later, so the check records agree with the rows before it.
         await browser.useSchedules(scheduler.managed);
-        // A suspension disables each schedule that runs as the account (SPECS.md, "Scheduled tasks").
+        // A suspension disables each schedule that runs as the account.
         identity.on('account.suspended', (accountId) => {
           scheduler.pauseSchedulesOf(accountId).catch((error: unknown) => {
             writeLine(out, 'scheduler', 'error', 'The scheduler did not disable the schedules of a suspended account.', {
@@ -818,6 +847,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         // Step 8: the entry points. `/readyz` answers 200 only from now.
         step = 8;
         const consoleRoot = consoleRootOf(options, values.console);
+        // The adapters start after the server, so the server reads their state through this variable.
+        let chatAdapters: LocalChatAdapters | null = null;
         const server = createServer({
           identity,
           access: accessModule,
@@ -835,6 +866,8 @@ function createApplication(parts: ApplicationParts): StartedApplication {
           mcp: values.mcp,
           version: parts.version,
           contributions,
+          pendingAdapterMigrations: () => accessModule.pendingMigrations(),
+          chatAdapters: () => chatAdapters?.states() ?? [],
           metrics,
           ...(consoleRoot !== null ? { consoleRoot, builtInConsole: resolve(consoleRoot) === resolve(CONSOLE_ROOT) } : {}),
           ...(options.host !== undefined ? { host: options.host } : {}),
@@ -843,6 +876,24 @@ function createApplication(parts: ApplicationParts): StartedApplication {
         });
         stoppers.push({ name: 'server', stop: () => server.close() });
         await server.listen();
+        // The adapters in the process start after the server and stop before it, so the events in progress finish (#832).
+        const requireFromProject = createRequire(join(options.cwd ?? process.cwd(), 'package.json'));
+        chatAdapters = startChatAdapters({
+          entries: values.chat.adapters ?? [],
+          load: async (pkg) => ((await import(pathToFileURL(requireFromProject.resolve(pkg)).href)) as { default: never }).default,
+          lock: (name) => tryHoldAdvisoryLock(store.db, name),
+          secrets: store.secrets,
+          credential: async (name) => {
+            const { registration, credential } = await identity.localAdapterCredential(name);
+            return { credential, autoLinkByEmail: registration.autoLinkByEmail };
+          },
+          fetch: injectFetch(server.fastify),
+          clock: options.instanceLockClock ?? options.clock ?? systemClock,
+          out,
+          instance: parts.instanceId,
+        });
+        const localChatAdapters = chatAdapters;
+        stoppers.push({ name: 'chat adapters', stop: () => localChatAdapters.close() });
 
         modules = { store, logger, identity, access: accessModule, llm, runtime, chat, scheduler, browser, server };
         state = 'started';
@@ -867,7 +918,7 @@ function createApplication(parts: ApplicationParts): StartedApplication {
       stopping = (async () => {
         let timer: NodeJS.Timeout | undefined;
         const timeout = new Promise<'timeout'>((resolve) => {
-          timer = setTimeout(() => resolve('timeout'), shutdownTimeoutMs);
+          timer = setTimeout(() => resolve('timeout'), timerMs(shutdownTimeoutMs));
           timer.unref();
         });
         const result = await Promise.race([stopModules().then(() => 'done' as const), timeout]);

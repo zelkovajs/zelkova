@@ -37,8 +37,7 @@ export class FakeSystemDatabase {
 
 /**
  * A fake of the static DBOS class in one process. DBOS does not run on PGlite
- * (decision 0001), so this fake shows only that the executor calls DBOS as SPECS.md
- * states. It records each call, and it runs each started workflow at once.
+ * (decision 0001), so this fake shows only how the executor calls DBOS. It records each call, and it runs each started workflow at once.
  *
  * The fake keeps its workflows and step outputs in a `FakeSystemDatabase`. As DBOS
  * 5.7 does, `launch` recovers each `PENDING` workflow of its own executor ID. A

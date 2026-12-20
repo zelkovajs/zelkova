@@ -15,7 +15,7 @@ import { completeInvitation, findOpenInvitation, reopenInvitation } from '../inv
 import type { OpenInvitation } from '../invitations.js';
 import { snakeCase } from './oauth.js';
 
-/** A signed-in person adds a passkey only with a session younger than this (SPECS.md, Identity, part 4). */
+/** A signed-in person adds a passkey only with a session younger than this. */
 export const FRESH_SESSION_MS = 10 * 60 * 1_000;
 
 /** The `context` of a passkey registration for the invitation with this token. */
@@ -24,7 +24,7 @@ const INVITE_CONTEXT = 'invite:';
 /** The `context` of a passkey registration at `/enroll`, with the enrollment cookie. */
 const ENROLL_CONTEXT = 'enroll';
 
-/** An enrollment cookie stays valid for this time (SPECS.md, Identity, part 4). */
+/** An enrollment cookie stays valid for this time. */
 export const ENROLLMENT_MS = 10 * 60 * 1_000;
 
 /** The name of the enrollment cookie. Better Auth adds its prefix. */
@@ -121,10 +121,10 @@ async function factorsOf(deps: IdentityDeps, accountId: string): Promise<{ passk
 }
 
 /**
- * The startup step of the factor rule (SPECS.md, Identity, "The factor rule for
- * administrators"). With `identity.requireMfaForAdmins` on, it ends each session of an
- * owner or an administrator with no factor. Such a session started before the rule
- * applied. The person signs in again and enrolls at `/enroll`.
+ * The startup step of the factor rule for administrators. With
+ * `identity.requireMfaForAdmins` on, it ends each session of an owner or an administrator
+ * with no factor. Such a session started before the rule applied. The person signs in
+ * again and enrolls at `/enroll`.
  *
  * One transaction deletes the rows and writes one `account.end-sessions` admin entry for
  * each account. Two instances can run the step at the same time: PostgreSQL deletes
@@ -180,7 +180,7 @@ export async function endSessionsWithoutFactor(deps: IdentityDeps): Promise<numb
 
 /**
  * The factor rule of the `session.create.before` hook, for an owner or an administrator
- * under `identity.requireMfaForAdmins` (SPECS.md, Identity, part 4). A new session needs
+ * under `identity.requireMfaForAdmins`. A new session needs
  * a path that proves a factor. A password sign-in of an account with TOTP also passes:
  * the `twoFactor` plugin deletes that session in the same request and asks for the code.
  *
@@ -267,7 +267,7 @@ async function asAccount<T>(ctx: AnyContext, accountId: string, call: (headers: 
 
 /**
  * The passkey plugin, the `twoFactor` plugin and the rules of identity for them
- * (SPECS.md, Identity, parts 4 and 6, and decision 0005):
+ * (decision 0005):
  *
  * - The RP ID is the host name of `server.publicUrl`, and the only allowed origin is
  *   its origin. So `server.allowedOrigins` gives no passkey access.
@@ -329,7 +329,7 @@ async function registrationUser(options: FactorPluginOptions, ctx: AnyContext, c
 
 /**
  * Runs after the check of the attestation, before the plugin writes the passkey. For an
- * invitation it does step 3 of the invitation flow: the user row with the account ID,
+ * invitation it accepts the invitation: the user row with the account ID,
  * then the transaction that marks the invitation used and the account active.
  *
  * Better Auth gets no transaction from the store, so the passkey write commits apart. If
@@ -386,7 +386,7 @@ function fieldOf(value: unknown, field: string): unknown {
 
 /**
  * The admin entry of a factor change. Better Auth runs its own transactions, so the
- * entry goes into the transaction after the change (SPECS.md, Logger, part 2). No entry
+ * entry goes into the transaction after the change. No entry
  * holds a secret, a code or a public key.
  */
 async function writeFactorEntry(deps: IdentityDeps, accountId: string, action: string, factor?: 'passkey' | 'totp'): Promise<void> {
@@ -407,7 +407,7 @@ function factorRulesPlugin(options: FactorPluginOptions): BetterAuthPlugin {
   return {
     id: 'zelkova-factors',
     endpoints: {
-      // TOTP enrollment with the enrollment cookie and no session, step 1: the secret and
+      // TOTP enrollment with the enrollment cookie and no session, first request: the secret and
       // the backup codes. The `twoFactor` plugin checks the password.
       zelkovaEnrollTotp: createAuthEndpoint('/enroll/totp', { method: 'POST' }, async (ctx) => {
         const { accountId } = await enrollmentOf(deps, ctx);
@@ -418,7 +418,7 @@ function factorRulesPlugin(options: FactorPluginOptions): BetterAuthPlugin {
         return ctx.json({ totpURI: result.totpURI, backupCodes: result.backupCodes });
       }),
 
-      // Step 2: the first code ends the enrollment and starts the session. With
+      // Second request: the first code ends the enrollment and starts the session. With
       // `oauth_query`, the OAuth plugin then continues the authorization.
       zelkovaEnrollTotpVerify: createAuthEndpoint('/enroll/totp/verify', { method: 'POST' }, async (ctx) => {
         const { identifier, accountId } = await enrollmentOf(deps, ctx);
@@ -483,7 +483,7 @@ function factorRulesPlugin(options: FactorPluginOptions): BetterAuthPlugin {
           }),
         },
         {
-          // A trusted device skips TOTP for 30 days. SPECS.md refuses it.
+          // A trusted device skips TOTP for 30 days. Identity refuses it.
           matcher: (ctx) => ctx.path === '/two-factor/verify-totp' || ctx.path === '/two-factor/verify-backup-code',
           handler: createAuthMiddleware(async (ctx) => {
             if (fieldOf(ctx.body, 'trustDevice') === true) {

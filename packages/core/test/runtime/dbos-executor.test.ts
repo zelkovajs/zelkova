@@ -140,7 +140,7 @@ describe('dbosExecutor', () => {
   });
 });
 
-// The shutdown drain of SPECS.md, section "Router and runs", part "Shutdown" (#645).
+// The shutdown drain (#645).
 describe('the shutdown drain of dbosExecutor', () => {
   async function start(dbos: FakeDbos, settings: RuntimeSettingsInput = {}): Promise<Harness> {
     return newHarness({

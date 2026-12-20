@@ -16,8 +16,9 @@
 # The sample workflow reads the database `app` as the role `app_reader`. Create both
 # with steps 1 and 2 of README.md, through `docker compose exec db psql -U postgres`.
 #
-# The three services share the network `private`. Only the instance publishes a port,
-# on 127.0.0.1. PostgreSQL and the browser worker publish no port.
+# The instance and PostgreSQL share the network `private`. The instance and the browser
+# worker share the network `browser`, so the worker cannot reach PostgreSQL. Only the
+# instance publishes a port, on 127.0.0.1.
 name: zelkova-app
 
 services:
@@ -40,7 +41,7 @@ services:
       # ZELKOVA_BROWSER_WORKER_SECRET: ${ZELKOVA_BROWSER_WORKER_SECRET:?Set ZELKOVA_BROWSER_WORKER_SECRET.}
     ports:
       - 127.0.0.1:8080:8080
-    networks: [private]
+    networks: [private, browser]
     depends_on:
       db:
         condition: service_healthy
@@ -80,11 +81,13 @@ services:
       - seccomp=./node_modules/@zelkovajs/adapter-browser/worker/seccomp.json
     environment:
       ZELKOVA_BROWSER_WORKER_SECRET: ${ZELKOVA_BROWSER_WORKER_SECRET:-}
-    networks: [private]
+    # This network is not `internal`, because the worker must reach the websites.
+    networks: [browser]
     restart: unless-stopped
 
 networks:
   private: {}
+  browser: {}
 
 volumes:
   db-data: {}

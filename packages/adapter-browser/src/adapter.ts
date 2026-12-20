@@ -12,10 +12,10 @@ import type {
 import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
 
 import { abortError, connectionFailed, credentialRejected, scriptError } from './errors.js';
-import { WORKER_PROXY_SERVER, useWorker, workerProxy } from './worker.js';
-import type { WorkerUse } from './worker.js';
+import { CONNECT_TIMEOUT_MS, WORKER_PROXY_SERVER, useWorker, workerProxy } from './worker.js';
+import type { WorkerHold, WorkerUse } from './worker.js';
 
-// The browser adapter of SPECS.md, section "Browser connections". `@BrowserAdapter`
+// The browser adapter. `@BrowserAdapter`
 // turns a class with `isLoggedIn(page)` and `@BrowserOperation` methods into a data
 // adapter. The core gives each instance the port and the worker through `bind`.
 
@@ -39,9 +39,18 @@ export interface BrowserAdapterConfig {
   maxContexts?: number;
 }
 
-/** What a class of `@BrowserAdapter` has: the session check. */
+/** What a class of `@BrowserAdapter` has: the session check, and optionally the sign-in pages of the site. */
 export interface BrowserSite {
   isLoggedIn(page: Page): Promise<boolean>;
+  /**
+   * The URLs of the sign-in pages of the site, for example
+   * `'https://accounts.google.com/v3/signin/'`. When `isLoggedIn` or an operation fails
+   * on the page of such a URL, the session is logged out (#835). A page URL matches when
+   * its origin is the origin of the pattern and its path starts with the path of the
+   * pattern. The query and the fragment do not count. So a pattern in the query of a
+   * different site does not match. Each pattern is code of the adapter.
+   */
+  readonly signInUrls?: readonly string[];
 }
 
 const OPERATIONS = new WeakMap<object, Map<string, AdapterOperation>>();
@@ -81,6 +90,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
     const adapter = class implements BrowserConnectionAdapter {
       readonly browser: BrowserConnectionAdapter['browser'];
       readonly #site: BrowserSite;
+      readonly #signIn: readonly URL[];
       #bound: Bound | null = null;
 
       constructor(config: BrowserAdapterConfig) {
@@ -89,6 +99,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
         if (typeof this.#site.isLoggedIn !== 'function') {
           throw new ZelkovaError('invalid_input', `The browser adapter "${options.kind}" has no method isLoggedIn(page).`, { kind: options.kind });
         }
+        this.#signIn = readSignIn(this.#site.signInUrls, options.kind);
       }
 
       operations(): Readonly<Record<string, AdapterOperation>> {
@@ -97,8 +108,8 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
 
       bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver {
         void this.#bound?.worker.release();
-        this.#bound = { sessions, worker: useWorker(worker), secret: worker.secret, proxy: worker.proxy ?? WORKER_PROXY_SERVER, settings };
-        return driverOf(this.browser, this.#site, this.#bound);
+        this.#bound = { sessions, worker: useWorker(worker, settings), secret: worker.secret, proxy: worker.proxy ?? WORKER_PROXY_SERVER, settings };
+        return driverOf(this.browser, this.#site, this.#signIn, this.#bound);
       }
 
       /** A browser adapter has no credential. The session comes from the port at each call. */
@@ -140,7 +151,7 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
             if (ctx.signal.aborted) throw abortError(ctx.signal, connection);
           };
           const result = await withContext(this.browser, bound, state, ctx.signal, null, async (context, page, browser) => {
-            const valid = await checkSession(this.#site, page, browser, connection);
+            const valid = await checkSession(this.#site, this.#signIn, page, browser, connection);
             stopIfAborted();
             if (!valid) {
               await bound.sessions.markExpired(connection, version);
@@ -153,18 +164,22 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
               idempotencyKey: ctx.idempotencyKey,
               download: (action) => download(page, context, action, bound.settings.maxDownloadBytes, connection),
             };
+            const atSignIn = watchSignIn(page, this.#signIn);
             let value: unknown;
             try {
               value = await run.call(this.#site, page, parsed.data, opContext);
             } catch (error) {
               if (ctx.signal.aborted) throw abortError(ctx.signal, connection);
-              // The script can fail because the site ended the session. A second check on a
-              // new page of the same context tells this case from the other errors.
+              // The script can fail because the site ended the session. A sign-in page, or a
+              // second check on a new page of the same context, tells this case from the
+              // other errors.
               if (browser.isConnected()) {
-                const again = await context.newPage().then(
-                  (second) => this.#site.isLoggedIn(second),
-                  () => null,
-                ).catch(() => null);
+                const again = atSignIn()
+                  ? false
+                  : await context.newPage().then(
+                      (second) => checkSession(this.#site, this.#signIn, second, browser, connection),
+                      () => null,
+                    ).catch(() => null);
                 stopIfAborted();
                 if (again === false && browser.isConnected()) {
                   await bound.sessions.markExpired(connection, version);
@@ -200,6 +215,11 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
     markBrowserAdapter(adapter);
     return adapter;
   }) as unknown as ClassDecorator;
+}
+
+/** The longest wait for the worker to open a context: `browser.workerConnectTimeout`. */
+function connectWaitMs(bound: Bound): number {
+  return bound.settings.workerConnectTimeoutMs ?? CONNECT_TIMEOUT_MS;
 }
 
 /** The port, the worker and the settings of a bound instance. */
@@ -245,7 +265,7 @@ async function withContext<T>(
   fn: (context: BrowserContext, page: Page, browser: Browser) => Promise<T>,
 ): Promise<T> {
   const { connection } = view;
-  let browser: Browser | null = null;
+  let browser = null as Browser | null;
   let context: BrowserContext | null = null;
   // A second `close` of Playwright does not wait for the first one. So each close here
   // waits for the same promise, and the call ends only after the context closed.
@@ -253,20 +273,80 @@ async function withContext<T>(
   const close = (): Promise<void> | undefined => (context === null ? undefined : (closing ??= context.close().catch(() => {})));
   const onAbort = (): void => void close();
   signal?.addEventListener('abort', onAbort, { once: true });
+  const call = bound.worker.hold();
   try {
-    browser = await untilAbort(bound.worker.browser(), signal);
-    context = await newContext(browser, view, bound, state, viewport);
+    context = await openContext(call, signal, connectWaitMs(bound), (opened) => {
+      browser = opened;
+      return newContext(opened, view, bound, state, viewport);
+    });
     if (signal?.aborted) throw abortError(signal, connection);
     // Playwright does not end a `newPage` when the context closes during it. So the work
     // also ends at the abort, and the `finally` below waits for the close.
     const page = await untilAbort(context.newPage(), signal);
-    return await untilAbort(fn(context, page, browser), signal);
+    return await untilAbort(fn(context, page, browser!), signal);
   } catch (error) {
     if (signal?.aborted) throw abortError(signal, connection);
     throw scriptError(error, connection, browser?.isConnected() ?? false);
   } finally {
     signal?.removeEventListener('abort', onAbort);
     await close();
+    call.end();
+  }
+}
+
+/**
+ * Opens a context on the browser of the call. If `open` fails and the browser lost its
+ * connection, the call connects again once and opens the context on the new browser.
+ * No work of the call started yet, so this is safe (#807).
+ *
+ * The worker must answer each `open` within `waitMs`. Playwright sends no keepalive, so
+ * on a half-open WebSocket `open` waits forever and the browser stays connected. At
+ * `waitMs`, the call closes that browser. `open` then fails, and the call connects
+ * again once (#870).
+ */
+async function openContext(
+  call: WorkerHold,
+  signal: AbortSignal | null,
+  waitMs: number,
+  open: (browser: Browser) => Promise<BrowserContext>,
+): Promise<BrowserContext> {
+  const browser = await untilAbort(call.browser(), signal);
+  try {
+    return await answered(browser, open(browser), waitMs, signal);
+  } catch (error) {
+    if ((browser.isConnected() && !unanswered.has(browser)) || signal?.aborted) throw error;
+    const next = await untilAbort(call.reconnect(), signal);
+    return answered(next, open(next), waitMs, signal);
+  }
+}
+
+/**
+ * Each browser that the limit of `answered` closed. Playwright can reject `newContext`
+ * before `isConnected()` gives false, so `openContext` reads this set too.
+ */
+const unanswered = new WeakSet<Browser>();
+
+/**
+ * Waits for the context from `browser`. Without an answer within `waitMs`, it closes
+ * `browser`, and `opening` fails. After an abort, a context that comes later closes.
+ */
+async function answered(browser: Browser, opening: Promise<BrowserContext>, waitMs: number, signal: AbortSignal | null): Promise<BrowserContext> {
+  const timer = setTimeout(() => {
+    unanswered.add(browser);
+    void browser.close().catch(() => {});
+  }, waitMs);
+  timer.unref();
+  const settled = opening.finally(() => clearTimeout(timer));
+  try {
+    return await untilAbort(settled, signal);
+  } catch (error) {
+    if (signal?.aborted) {
+      settled.then(
+        (context) => context.close().catch(() => {}),
+        () => {},
+      );
+    }
+    throw error;
   }
 }
 
@@ -297,12 +377,52 @@ function newContext(
   });
 }
 
+/** The sign-in URLs of the site, parsed once. Each one must be an `http:` or `https:` URL. */
+function readSignIn(urls: readonly string[] | undefined, kind: string): readonly URL[] {
+  if (urls === undefined) return [];
+  const parsed = Array.isArray(urls) ? urls.map((url: unknown) => (typeof url === 'string' ? URL.parse(url) : null)) : [null];
+  if (parsed.some((url) => url === null || (url.protocol !== 'http:' && url.protocol !== 'https:'))) {
+    throw new ZelkovaError('invalid_input', `Each signInUrls entry of the browser adapter "${kind}" must be an http: or https: URL.`, { kind });
+  }
+  return Object.freeze(parsed as URL[]);
+}
+
 /**
- * Runs the session check. It is false only when `isLoggedIn` returns false on a
- * browser that is still connected. A lost browser is `connection_failed`.
+ * Watches the main frame of the page. The function that it gives is true when the page
+ * URL, or the URL of the last navigation request, matches a sign-in URL. The request
+ * counts also when the filter proxy refuses it.
  */
-async function checkSession(site: BrowserSite, page: Page, browser: Browser, connection: string): Promise<boolean> {
-  const result = await site.isLoggedIn(page);
+function watchSignIn(page: Page, signIn: readonly URL[]): () => boolean {
+  if (signIn.length === 0) return () => false;
+  let requested: string | null = null;
+  page.on('request', (request) => {
+    try {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) requested = request.url();
+    } catch {
+      // A request of a service worker has no frame.
+    }
+  });
+  const matches = (raw: string | null): boolean => {
+    const url = raw === null ? null : URL.parse(raw);
+    return url !== null && signIn.some((pattern) => url.origin === pattern.origin && url.pathname.startsWith(pattern.pathname));
+  };
+  return () => matches(page.url()) || matches(requested);
+}
+
+/**
+ * Runs the session check. It is false when `isLoggedIn` returns false on a browser that
+ * is still connected. It is also false when `isLoggedIn` fails on a sign-in page of the
+ * site (#835). A lost browser is `connection_failed`.
+ */
+async function checkSession(site: BrowserSite, signIn: readonly URL[], page: Page, browser: Browser, connection: string): Promise<boolean> {
+  const atSignIn = watchSignIn(page, signIn);
+  let result: boolean;
+  try {
+    result = await site.isLoggedIn(page);
+  } catch (error) {
+    if (browser.isConnected() && atSignIn()) return false;
+    throw error;
+  }
   if (result === false && !browser.isConnected()) throw connectionFailed(connection, 'lost its browser');
   return result !== false;
 }
@@ -416,20 +536,25 @@ async function download(
 }
 
 /** The driver of one connection, for the session check, the upload check and the login view of the core. */
-function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): BrowserDriver {
+function driverOf(view: ConnectionView, site: BrowserSite, signIn: readonly URL[], bound: Bound): BrowserDriver {
   const filtered = async (context: BrowserContext): Promise<StorageState> =>
     filterStorageState(await context.storageState({ indexedDB: true }), view.origins);
   return {
     check: (state) =>
       withContext(view, bound, state, null, null, async (context, page, browser) =>
-        (await checkSession(site, page, browser, view.connection)) ? filtered(context) : null,
+        (await checkSession(site, signIn, page, browser, view.connection)) ? filtered(context) : null,
       ),
 
     async openLoginView(state, viewport) {
-      const browser = await bound.worker.browser();
+      // An open login view keeps the connection open until its close.
+      const call = bound.worker.hold();
+      let browser = null as Browser | null;
       let opened: BrowserContext | null = null;
       try {
-        const context = await newContext(browser, view, bound, state, viewport);
+        const context = await openContext(call, null, connectWaitMs(bound), (current) => {
+          browser = current;
+          return newContext(current, view, bound, state, viewport);
+        });
         opened = context;
         const page = await context.newPage();
         const cdp = await context.newCDPSession(page);
@@ -449,11 +574,12 @@ function driverOf(view: ConnectionView, site: BrowserSite, bound: Bound): Browse
               await second.close().catch(() => {});
             }
           },
-          close: () => context.close().catch(() => {}),
+          close: () => context.close().catch(() => {}).finally(call.end),
         };
       } catch (error) {
         await opened?.close().catch(() => {});
-        throw scriptError(error, view.connection, browser.isConnected());
+        call.end();
+        throw scriptError(error, view.connection, browser?.isConnected() ?? false);
       }
     },
   };

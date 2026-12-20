@@ -98,7 +98,7 @@ type AdminCreateClient = (input: { headers: Headers; body: Record<string, unknow
 }>;
 
 /**
- * The options of Better Auth that SPECS.md requires: no public sign-up, no cookie
+ * The options of Better Auth that identity requires: no public sign-up, no cookie
  * cache, IDs from Zelkova's generator, the `auth_` tables, the session rules, and
  * the OAuth server without its client management endpoints.
  * `202611260210_identity_auth-tables` and `202612030250_identity_oauth-tables` hold
@@ -205,7 +205,7 @@ export function betterAuthOptions(options: BetterAuthEngineOptions): BetterAuthO
       },
     },
     // The rate limit of Better Auth counts each request for one IP address in memory.
-    // Identity applies the rule of SPECS.md instead: failed sign-ins for one email.
+    // Identity applies its own rule instead: failed sign-ins for one email.
     rateLimit: { enabled: false },
     telemetry: { enabled: false },
     logger: { level: 'error' },
@@ -336,7 +336,7 @@ function toApiError(error: unknown): unknown {
   });
 }
 
-/** The error of SPECS.md for a suspended account. */
+/** The error for a suspended account. */
 export function suspendedError(): ZelkovaError {
   return new ZelkovaError('permission_denied', 'The account is suspended.', { reason: 'suspended' });
 }
@@ -408,7 +408,7 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           const adapter = ctx.context.internalAdapter;
           const hash = await ctx.context.password.hash(password);
 
-          // Step 3 of the invitation flow. If a request stopped after the user row, the
+          // The acceptance of the invitation. If a request stopped after the user row, the
           // next request finds that row and finishes the job.
           let user = await adapter.findUserById(invitation.accountId);
           if (user === null) {
@@ -427,7 +427,7 @@ function zelkovaPlugin(options: BetterAuthEngineOptions): BetterAuthPlugin {
           }
           await completeInvitation(deps, invitation);
 
-          // Step 4: a session starts. Under `identity.requireMfaForAdmins`, an owner or an
+          // A session starts. Under `identity.requireMfaForAdmins`, an owner or an
           // administrator gets the enrollment cookie and no session. The acceptance of an
           // active account deleted each factor, so the account has none.
           if (await needsFactor(deps, user.id)) {
@@ -555,7 +555,7 @@ function clockTimes(
 
 /**
  * The session of the signed session cookie, with the expiry and the extension of
- * SPECS.md from the Clock. It deletes an expired session row. It extends a session
+ * identity from the Clock. It deletes an expired session row. It extends a session
  * when the use comes more than `identity.session.extendAfter` after the last
  * extension, and it then sets a new session cookie.
  */

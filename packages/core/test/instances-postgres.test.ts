@@ -16,8 +16,8 @@ import { createIdGenerator, systemClock } from '../src/contracts/index.js';
 import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.js';
 
 // The opt-in test of milestone 6 (#618): two or three instance processes of `zelkova start`
-// on a real PostgreSQL server with the real DBOS. It runs router acceptance tests 3, 4, 5,
-// 32 and 45 of SPECS.md, and a `zelkova migrate` and a rolling restart while runs wait for
+// on a real PostgreSQL server with the real DBOS. It runs the recovery tests of the router,
+// and a `zelkova migrate` and a rolling restart while runs wait for
 // an approval. Two last cases check that a cancelled waiting run on a live instance ends
 // CANCELLED in DBOS, also when the run ends before the engine cancel (#679).
 // `support/postgres-report-instance.mjs` is the entry file of each instance.
@@ -227,7 +227,7 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
     if (dir !== undefined) await rm(dir, { recursive: true, force: true });
   }, 60_000);
 
-  it('router test 3: each of ten queued runs executes on exactly one of three instances', async () => {
+  it('each of ten queued runs executes on exactly one of three instances', async () => {
     const c = await newCase();
     const instances = [await start(c, 'instance-a', 1), await start(c, 'instance-b', 1), await start(c, 'instance-c', 1)];
 
@@ -242,7 +242,7 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
     }
   }, 180_000);
 
-  it('router test 4: a workflow with concurrency 1 has at most one running run on two instances', async () => {
+  it('a workflow with concurrency 1 has at most one running run on two instances', async () => {
     const c = await newCase();
     // Each instance has the default runtime.maxRunning, so only the limit of the workflow
     // prevents two runs at the same time (#678).
@@ -262,7 +262,7 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
     }
   }, 180_000);
 
-  it('router test 5: after a SIGKILL of its instance in the third step, the other instance finishes the run', async () => {
+  it('after a SIGKILL of its instance in the third step, the other instance finishes the run', async () => {
     const c = await newCase();
     const a = await start(c, 'instance-a', 1);
     const b = await start(c, 'instance-b', 1);
@@ -286,7 +286,7 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
     ]);
   }, 180_000);
 
-  it('router test 32: a waiting run whose instance is killed waits again on the other instance, and continues there after the answer', async () => {
+  it('a waiting run whose instance is killed waits again on the other instance, and continues there after the answer', async () => {
     const c = await newCase();
     const a = await start(c, 'instance-a', 1);
     const b = await start(c, 'instance-b', 1);
@@ -304,7 +304,7 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
     expect(await calls(c, runId)).toEqual([`load-sales ${owner.id}`, `draft ${owner.id}`, `save-report-start ${other.id}`, `save-report ${other.id}`]);
   }, 180_000);
 
-  it('zelkova migrate and a rolling restart while runs wait for an approval, and router test 45', async () => {
+  it('zelkova migrate and a rolling restart while runs wait for an approval, and a kill of the instance with the old version', async () => {
     const c = await newCase();
     const a = await start(c, 'instance-a', 1);
     const b = await start(c, 'instance-b', 1);
@@ -330,7 +330,7 @@ describe.skipIf(SERVER_URL === undefined)('milestone 6: two instance processes o
       await expect.poll(async () => run(c, id), poll).toMatchObject({ status: 'waiting', dbosStatus: 'PENDING', executor: b.id });
     }
 
-    // Router test 45: B, with the version 1 run at its wait, is killed. The new A has version 2 only.
+    // B, with the version 1 run at its wait, is killed. The new A has version 2 only.
     await stop(b, 'SIGKILL');
     const a2 = await start(c, 'instance-a', 2);
     await expect.poll(() => recoveredAt(c, b.id), poll).toBeInstanceOf(Date);

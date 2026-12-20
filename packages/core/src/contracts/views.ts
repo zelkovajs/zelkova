@@ -4,8 +4,8 @@ import type { Permission } from './permissions.js';
 import type { Caller, Trigger } from './request.js';
 
 // The response types of the `/v1` routes. A console, the built-in one or a custom one,
-// reads these types. The rule of SPECS.md, section "Compatibility of the public
-// interfaces", covers each of them. The module that owns each type exports it again.
+// reads these types. The compatibility rule of the public interfaces covers each of
+// them. The module that owns each type exports it again.
 // `LogView` and `LogPage` are in `log.ts`.
 
 /** The status of a run. The runtime owns it. */
@@ -13,7 +13,7 @@ export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed
 
 /**
  * A run as a caller sees it: the body of `GET /v1/runs/{id}` and of
- * `POST /v1/workflows/{name}/runs`. SPECS.md, section "Router and runs".
+ * `POST /v1/workflows/{name}/runs`.
  */
 export interface RunView {
   id: RunId; workflow: string; workflowVersion: number; status: RunStatus;
@@ -53,8 +53,7 @@ export interface RunPage {
 export type StepStatus = 'retrying' | 'completed' | 'failed';
 
 /**
- * One step of a run, with its attempts grouped under its name. SPECS.md, section
- * "Router and runs", part "4. Behavior" (Steps of a run).
+ * One step of a run, with its attempts grouped under its name.
  */
 export interface StepView {
   name: string;
@@ -97,7 +96,7 @@ export interface StartableWorkflowList {
 export type SystemRole = 'owner' | 'admin' | 'member';
 export type AccountStatus = 'invited' | 'active' | 'suspended';
 
-/** An account. Identity owns it. SPECS.md, section "Identity". */
+/** An account. Identity owns it. */
 export interface Account {
   id: AccountId;
   kind: 'person' | 'service';
@@ -135,9 +134,30 @@ export interface AdapterRegistration {
   createdAt: Timestamp; lastUsedAt: Timestamp | null;
 }
 
-/** The body of `GET /v1/admin/adapters`: each registration, the newest first, revoked registrations included. */
+/**
+ * The state of one entry of `chat.adapters`, as the instance that answers the request sees it (#845).
+ * - `running`: an instance runs the adapter. `instance` is the ID of the instance that answers,
+ *   or `null` for a different instance. That instance holds the lock of the adapter.
+ * - `off`: no try ended yet, or the adapter stopped and waits for the next try.
+ * - `failed`: the last try or run in this instance failed. The instance tries again after a delay.
+ * - `refused`: the chat service refused a token. The adapter starts again after a change of its secrets.
+ *
+ * `error` is the last error of a `failed` or `refused` adapter. Zelkova removes from it each
+ * secret value, the credential, each URL query and each word that looks like a token.
+ */
+export interface ChatAdapterState {
+  registration: string; package: string;
+  state: 'running' | 'off' | 'failed' | 'refused';
+  instance: string | null; error: string | null;
+}
+
+/**
+ * The body of `GET /v1/admin/adapters`: each registration, the newest first, revoked registrations
+ * included. `inProcess` holds the state of each entry of `chat.adapters`, in the order of the configuration.
+ */
 export interface AdapterRegistrationList {
   items: AdapterRegistration[];
+  inProcess: ChatAdapterState[];
 }
 
 /**
@@ -366,7 +386,7 @@ export interface Explanation {
   ignoredRoles: string[];            // assigned roles the roles file no longer defines
 }
 
-/** One link of `console.links`: an entry on the landing page of the console, after the console. */
+/** One link of `console.links`: an entry on the Apps page of the console, after the console. */
 export interface ConsoleLink {
   /** The text of the link. */
   label: string;
@@ -402,8 +422,8 @@ export interface ListedAdminAccount extends AdminAccount {
 }
 
 /**
- * The second factors of a person, as counts and flags only (SPECS.md, Identity, "The
- * factors in the account list"). It holds no secret, no passkey ID and no TOTP data.
+ * The second factors of a person, as counts and flags only. It holds no secret, no
+ * passkey ID and no TOTP data.
  */
 export interface AccountFactors {
   /** The count of the passkeys of the person. */
@@ -489,7 +509,7 @@ export interface ModelCapabilities {
 
 /**
  * One registered model, in `GET /v1/admin/models`. `capabilities` is `null` for a model
- * whose adapter did not open. The spec gives no `null` there, so the `null` is an addition.
+ * whose adapter did not open.
  */
 export interface ModelView {
   name: string;

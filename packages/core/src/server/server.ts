@@ -24,7 +24,7 @@ import type { RunningServer, ServerOptions } from './types.js';
 export { REQUEST_ID_HEADER };
 
 /**
- * The default security headers of SPECS.md, section "Console". The server sends them on
+ * The default security headers of the console. The server sends them on
  * each response. The setting `console.csp` can add sources to `content-security-policy`.
  */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -65,7 +65,7 @@ function pathOf(request: FastifyRequest): string {
 }
 
 /**
- * Makes the web server of SPECS.md, section "Entry points". Milestone 1 serves the run
+ * Makes the web server. Milestone 1 serves the run
  * endpoints, `GET /v1/me`, the secrets endpoints, identity's `/auth/*`, the health
  * checks and the console's static files. Milestone 3 adds the OAuth metadata of
  * identity under `/.well-known/*`.
@@ -103,7 +103,7 @@ export function createServer(options: ServerOptions): RunningServer {
   });
   const requestIdOf = (request: FastifyRequest): RequestId => request.id as RequestId;
 
-  // Step 1 of "Handling a web request": the request ID, the timer and the headers of each response.
+  // The first part of each request: the request ID, the timer and the headers of each response.
   fastify.addHook('onRequest', async (request, reply) => {
     started.set(request, clock.now().getTime());
     reply.header(REQUEST_ID_HEADER, request.id);
@@ -260,7 +260,8 @@ export function createServer(options: ServerOptions): RunningServer {
       checks['store'] = health.ok ? 'ok' : 'unhealthy';
       if (health.ok && options.contributions !== undefined) {
         const pending = await findPendingMigrations(store.db, options.contributions).catch(() => null);
-        checks['migrations'] = pending === null ? 'unknown' : pending.length === 0 ? 'ok' : 'pending';
+        const adapters = options.pendingAdapterMigrations?.() ?? [];
+        checks['migrations'] = pending === null ? 'unknown' : pending.length === 0 && adapters.length === 0 ? 'ok' : 'pending';
       }
     }
     const ready = Object.values(checks).every((value) => value === 'ok');

@@ -6,14 +6,14 @@
 
 ## Question
 
-Milestone 3 depends on two libraries. Do they do what SPECS.md expects, with the MCP
+Milestone 3 depends on two libraries. Do they do what the specification expects, with the MCP
 clients that people use?
 
 1. The Tasks module of the MCP TypeScript SDK v2, for runs as MCP tasks.
 2. The MCP plugin of Better Auth, for the OAuth 2.1 server of the MCP authorization
    profile, with Client ID Metadata Documents (CIMD).
 
-WHITEPAPER.md, sections "Runs over MCP" and "Tech stack", and SPECS.md, sections
+WHITEPAPER.md, sections "Runs over MCP" and "Tech stack", and the specification, sections
 "Identity" and "Entry points", state the expected behaviour.
 
 ## Result
@@ -150,7 +150,7 @@ on.
 | `@better-auth/oauth-provider` 1.7.29 | none; `mcp()` builds on it | A peer dependency of `@better-auth/mcp` and `@better-auth/cimd`. |
 | `@better-auth/cimd` 1.7.29 | `cimd({ fetchClientMetadataResource, metadataProfile: 'mcp-2026-07-28' })` | CIMD clients. `fetchClientMetadataResource` comes from `@better-auth/cimd/node`. |
 
-The schema of these plugins has eight models. SPECS.md maps each one to a table with
+The schema of these plugins has eight models. The specification maps each one to a table with
 the prefix `auth_`:
 
 | Model | Plugin | Holds |
@@ -183,8 +183,8 @@ With `basePath: '/auth'`, Better Auth serves these endpoints:
 | `/.well-known/oauth-protected-resource/mcp` | Protected resource metadata (RFC 9728) |
 
 The issuer is `<url>/auth`, because the issuer is the base URL and the base path of
-Better Auth. SPECS.md had `/oauth2/*` and `/jwks` at the root. This pull request
-changes SPECS.md to the paths above. The alternative is `basePath: '/'`. That
+Better Auth. The specification had `/oauth2/*` and `/jwks` at the root. This pull request
+changes the specification to the paths above. The alternative is `basePath: '/'`. That
 alternative also moves `/auth/sign-in/email` of milestone 1, so the trial did not
 take it.
 
@@ -192,7 +192,7 @@ take it.
 `/auth/oauth2/create-client`, `/auth/oauth2/update-client` and
 `/auth/oauth2/get-consents`. A signed-in person can create a client there: the trial
 got `201` from `create-client`. #331 must disable each of these endpoints with
-`disabledPaths`. SPECS.md now states this rule.
+`disabledPaths`. The specification now states this rule.
 
 ## Check 2: CIMD with no dynamic client registration
 
@@ -292,7 +292,7 @@ token. The proposal for tests is in the next section.
 
 ### The query values of `/consent`
 
-SPECS.md:2980 asked milestone 3 to fix the query values of `/consent`. Better Auth
+The specification asked milestone 3 to fix the query values of `/consent`. Better Auth
 sends the authorization request as a signed query. These are its values:
 
 | Value | The page |
@@ -308,7 +308,7 @@ The page gets the client name from `GET /auth/oauth2/public-client?client_id=<id
 It sends the whole query back as `oauth_query`, without the leading `?`, and must
 not change it. A changed or expired query fails with `invalid_signature`. The query
 expires after `codeExpiresIn`, 10 minutes by default. This pull request writes these
-values into SPECS.md.
+values into the specification.
 
 ### The ticked permissions and `client_grants.scope`
 
@@ -327,11 +327,11 @@ The trial shows that Better Auth keeps the extra body field. The after hook read
 `zelkova_permissions`, the session and the `client_id` of the signed query, and it
 saved the scope. A token for a client with no active grant fails at
 `identity.authenticate.bearer`. So if the grant write fails, the client gets a code
-but no access. This pull request writes the rule into SPECS.md.
+but no access. This pull request writes the rule into the specification.
 
 ### The return to `/oauth2/authorize` after `/sign-in`
 
-SPECS.md:2985 lets `return` hold only a console path, never a path under `/auth`.
+The specification lets `return` hold only a console path, never a path under `/auth`.
 The trial shows that the sign-in needs no `return` value:
 
 1. `/auth/oauth2/authorize` sends a person with no session to `/sign-in`, with the
@@ -343,8 +343,8 @@ The trial shows that the sign-in needs no `return` value:
    is `/consent` or the redirect URI of the client.
 4. The page opens that `url`.
 
-So the rule of SPECS.md:2985 stays. This pull request adds the `oauth_query` path to
-the `/sign-in` row of SPECS.md. When a later milestone adds two-factor to the
+So the rule of the specification stays. This pull request adds the `oauth_query` path to
+the `/sign-in` row of the specification. When a later milestone adds two-factor to the
 sign-in, that step must carry `oauth_query` as well.
 
 ### The CIMD rule for tests and `zelkova dev`
@@ -360,13 +360,13 @@ sign-in, that step must carry `oauth_query` as well.
   It refuses each other host. The test then does the flow of `client.mjs`.
 - **Never:** a client ID on `http://localhost`. `cimd()` refuses it in each mode.
 
-This pull request writes the rule into SPECS.md, section "Testing module".
+This pull request writes the rule into the specification, section "Testing module".
 
 ### Fallbacks
 
 | Part | Fallback |
 | --- | --- |
-| The Tasks module of the SDK | Taken: Zelkova's own handlers for `tasks/get`, `tasks/update` and `tasks/cancel`, on SDK v2. WHITEPAPER.md and SPECS.md now state this. |
+| The Tasks module of the SDK | Taken: Zelkova's own handlers for `tasks/get`, `tasks/update` and `tasks/cancel`, on SDK v2. WHITEPAPER.md and the specification now state this. |
 | `content: []` on a `CreateTaskResult` | If a client refuses it, Zelkova writes the `tools/call` response of a task itself. |
 | An issuer with the path `/auth` | If Claude cannot use it, set `basePath: '/'` and move the sign-in endpoints of milestone 1. |
 | Claude speaks only MCP 2025-11-25 | A user decision. `legacy: 'stateless'` serves 2025 clients, but with no tasks. |

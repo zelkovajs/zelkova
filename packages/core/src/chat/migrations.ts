@@ -2,7 +2,7 @@ import type { ColumnType } from 'kysely';
 
 import type { Migration, RetentionTarget } from '../store/index.js';
 
-/** A row of the `chat_sessions` table of SPECS.md, section "Chat session manager", part "3. Data". */
+/** A row of the `chat_sessions` table. */
 export interface ChatSessionsTable {
   id: string;
   thread_key: string;
@@ -63,7 +63,7 @@ declare module '../store/index.js' {
 }
 
 /**
- * The migrations of the chat session manager. The Application spec puts the module
+ * The migrations of the chat session manager. The application puts the module
  * after the LLM provider, so each ID sorts after each LLM migration.
  */
 export const chatMigrations: Migration[] = [

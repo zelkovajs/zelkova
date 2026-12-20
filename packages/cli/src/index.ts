@@ -1,17 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { StartupError, ZelkovaError, checkApplication, exitCodeOf, loadConfig, readApplicationModule, readRuntimeUpgrade } from '@zelkovajs/core';
-import type { RuntimeUpgrade, ZelkovaModuleOptions } from '@zelkovajs/core';
+import type { MigrationStatus, ZelkovaModuleOptions } from '@zelkovajs/core';
+import { adapterMigrateConnection, adapterMigrationStatus, appContributions, migrateAdapterDatabase, readApplicationMigrations } from '@zelkovajs/core/internal';
 
 import { USAGE } from './commands.js';
 import { describeConfig } from './config.js';
 import { defaultContext } from './context.js';
 import type { CliContext } from './context.js';
-import { DEV_DIR, compileProject, runDev } from './dev.js';
+import { readSourceModule, runDev } from './dev.js';
 import { keysCommand } from './keys.js';
 import { secretsCommand } from './secrets.js';
 import { applyMigrations, bootstrap, readMigrationStatus, withIdentity } from './store.js';
@@ -155,41 +155,79 @@ async function configCommand(args: readonly string[], context: CliContext): Prom
  * `zelkova migrate`: applies the migrations, and runs the upgrade hooks. The command
  * reads the application module as `readApplication` states. The upgrade hook of the
  * runtime then cancels each unfinished run of a workflow version that the new code does
- * not have. If the project has no application, the command cancels no run.
+ * not have. If the project has no application, the command cancels no run. Then the
+ * command applies the migrations of each PostgreSQL adapter of the application.
  */
 async function migrateCommand(args: readonly string[], context: CliContext): Promise<number> {
-  const { values } = parse(args, { status: { type: 'boolean' }, entry: { type: 'string' } });
+  const { values } = parse(args, { status: { type: 'boolean' }, baseline: { type: 'string' }, entry: { type: 'string' } });
+  if (values.status === true && values.baseline !== undefined) throw usageError('zelkova migrate takes --status or --baseline, not both.');
   const { config, access } = await bootstrap(context);
+  const appModule = hasApplication(context, values.entry) ? await readApplication(context, values.entry) : undefined;
+  const app = appModule === undefined ? { store: [], adapters: [] } : readApplicationMigrations(appModule, config);
+  const appStore = appContributions(app.store);
+  // The command reads the variable of each adapter before it changes a database.
+  const connections = new Map(
+    app.adapters.map((target) => [
+      target.adapter,
+      context.migrateConnection?.(target.adapter) ?? adapterMigrateConnection(target.adapter, context.env, config),
+    ]),
+  );
+  const onLockWait = (): void => context.print('A different zelkova migrate holds the lock zelkova.migrate. This command waits for it.');
+
   if (values.status === true) {
-    const status = await readMigrationStatus(config, access);
-    context.print(`Applied migrations: ${status.applied.length}`);
-    for (const row of status.applied) context.print(`  ${row.id}  ${row.module}  ${row.appliedAt}`);
-    context.print(`Pending migrations: ${status.pending.length}`);
-    for (const id of status.pending) context.print(`  ${id}`);
+    printStatus(context, await readMigrationStatus(config, access, appStore));
+    for (const target of app.adapters) {
+      context.print(`The database of the adapter "${target.adapter}":`);
+      printStatus(context, await adapterMigrationStatus(target, connections.get(target.adapter)!));
+    }
     return 0;
   }
-  const upgrade = hasApplication(context, values.entry) ? (await readUpgrade(context, values.entry)) : undefined;
-  const { applied } = await applyMigrations(context, config, access, upgrade);
+
+  const baseline = values.baseline;
+  if (baseline !== undefined) {
+    const target = app.adapters.find((item) => item.migrations.some((m) => m.id === baseline));
+    if (target === undefined && !app.store.some((m) => m.id === baseline)) {
+      throw new StartupError(2, [`The application has no migration "${baseline}". The command changed nothing.`]);
+    }
+    const { applied } =
+      target === undefined
+        ? await applyMigrations(context, config, access, undefined, { contributions: appStore, baseline })
+        : await migrateAdapterDatabase({ target, connection: connections.get(target.adapter)!, baseline, onLockWait });
+    const where = target === undefined ? 'the system store' : `the database of the adapter "${target.adapter}"`;
+    context.print(`Recorded ${applied.length} migration(s) as applied in ${where}, without a run:`);
+    for (const id of applied) context.print(`  ${id}`);
+    return 0;
+  }
+
+  const upgrade =
+    appModule === undefined
+      ? undefined
+      : await readRuntimeUpgrade(appModule, { cwd: context.cwd, env: context.env, ...(context.out !== undefined ? { out: context.out } : {}) });
+  const { applied } = await applyMigrations(context, config, access, upgrade, { contributions: appStore });
   context.print(applied.length === 0 ? 'The database has no pending migrations.' : `Applied ${applied.length} migration(s):`);
   for (const id of applied) context.print(`  ${id}`);
   if (upgrade === undefined) {
     context.print('The project has no application, so the command cancelled no run of an old workflow version.');
   }
+  for (const target of app.adapters) {
+    const result = await migrateAdapterDatabase({ target, connection: connections.get(target.adapter)!, onLockWait });
+    const name = `The database of the adapter "${target.adapter}"`;
+    context.print(result.applied.length === 0 ? `${name} has no pending migrations.` : `${name}: applied ${result.applied.length} migration(s):`);
+    for (const id of result.applied) context.print(`  ${id}`);
+  }
   return 0;
+}
+
+function printStatus(context: CliContext, status: MigrationStatus): void {
+  context.print(`Applied migrations: ${status.applied.length}`);
+  for (const row of status.applied) context.print(`  ${row.id}  ${row.module}  ${row.appliedAt}`);
+  context.print(`Pending migrations: ${status.pending.length}`);
+  for (const id of status.pending) context.print(`  ${id}`);
 }
 
 /** True if `readApplication` finds an application: `--entry`, the built entry file, or `src/main.ts`. */
 function hasApplication(context: CliContext, given: string | undefined): boolean {
   return given !== undefined || existsSync(entryPath(context, given)) || existsSync(resolve(context.cwd, 'src', 'main.ts'));
-}
-
-/**
- * Reads the workflows of the application for the upgrade hook, as `readRuntimeUpgrade` states.
- * @throws {StartupError} with the exit code 2 for a problem of a workflow.
- */
-async function readUpgrade(context: CliContext, given: string | undefined): Promise<RuntimeUpgrade> {
-  const appModule = await readApplication(context, given);
-  return readRuntimeUpgrade(appModule, { cwd: context.cwd, env: context.env, ...(context.out !== undefined ? { out: context.out } : {}) });
 }
 
 async function accounts(args: readonly string[], context: CliContext): Promise<number> {
@@ -273,14 +311,5 @@ async function readApplication(context: CliContext, given: string | undefined): 
     const url = entryUrl(context, given);
     return readApplicationModule(() => import(url));
   }
-  // The directory is in the project, so the compiled files resolve the packages of the project.
-  await mkdir(join(context.cwd, DEV_DIR), { recursive: true, mode: 0o700 });
-  const outDir = await mkdtemp(join(context.cwd, DEV_DIR, 'read-'));
-  try {
-    await compileProject(context.cwd, 'src', outDir);
-    return await readApplicationModule(() => import(pathToFileURL(join(outDir, 'main.js')).href));
-  } finally {
-    // A failure of the cleanup must not hide the error of the compile or of the read.
-    await rm(outDir, { recursive: true, force: true }).catch(() => undefined);
-  }
+  return readSourceModule(context.cwd);
 }

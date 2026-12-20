@@ -62,6 +62,26 @@ Give the class the decorator `@BrowserAdapter({ kind })`, and two kinds of metho
   The method name is the operation name. The method gets the page, the input and a
   context. `output` is optional.
 
+The class can also have the field `signInUrls`: the URLs of the sign-in pages of the
+site. Use it when the site sends a logged-out visitor to a sign-in page. For example,
+a Google site sends the visitor to `https://accounts.google.com/v3/signin/...`. Set
+`signInUrls` to `['https://accounts.google.com/v3/signin/']` for that site.
+
+If `isLoggedIn` or an operation fails on a sign-in page, the adapter reports a logged-out session.
+The result is then `credential_rejected`, not an error of the script. Without the field,
+an `isLoggedIn` that waits for the page fails with `timeout`, and the status does not
+change.
+
+A page matches a sign-in URL when two rules are true:
+
+- The page has the same origin: the scheme, the host and the port.
+- The path of the page starts with the path of the sign-in URL.
+
+The query and the fragment do not count. So a sign-in URL in the query of a different
+page does not match. A redirect to a sign-in page on an origin that is not on the list
+also matches, although the filter proxy refuses the page. Each entry must be an
+`http:` or `https:` URL. The field is code of the adapter, as `isLoggedIn` is.
+
 The adapter of the supplier portal has one operation. It downloads the report of a
 month:
 
@@ -89,6 +109,20 @@ the connection `supplier-portal` to the parts of its application module:
 The code declares the allowed origins, so a change to them goes through a review and
 a deploy. If a site logs in through a second origin, such as a single sign-on page,
 list both origins.
+
+Use an `https:` origin where the site has TLS. With an `http:` origin, the session
+cookies go from the worker to the site in clear text. A host on the same network
+can then read them. An `http:` origin is safe in two cases:
+
+- The site is at a loopback host, such as `localhost` or `127.0.0.1`.
+- The site and the worker are on a private network that no other host and no other
+  tenant shares.
+
+At startup, the instance writes one warning to its log for each `http:` origin of
+each connection. An origin of a loopback host gives no warning. The warning names
+the connection and the origin. The instance still starts, because a site on a private
+network can have no TLS. No setting hides the warning, so read it against the two
+cases above.
 
 The instance declares the permission `connections:<name>` for each connection. A role
 must grant it to each person whose runs use the connection. The example adds the role
@@ -167,7 +201,9 @@ the tool again:
 | Situation | Code | `details.reason` |
 | --- | --- | --- |
 | `isLoggedIn` returns `false`, or the connection has no session | `source_unavailable` | `credential_rejected` |
+| `isLoggedIn` fails on a page of `signInUrls` | `source_unavailable` | `credential_rejected` |
 | The script fails, and a second `isLoggedIn` returns `false` | `source_unavailable` | `credential_rejected` |
+| The script fails on a page of `signInUrls` | `source_unavailable` | `credential_rejected` |
 | The worker is down, or it stops during the call | `source_unavailable` | `connection_failed` |
 | The page cannot reach the site (`net::ERR_...`) | `source_unavailable` | `connection_failed` |
 | A wrong worker secret, or a different Playwright version | `source_unavailable` | `connection_failed`, with `details.status` `401` or `428` |
@@ -179,7 +215,7 @@ the tool again:
 After `credential_rejected`, an `active` connection becomes `expired`. A connection
 with no session stays `needs-login`. If the first `isLoggedIn` fails, the operation
 script does not start. If the second check fails, the script ran already. An error of
-`isLoggedIn` itself does not change the status. A step retries `source_unavailable` with `connection_failed`.
+`isLoggedIn` itself does not change the status, except on a page of `signInUrls`. A step retries `source_unavailable` with `connection_failed`.
 
 No error and no log entry holds a cookie, a storage value or the text of the page. So
 the message of an `internal` error names only the kind of the error.
@@ -246,6 +282,57 @@ you to press Enter to send again.
 The command keeps no copy of the session in a file. [The zelkova-browser
 command](../reference/zelkova-browser.md) states its options and its exit codes.
 
+### An instance behind an identity proxy
+
+An identity proxy, for example Google Cloud IAP, can protect the instance. The proxy
+refuses a request that has no sign-in of the proxy. Then add `--identity-proxy` to the
+command:
+
+```sh
+npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com --identity-proxy
+```
+
+The command then opens the instance URL in Chromium before the login to the site. Sign
+in to the proxy in that window, and press Enter in the terminal. Then do steps 4 and 5
+above in the second window.
+
+- The command sends the proxy cookies only to the origin of the instance URL.
+- The command keeps the proxy cookies only in memory. No file, no error and no output
+  line holds them.
+- The proxy sign-in uses a separate browser context. So the session of the site does
+  not hold the proxy cookies.
+
+A redirect, `401` or `403` that is not an error of Zelkova possibly comes from a proxy.
+For such a reply, the error of the command names `--identity-proxy`. With the flag, the
+error asks you to sign in to the proxy again.
+
+### Use the installed Chrome
+
+Some sites refuse a sign-in in the Chromium of `playwright-core`. Then use the installed
+Google Chrome with `--channel chrome`, or give the path of a browser program with
+`--executable-path`. `--browser-arg` adds one launch argument to the browser. [The
+zelkova-browser command](../reference/zelkova-browser.md) states each flag.
+
+```sh
+npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com --channel chrome
+```
+
+The command starts each browser with the Chromium sandbox. On Ubuntu 23.10 and later,
+the Chromium of `playwright-core` cannot start with the sandbox. Use `--channel chrome`
+there. [The Chromium sandbox](../reference/zelkova-browser.md#the-chromium-sandbox)
+states each limit.
+
+### Device-bound sessions
+
+Chrome can bind a session to a key on your computer. This is device-bound session
+credentials (DBSC). For example, a Google sign-in in Chrome makes such a session. The
+browser worker does not have the key, so the site ends the session on the worker after
+a short time. Then add `--no-device-bound-sessions` to the command. The command then
+turns off the Chrome features of DBSC in the login browser.
+
+These options apply only to the command line login. The login view of the console uses
+the browser of the browser worker.
+
 ## Log in in the console
 
 The login view shows the screen of the site in the console. The site runs in a browser
@@ -310,12 +397,27 @@ Zelkova applies these rules to each browser connection:
 ## What Zelkova does not do
 
 The browser adapter automates a site for a person who may use it. It does not hide
-the automation. Zelkova has:
+the automation from an anti-bot check. Zelkova has:
 
 - no stealth mode;
+- no user agent option for each connection;
+- no launch arguments for the worker browser from a connection or an adapter;
 - no bypass of an anti-bot check;
 - no CAPTCHA solver;
 - no AI browsing: no model drives the browser.
+
+The worker runs Chromium in headless mode. Headless Chromium sends `HeadlessChrome` in
+its user agent, and some sites refuse that browser. So the adapter gives each browser
+context the user agent of a normal Chrome on Linux. `<major>` is the major version of
+the worker browser:
+
+```text
+Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<major>.0.0.0 Safari/537.36
+```
+
+The adapter sets only the user agent. It does not hide the other signs of
+automation. The browser of `zelkova-browser login` is not headless, and it sends its own
+user agent.
 
 Read the terms of service of the website before you automate it. If the site does not
 allow automated access, do not use a browser adapter.

@@ -10,7 +10,7 @@ import type { ScriptedTurn, TestCaller, TestingModule } from '../../src/testing/
 
 import { InvoiceCustomer } from '../llm/support/model-tools.js';
 
-// SPECS.md, section "Testing module": `TestRun.approve`, `TestRun.decline` and
+// The testing module: `TestRun.approve`, `TestRun.decline` and
 // `toolCalls` for the tool calls of a model. The documentation website imports the
 // regions of this file: docs/site/guides/testing.md.
 
@@ -135,7 +135,7 @@ describe('TestRun.approve and TestRun.decline', () => {
     expect(toolResults(t.modelCalls(run)[2]!.request)).toEqual([{ error: { code: 'approval_refused', message: 'The amount is wrong.' } }]);
   });
 
-  it('Testing acceptance 6: an OAuth client cannot approve, and the run still waits', async () => {
+  it('an OAuth client cannot approve, and the run still waits', async () => {
     const t = await testing([lookup, invoice, { text: 'Sent.' }]);
     const run = await t.start('bill-customer', { email: 'acme@example.com' });
     expect(run.status).toBe('waiting');

@@ -2,8 +2,7 @@
 // before the store opens. It replaces `readMasterKeyProvider` in
 // `packages/core/src/store/settings.ts`.
 //
-// The environment selects the provider, as SPECS.md, section "System store", part
-// "6. Configuration", states. The core keeps the `env` provider. For each other
+// The environment selects the provider. The core keeps the `env` provider. For each other
 // provider, the core imports a package from the project. The core does not depend on
 // that package, so it resolves the package from the project root, not from itself.
 import { createRequire } from 'node:module';

@@ -19,6 +19,9 @@ const MAIN_PAGES = [
   { to: '/runs', label: 'nav.runs' },
 ] as const;
 
+/** The Apps page at `/`: the first item of the main group. It exists only when `console.links` has entries. */
+const APPS_PAGE = { to: '/', label: 'nav.apps' } as const;
+
 /**
  * The Connections page belongs to the main group, because an owner of a browser
  * connection can be a member. The group shows it when the person sees a connection.
@@ -43,7 +46,7 @@ const ADMIN_PAGES = [
   { to: '/owner/admins', label: 'nav.admins', permission: ADMINS_PERMISSION },
 ] as const;
 
-type MainPage = (typeof MAIN_PAGES)[number] | typeof CONNECTIONS_PAGE;
+type MainPage = (typeof MAIN_PAGES)[number] | typeof APPS_PAGE | typeof CONNECTIONS_PAGE;
 
 /** The width where the sidebar shows beside the page: `md` of Tailwind CSS. */
 const WIDE = '(min-width: 48rem)';
@@ -61,7 +64,8 @@ export function Layout() {
   const permissions = me?.access.permissions ?? [];
   // The list holds the connections of the owner, or each connection for zelkova:adapters. The layout does not poll it.
   const connections = useQuery({ ...browserConnectionsQuery, refetchInterval: false }).data ?? [];
-  const mainPages = connections.length > 0 ? [...MAIN_PAGES, CONNECTIONS_PAGE] : MAIN_PAGES;
+  const hasApps = (me?.console.links.length ?? 0) > 0;
+  const mainPages = [...(hasApps ? [APPS_PAGE] : []), ...MAIN_PAGES, ...(connections.length > 0 ? [CONNECTIONS_PAGE] : [])];
   const [menuOpen, setMenuOpen] = useState(false);
 
   // On a wide screen the sidebar shows, so the menu closes. An open modal menu makes the page inert.
@@ -103,7 +107,7 @@ export function Layout() {
           >
             <MenuIcon aria-hidden="true" />
           </Button>
-          {/* The name opens `/`: the landing page, or Home when `console.links` has no entry. */}
+          {/* The name opens `/`: the Apps page, or Home when `console.links` has no entry. */}
           {/* On a narrow screen the name gives its room first, so that the account area stays. */}
           <div className="min-w-0 flex-1">
             <Link to="/" className="flex w-fit max-w-full items-center gap-2 font-semibold">

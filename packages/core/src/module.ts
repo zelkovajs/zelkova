@@ -3,12 +3,12 @@ import type { ContextClass } from './data/index.js';
 import type { ConfiguredAdapter } from '@zelkovajs/adapter-kit/contracts';
 import type { ConfiguredModel } from '@zelkovajs/adapter-kit/contracts';
 import type { WorkflowClass } from './runtime/index.js';
+import type { SqlMigration } from './store/index.js';
 import type { ToolDefinition } from './tools/index.js';
 
-// `ZelkovaModuleOptions` follows SPECS.md, section "Application, configuration, and
-// command line", part "2. Public interface". `tools` holds `fromOperation` tools and
-// `@Tool` classes. `contexts` holds `@DataContext` classes, and `fileContext` returns
-// such a class.
+// `ZelkovaModuleOptions` is part of the public interface of the application. `tools`
+// holds `fromOperation` tools and `@Tool` classes. `contexts` holds `@DataContext`
+// classes, and `fileContext` returns such a class.
 
 /** A class that the container can create. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a class can take any constructor parameters, for injection.
@@ -29,6 +29,12 @@ export interface ZelkovaModuleOptions {
   models?: Readonly<Record<string, ConfiguredModel>>;
   /** Plain classes that workflows and other providers may inject. */
   providers?: readonly Constructor[];
+  /**
+   * The migrations of the application for the system store. `zelkova migrate` applies
+   * them with the migrations of Zelkova. A PostgreSQL adapter has its own `migrations`
+   * for its own database.
+   */
+  migrations?: readonly SqlMigration[];
 }
 
 const MODULES = new WeakMap<object, ZelkovaModuleOptions>();
@@ -48,8 +54,7 @@ export function moduleOptionsOf(target: object): ZelkovaModuleOptions | undefine
 /**
  * Marks a provider class, so that TypeScript records the types of its constructor
  * parameters. TypeScript records them only for a decorated class. A provider with no
- * constructor parameters does not need it. The spec names no such decorator, so it is
- * an addition.
+ * constructor parameters does not need it.
  */
 export function Injectable(): ClassDecorator {
   return () => {};

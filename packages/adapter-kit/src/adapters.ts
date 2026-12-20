@@ -1,8 +1,6 @@
 import type { z } from 'zod';
 
-// The contracts of a database adapter and a storage adapter. SPECS.md, section "Tools,
-// data contexts, and adapters", part "2. Public interface", file `adapters.ts`, states
-// them. `@zelkovajs/core` imports the decorators from here, so `defineAdapters` of the
+// The contracts of a database adapter and a storage adapter. `@zelkovajs/core` imports the decorators from here, so `defineAdapters` of the
 // core reads the kind that each decorator records.
 
 export interface AdapterCallContext {
@@ -15,6 +13,11 @@ export interface AdapterLifecycle {
   /** Called with the secret named in the adapter's `credentials`, or null; again on every replacement, on a fresh instance. */
   open(credential: string | null): Promise<void>;
   close(): Promise<void>;
+  /**
+   * The IDs of the migrations that the last check found missing in the database. `/readyz`
+   * answers 503 while the list is not empty. An adapter without migrations omits it.
+   */
+  pendingMigrations?(): readonly string[];
 }
 
 export interface AdapterOperation { input: z.ZodTypeAny; output?: z.ZodTypeAny; effect: 'read' | 'write' }

@@ -21,9 +21,8 @@ import type {
 } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
-// The types in this file are copied from SPECS.md, section "Identity", part
-// "2. Public interface". Milestone 1 builds a part of that interface. The comments
-// name each part that a later milestone adds.
+// The types in this file are the public interface of identity. Milestone 1 builds a part
+// of that interface. The comments name each part that a later milestone adds.
 
 // The core contracts own `Account`, `ClientGrant` and `AdapterRegistration`, because
 // `/v1` routes return them. Identity exports them again.
@@ -126,7 +125,7 @@ export interface Links {
   /** The chat services of `identity.linkProviders`, in the order of the setting. */
   providers(): string[];
   /**
-   * Flow 1: starts the sign-in to a chat service. Identity stores the SHA-256 of a new
+   * The link with the sign-in: starts the sign-in to a chat service. Identity stores the SHA-256 of a new
    * `state` with the account of the session, valid for 10 minutes. It returns the URL
    * of the sign-in page of the provider.
    * @throws {ZelkovaError} `permission_denied` with `details.reason = 'session_required'`
@@ -135,7 +134,7 @@ export interface Links {
    */
   startFromWeb(actor: Caller, provider: string): Promise<{ url: string; expiresAt: Timestamp }>;
   /**
-   * Flow 1: the callback of the sign-in. Identity uses the `state` once, exchanges the
+   * The link with the sign-in: the callback of the sign-in. Identity uses the `state` once, exchanges the
    * code for an ID token, and links the chat account with `verified_via: 'oauth'`. The
    * link deletes a block of the chat account and writes an `admin` log entry. A link of
    * the same chat account to the same account does not change.
@@ -338,8 +337,7 @@ export interface IdentityAdmin {
   revokeAdapter(actor: Caller, id: AdapterRegistrationId): Promise<void>;
   /**
    * Each registration, the newest first, revoked registrations included. Needs
-   * `zelkova:adapters`. The spec does not name this method, so it is an addition for
-   * `GET /v1/admin/adapters`.
+   * `zelkova:adapters`. `GET /v1/admin/adapters` uses it.
    */
   listAdapters(actor: Caller): Promise<AdapterRegistration[]>;
   /**
@@ -378,8 +376,7 @@ export interface IdentityModule {
   on(event: 'account.suspended', listener: (accountId: AccountId) => void): void;
   /**
    * Gives `admin` access management. Access management starts after identity, so the
-   * application calls this method after it starts access management. The spec does
-   * not name this method, so it is an addition.
+   * application calls this method after it starts access management.
    */
   attachAccess(access: AdminAccess): void;
   /**
@@ -391,18 +388,25 @@ export interface IdentityModule {
   /**
    * `zelkova accounts reset-factors`: a new invitation for an active person account,
    * valid for 24 hours. Its acceptance deletes the passkeys and the TOTP row of the
-   * account. The spec does not name this method, so it is an addition.
+   * account.
    * @throws {ZelkovaError} `not_found` for an unknown email or an account that is not active.
    */
   resetFactors(email: string): Promise<{ account: Account; inviteUrl: string }>;
   /**
    * Step 5 of the startup: with `identity.requireMfaForAdmins` on, ends each session of
-   * an owner or an administrator with no factor. The spec does not name this method, so
-   * it is an addition.
+   * an owner or an administrator with no factor.
    * @returns the count of ended sessions.
    */
   endSessionsWithoutFactor(): Promise<number>;
   /** Better Auth's HTTP handler, mounted by the web server at /auth/*. */
   httpHandler(request: Request): Promise<Response>;
+  /**
+   * A new `zka_...` credential of the active registration with this name, for a chat
+   * service adapter in the instance process (#832). Only the memory of this instance holds
+   * it, and it replaces the last one of the registration. The stored credential stays valid.
+   * A revoke applies to both at once.
+   * @throws {ZelkovaError} `not_found` if no active registration has the name.
+   */
+  localAdapterCredential(name: string): Promise<{ registration: AdapterRegistration; credential: string }>;
   store: StoreContribution;
 }

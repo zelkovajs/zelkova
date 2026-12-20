@@ -7,7 +7,7 @@ import { newIdentityHarness, send, stepClock, tokenOf } from './support/harness.
 import type { IdentityHarness, StepClock } from './support/harness.js';
 import { API, MCP, PASSWORD, attachAccess, claimsOf } from './support/oauth.js';
 
-// SPECS.md, section Identity: service accounts, their client credentials, and
+// Identity: service accounts, their client credentials, and
 // `Authenticator.bearer` for a token of client credentials (decision 0004).
 
 const ROLES = { reporter: ['reports:run'] } as const;
@@ -166,7 +166,7 @@ describe('service credentials', () => {
     expect(await usedAt()).toBe(h.clock.now().getTime());
   });
 
-  it('acceptance 15: a third credential fails with conflict; a revoked one fails and the other still works', async () => {
+  it('a third credential fails with conflict; a revoked one fails and the other still works', async () => {
     const h = await open();
     const accountId = await serviceAccount(h);
     const one = await h.identity.admin.issueServiceCredential(h.alice, accountId);
@@ -215,7 +215,7 @@ describe('service credentials', () => {
     await expect(h.identity.admin.listServiceCredentials(h.bob, accountId)).rejects.toMatchObject({ code: 'permission_denied' });
   });
 
-  it('acceptance 17: the client secret is in no table and no log entry after the issue', async () => {
+  it('the client secret is in no table and no log entry after the issue', async () => {
     const h = await open();
     const accountId = await serviceAccount(h);
     const sessionsBefore = (await h.pg.query('select id from auth_sessions')).rows;
@@ -273,7 +273,7 @@ describe('service credentials', () => {
     const accountId = await serviceAccount(h);
     const credential = await h.identity.admin.issueServiceCredential(h.alice, accountId);
     const token = await accessToken(h, credential.clientId, credential.clientSecret, MCP);
-    // SPECS allows the MCP resource for a service account.
+    // Identity allows the MCP resource for a service account.
     await expect(h.identity.authenticate.bearer(token, 'mcp')).resolves.toMatchObject({ via: { kind: 'service-credentials' } });
     await h.pg.query('delete from service_credentials');
     await expect(h.identity.authenticate.bearer(token, 'mcp')).rejects.toMatchObject({ code: 'unauthenticated' });

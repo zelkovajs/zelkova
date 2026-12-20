@@ -5,8 +5,6 @@ import type { ErrorCode } from '../contracts/index.js';
 import { retryDelayMs } from '../llm/index.js';
 import type { AdapterCallContext, ModelAdapter, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 
-// SPECS.md, section "Testing module", part "4. Behavior", states what this suite checks.
-
 /** What the fake of the vendor API does at the next call to `complete`. */
 export type FakeModelReply =
   | { kind: 'text'; text: string; usage?: { inputTokens: number; outputTokens: number; cachedInputTokens?: number } }

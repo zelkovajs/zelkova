@@ -53,7 +53,7 @@ async function startupError(promise: Promise<unknown>): Promise<string[]> {
 }
 
 describe('access management acceptance tests', () => {
-  it('acceptance 1: a role that grants crm:raed stops startup, and the problem names the role and the permission', async () => {
+  it('a role that grants crm:raed stops startup, and the problem names the role and the permission', async () => {
     const problems = await startupError(
       startAccess({ roles: { ...roles, 'typo-role': ['crm:raed'] }, declared: declaredPermissions }),
     );
@@ -62,7 +62,7 @@ describe('access management acceptance tests', () => {
     expect(problems[0]).toContain('crm:raed');
   });
 
-  it('acceptance 2: a tool that requires invoices:send, which no role grants, stops startup, and the problem names the tool', async () => {
+  it('a tool that requires invoices:send, which no role grants, stops startup, and the problem names the tool', async () => {
     const problems = await startupError(
       startAccess({
         roles,
@@ -74,7 +74,7 @@ describe('access management acceptance tests', () => {
     expect(problems[0]).toContain('tool:send-invoice');
   });
 
-  it('acceptance 3: a role that grants zelkova:accounts, or a role named admin, stops startup', async () => {
+  it('a role that grants zelkova:accounts, or a role named admin, stops startup', async () => {
     const grantsAdmin = await startupError(
       startAccess({ roles: { ...roles, helper: ['zelkova:accounts'] }, declared: declaredPermissions }),
     );
@@ -92,7 +92,7 @@ describe('access management acceptance tests', () => {
     expect(both).toHaveLength(3);
   });
 
-  it('acceptance 4: a grant scoped to crm:read refuses reports:run with details.missing', async () => {
+  it('a grant scoped to crm:read refuses reports:run with details.missing', async () => {
     const f = await startAccess({ roles, declared: declaredPermissions });
     f.roles.set(BOB, { appRoles: ['sales-analyst'] });
     const error = await f.access.scope(() =>
@@ -102,7 +102,7 @@ describe('access management acceptance tests', () => {
     expect(error.details).toEqual({ missing: ['reports:run'] });
   });
 
-  it('acceptance 6: an owner passes a zelkova: check in a session and fails with session_required through an OAuth token', async () => {
+  it('an owner passes a zelkova: check in a session and fails with session_required through an OAuth token', async () => {
     const f = await startAccess({ roles, declared: declaredPermissions });
     f.roles.set(ALICE, { systemRole: 'owner' });
     await f.access.scope(() => f.access.require(sessionCaller(ALICE), ['zelkova:accounts']));
@@ -119,7 +119,7 @@ describe('access management acceptance tests', () => {
     expect(member.details).toEqual({ missing: ['zelkova:accounts'] });
   });
 
-  it('acceptance 7: a role that the roles file no longer defines warns once with the count, and its holders lose it', async () => {
+  it('a role that the roles file no longer defines warns once with the count, and its holders lose it', async () => {
     const identity = new FakeRoles();
     identity.set(ALICE, { appRoles: ['old-role', 'sales-analyst'] });
     identity.set(BOB, { appRoles: ['old-role'] });
@@ -135,7 +135,7 @@ describe('access management acceptance tests', () => {
     expect(await f.access.scope(() => f.access.effectivePermissions(sessionCaller(BOB)))).toEqual(new Set());
   });
 
-  it('acceptance 8: a request keeps its permissions after a role removal, and the next request does not have them', async () => {
+  it('a request keeps its permissions after a role removal, and the next request does not have them', async () => {
     const f = await startAccess({ roles, declared: declaredPermissions });
     f.roles.set(BOB, { appRoles: ['sales-analyst'] });
     const bob = sessionCaller(BOB);
@@ -152,7 +152,7 @@ describe('access management acceptance tests', () => {
     expect(error.code).toBe('permission_denied');
   });
 
-  it('acceptance 10: an operation that requires crm:read, for a caller without it, fails and touches no adapter', async () => {
+  it('an operation that requires crm:read, for a caller without it, fails and touches no adapter', async () => {
     const crm = fakeBinding('crm-db');
     const f = await startAccess({
       roles,
@@ -186,7 +186,7 @@ describe('access management acceptance tests', () => {
     ]);
   });
 
-  it('acceptance 11: an operation of the crm context that asks the AdapterSet for warehouse gets internal', async () => {
+  it('an operation of the crm context that asks the AdapterSet for warehouse gets internal', async () => {
     const f = await startAccess({
       roles,
       declared: declaredPermissions,
@@ -206,7 +206,7 @@ describe('access management acceptance tests', () => {
     expect(instance.adapter).toBe('crm-db');
   });
 
-  it('acceptance 13: without connection.crm-db, startup succeeds, a crm operation fails with source_unavailable, and other contexts work', async () => {
+  it('without connection.crm-db, startup succeeds, a crm operation fails with source_unavailable, and other contexts work', async () => {
     const crm = fakeBinding('crm-db');
     const warehouse = fakeBinding('warehouse');
     const f = await startAccess({
@@ -244,6 +244,45 @@ describe('access management acceptance tests', () => {
   });
 });
 
+describe('an adapter whose database lacks a migration (#800)', () => {
+  it('stays unavailable, logs the reason, and reports the adapter for /readyz', async () => {
+    const crm = fakeBinding('crm-db');
+    crm.open = async () => {
+      throw new ZelkovaError('conflict', 'The PostgreSQL database lacks 1 migration(s).', { reason: 'pending_migrations', missing: ['x'] });
+    };
+    const f = await startAccess({
+      roles,
+      declared: declaredPermissions,
+      bindings: [crm, fakeBinding('warehouse')],
+      secrets: fakeSecrets({ 'connection.crm-db': 'pw', 'connection.warehouse': 'pw' }),
+    });
+    expect(f.lines).toContainEqual(
+      expect.objectContaining({ level: 'error', adapter: 'crm-db', errorCode: 'conflict', reason: 'pending_migrations' }),
+    );
+    expect(f.access.pendingMigrations()).toEqual(['crm-db']);
+    await f.access.close();
+  });
+
+  it('reports an open adapter while a call has found a missing migration (#837)', async () => {
+    let pending: string[] = [];
+    const crm = fakeBinding('crm-db');
+    const open = crm.open.bind(crm);
+    crm.open = async (credential) => Object.assign((await open(credential)) as object, { pendingMigrations: () => pending });
+    const f = await startAccess({
+      roles,
+      declared: declaredPermissions,
+      bindings: [crm, fakeBinding('warehouse')],
+      secrets: fakeSecrets({ 'connection.crm-db': 'pw', 'connection.warehouse': 'pw' }),
+    });
+    expect(f.access.pendingMigrations()).toEqual([]);
+    pending = ['x'];
+    expect(f.access.pendingMigrations()).toEqual(['crm-db']);
+    pending = [];
+    expect(f.access.pendingMigrations()).toEqual([]);
+    await f.access.close();
+  });
+});
+
 describe('the open of an adapter whose host gives no answer (#690)', () => {
   /** A crm-db binding whose open waits until the test calls `end`. Each other binding opens at once. */
   function hangingCrm(fail = false) {
@@ -278,7 +317,7 @@ describe('the open of an adapter whose host gives no answer (#690)', () => {
     return { clock, hanging, warehouse, pending };
   }
 
-  it('acceptance 18: startup waits 5 seconds, crm-db is unavailable, and it opens when its open ends', async () => {
+  it('startup waits 5 seconds, crm-db is unavailable, and it opens when its open ends', async () => {
     const { clock, hanging, pending } = await startWithHangingCrm();
     let ready = false;
     void pending.then(() => {
@@ -353,7 +392,7 @@ describe('connection credentials', () => {
     );
   }
 
-  it('acceptance 12: a running operation finishes on the old instance, a later one uses the new one, and the old one then closes', async () => {
+  it('a running operation finishes on the old instance, a later one uses the new one, and the old one then closes', async () => {
     const crm = fakeBinding('crm-db');
     const secrets = changingSecrets({ 'connection.crm-db': 'pw-1' });
     const f = await startAccess({ roles, declared: declaredPermissions, bindings: [crm], secrets });

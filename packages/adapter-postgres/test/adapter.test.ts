@@ -8,7 +8,7 @@ import { databaseAdapterConformance } from '@zelkovajs/core/testing/database';
 
 import { newPglite } from '../../core/src/testing/pglite.js';
 import { PostgresAdapter, compileSql, toPostgresError } from '../src/index.js';
-import type { PostgresConfig, PostgresOperations } from '../src/index.js';
+import type { PostgresConfig, PostgresMigration, PostgresOperations } from '../src/index.js';
 import { pgliteDriver } from './support/pglite-driver.js';
 import type { PgliteDriverOptions } from './support/pglite-driver.js';
 
@@ -108,7 +108,7 @@ databaseAdapterConformance(
 );
 
 describe('PostgresAdapter', () => {
-  it('acceptance 16: execute with an operation that it does not list fails with internal, and sends no query', async () => {
+  it('execute with an operation that it does not list fails with internal, and sends no query', async () => {
     const { adapter, log } = await openAdapter();
     const before = { connects: log.connects, queries: log.queries.length };
     const error = await adapter.execute('dropEverything', {}, ctx()).catch((reason: unknown) => reason);
@@ -309,5 +309,75 @@ describe('toPostgresError', () => {
     expect(error.code).toBe(code);
     expect(error.details?.reason).toBe(reason);
     expect(error.cause).toBe(input);
+  });
+});
+
+// The guide "Migrate an application database" shows this region.
+// #region migrations
+const migrations: PostgresMigration[] = [
+  { id: '202701010000_crm_notes', sql: ['create table notes (id serial primary key, body text not null)'] },
+  {
+    id: '202701020000_crm_tags',
+    sql: ['create table tags (id serial primary key, name text not null)', 'create index tags_name on tags (name)'],
+  },
+];
+// #endregion migrations
+
+describe('migrations (#800)', () => {
+  let own: PGlite;
+
+  beforeAll(async () => {
+    own = await newPglite();
+  });
+
+  afterAll(async () => {
+    await own.close();
+  });
+
+  const reasonOf = async (promise: Promise<unknown>): Promise<unknown> =>
+    promise.then(
+      () => null,
+      (error: unknown) => (error as ZelkovaError).details,
+    );
+
+  it('refuses to open while the database lacks a migration, and opens after the migrations', async () => {
+    const adapter = new PostgresAdapter({ ...baseConfig, operations: {}, migrations }, { driver: pgliteDriver(own).driver });
+    // No `schema_migrations` table: each migration is pending.
+    expect(await reasonOf(adapter.open('secret'))).toEqual({ reason: 'pending_migrations', missing: migrations.map((m) => m.id) });
+
+    await own.exec(`create table schema_migrations (id text primary key, module text not null, checksum text not null, applied_at timestamptz not null default now());
+      insert into schema_migrations (id, module, checksum) values ('202701010000_crm_notes', 'app', 'x'), ('202612010000_crm_old', 'app', 'x')`);
+    expect(await reasonOf(adapter.open('secret'))).toEqual({ reason: 'pending_migrations', missing: ['202701020000_crm_tags'] });
+
+    // A migration in the database that the configuration lacks is allowed.
+    await own.exec(`insert into schema_migrations (id, module, checksum) values ('202701020000_crm_tags', 'app', 'x')`);
+    await adapter.open('secret');
+    await adapter.close();
+  });
+
+  it('checks the migrations at the first call when the server was not reachable at the open', async () => {
+    const options = { unreachable: true };
+    const adapter = new PostgresAdapter(
+      { ...baseConfig, operations: { one: { sql: 'select 1 as one', input: z.object({}), effect: 'read' } }, migrations: [...migrations, { id: '202702010000_crm_later', sql: ['select 1'] }] },
+      { driver: pgliteDriver(own, options).driver },
+    );
+    await adapter.open('secret');
+    expect(adapter.pendingMigrations()).toEqual([]);
+    options.unreachable = false;
+    const error = await adapter.execute('one', {}, ctx()).catch((reason: unknown) => reason);
+    expect((error as ZelkovaError).code).toBe('conflict');
+    expect((error as ZelkovaError).details?.reason).toBe('pending_migrations');
+    expect(adapter.pendingMigrations()).toEqual(['202702010000_crm_later']);
+    await own.exec(`insert into schema_migrations (id, module, checksum) values ('202702010000_crm_later', 'app', 'x')`);
+    expect(await adapter.execute('one', {}, ctx())).toEqual([{ one: 1 }]);
+    expect(adapter.pendingMigrations()).toEqual([]);
+    await adapter.close();
+  });
+
+  it('refuses a migration with a bad ID, an empty statement or a repeated ID', () => {
+    const make = (list: unknown) => () => new PostgresAdapter({ ...baseConfig, operations: {}, migrations: list as PostgresConfig['migrations'] });
+    expect(make([{ id: 'notes', sql: ['select 1'] }])).toThrow(/migrations\.0\.id/);
+    expect(make([{ id: '202701010000_crm_notes', sql: [' '] }])).toThrow(/migrations\.0\.sql/);
+    expect(make([migrations[0], migrations[0]])).toThrow(/same ID/);
   });
 });

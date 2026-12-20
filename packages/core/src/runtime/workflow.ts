@@ -6,9 +6,8 @@ import type { Duration, Permission, RunId } from '../contracts/index.js';
 
 import type { ToolCaller } from './hooks.js';
 
-// The types in this file are copied from SPECS.md, section "Router and runs", part
-// "2. Public interface", file `workflow.ts`. `WorkflowInstance`, `WorkflowClass`,
-// `workflowOptionsOf` and `fromNonRetryable` are additions.
+// The types in this file are the public interface of a workflow. `WorkflowInstance`,
+// `WorkflowClass`, `workflowOptionsOf` and `fromNonRetryable` are additions.
 
 export interface WorkflowOptions<I extends z.ZodTypeAny, O extends z.ZodTypeAny = z.ZodTypeAny> {
   name: string;
@@ -74,7 +73,7 @@ const OPTIONS = new WeakMap<object, WorkflowOptions<z.ZodTypeAny, z.ZodTypeAny>>
  * Marks a class as a workflow. The decorator only records the options. The startup
  * checks in `defineWorkflows` read them.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the spec types the options loosely, so each workflow keeps its own schemas.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the options have loose types, so each workflow keeps its own schemas.
 export function Workflow(options: WorkflowOptions<any, any>): ClassDecorator {
   return (target) => {
     OPTIONS.set(target, options);

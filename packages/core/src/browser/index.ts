@@ -4,6 +4,7 @@ export {
   UPLOAD_CODE_PREFIX,
   UPLOAD_CODE_TTL_MS,
   browserContribution,
+  browserOriginWarnings,
   browserPermissions,
   connectionPermission,
   createBrowser,

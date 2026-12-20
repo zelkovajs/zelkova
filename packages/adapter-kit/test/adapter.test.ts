@@ -117,7 +117,7 @@ afterEach(async () => {
 
 describe('the adapter kit', () => {
   // #region fake
-  it('1: sends a text to Zelkova and posts the reply to the same thread', async () => {
+  it('sends a text to Zelkova and posts the reply to the same thread', async () => {
     const zelkova = await fakeZelkova();
     const chat = new FakeChat();
     const adapter = new ExampleAdapter(chat, { url: zelkova.url, credential: zelkova.credential });
@@ -141,7 +141,7 @@ describe('the adapter kit', () => {
     expect(zelkova.received()[0]?.verifiedEmail).toBe('ann@example.com');
   });
 
-  it('2: handles the messages of one thread one at a time, in order', async () => {
+  it('handles the messages of one thread one at a time, in order', async () => {
     const chat = new FakeChat();
     const seen: number[] = [];
     chat.onPost = () => void seen.push(zelkova.received().length);
@@ -166,7 +166,7 @@ describe('the adapter kit', () => {
     await until(() => chat.posts.length === 2);
   });
 
-  it('3: turns a Start press into a confirm message', async () => {
+  it('turns a Start press into a confirm message', async () => {
     const chat = new FakeChat();
     await setup((o) => new TestAdapter(chat, o));
     zelkova.reply({ kind: 'confirm', text: 'Run the report?', sessionId: 'chs_01', workflow: 'report', input: {} });
@@ -179,7 +179,7 @@ describe('the adapter kit', () => {
     expect(zelkova.received()[1]?.message).toEqual({ kind: 'confirm', sessionId: 'chs_01', start: true });
   });
 
-  it('4: posts a button for each choice of a boolean question, and sends the answer', async () => {
+  it('posts a button for each choice of a boolean question, and sends the answer', async () => {
     const chat = new FakeChat();
     await setup((o) => new TestAdapter(chat, o));
     const answerSchema = { type: 'object', properties: { approve: { type: 'boolean' } }, required: ['approve'] };
@@ -205,7 +205,7 @@ describe('the adapter kit', () => {
     expect(chat.posts[1]).toEqual({ channel: 'C1', text: 'Which date?\nReply in this thread with your answer.' });
   });
 
-  it('5: without sendRich, posts a confirm reply as text with reply instructions', async () => {
+  it('without sendRich, posts a confirm reply as text with reply instructions', async () => {
     const { adapter } = await setup((o) => new PlainAdapter(o));
     // The confirm text of Zelkova holds the reply instruction with the configured yes and no words.
     const text = 'Run the report?\nReply "yes" to start it, or "no" to cancel.';
@@ -223,7 +223,7 @@ describe('the adapter kit', () => {
     expect(adapter.sent[0]).toEqual({ thread: 'C1', text: 'Which size?\nReply with one of: S, M, L.' });
   });
 
-  it('6: tries a failed item again, and acknowledges and logs it after five failures', async () => {
+  it('tries a failed item again, and acknowledges and logs it after five failures', async () => {
     const chat = new FakeChat();
     let tries = 0;
     chat.fail = (post) => post.text === 'Item 2' && ++tries > 0;
@@ -236,7 +236,7 @@ describe('the adapter kit', () => {
     expect(adapter.logs.some((line) => line.includes('outbox item 2'))).toBe(true);
   });
 
-  it('7: posts an item again after a restart without an acknowledgement', async () => {
+  it('posts an item again after a restart without an acknowledgement', async () => {
     const chat = new FakeChat();
     // The first adapter posts the item, and then hangs as if the process died before the ack.
     let first = true;
@@ -258,7 +258,7 @@ describe('the adapter kit', () => {
     await until(() => zelkova.acked().includes('1'));
   });
 
-  it('8: stops with an error when Zelkova returns 401', async () => {
+  it('stops with an error when Zelkova returns 401', async () => {
     const { adapter, done } = await setup((o) => new TestAdapter(new FakeChat(), o), { credential: 'zka_revoked' });
     await expect(done).rejects.toMatchObject({ status: 401 });
     expect(adapter.logs.some((line) => line.includes('refused the credential'))).toBe(true);
@@ -298,7 +298,7 @@ describe('the adapter kit', () => {
 });
 
 describe('the notices', () => {
-  it('acceptance 44 of Browser connections: gives a notice item to sendNotice with the link, and acknowledges it', async () => {
+  it('gives a notice item to sendNotice with the link, and acknowledges it', async () => {
     const { adapter } = await setup((o) => new NoticeAdapter(o));
     zelkova.push(notice('1'));
     zelkova.push(item('2'));

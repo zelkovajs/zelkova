@@ -15,8 +15,7 @@ function under(path: string, prefix: string): boolean {
 
 /**
  * Returns the `return` parameter if it is a path of a console page, and `/` otherwise.
- * SPECS.md, section "Console", states that the console ignores a `return` value that
- * points outside the console.
+ * The console ignores a `return` value that points outside the console.
  */
 export function safeReturnPath(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > MAX_LENGTH) return HOME_PATH;

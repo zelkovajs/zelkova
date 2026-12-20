@@ -35,15 +35,35 @@ import type { StoreContribution, SystemStore } from '../store/index.js';
 
 import { chatMigrations, chatRetention } from './migrations.js';
 import { resolveChatSettings } from './settings.js';
-import type { ChatSettingsInput } from './settings.js';
+import type { ChatAdapterEntry, ChatSettingsInput } from './settings.js';
 
-// The chat session manager of SPECS.md, section "Chat session manager".
+// The chat session manager.
 
 /** The name of the store contribution of the chat session manager. */
 export const CHAT_MODULE = 'chat';
 
-/** The store contribution of the chat session manager: `chat_sessions`, `chat_runs` and `chat_outbox`. */
-export const chatContribution: StoreContribution = { module: CHAT_MODULE, migrations: chatMigrations, retention: chatRetention };
+/**
+ * The store contribution of the chat session manager: `chat_sessions`, `chat_runs` and
+ * `chat_outbox`. Its secrets are the secrets of each entry of `chat.adapters`, so the
+ * store refuses to delete a secret that an adapter uses (#846).
+ */
+export function chatContributionFor(adapters: readonly Pick<ChatAdapterEntry, 'registration' | 'secrets'>[]): StoreContribution {
+  return {
+    module: CHAT_MODULE,
+    migrations: chatMigrations,
+    retention: chatRetention,
+    secretReferences() {
+      const references: Record<string, string[]> = {};
+      for (const { registration, secrets } of adapters) {
+        for (const name of new Set(Object.values(secrets ?? {}))) (references[name] ??= []).push(`chat:adapter.${registration}`);
+      }
+      return references;
+    },
+  };
+}
+
+/** The contribution of the chat session manager without `chat.adapters`. */
+export const chatContribution: StoreContribution = chatContributionFor([]);
 
 /** The window of `chat.messageRate`. */
 export const MESSAGE_RATE_WINDOW_MS = 60_000;
@@ -106,7 +126,6 @@ export interface ChatSessionManager {
   /**
    * Compares each `chat_runs` row of an unfinished run with the run, and adds each
    * missing outbox item. A timer runs a pass every `SWEEP_INTERVAL_MS`. Tests call it.
-   * The spec does not name this method, so it is an addition.
    */
   sweep(): Promise<void>;
   /** Stops the sweep and the relays, and ends each open outbox wait. An addition, for the shutdown. */
@@ -828,9 +847,9 @@ export function createChat(options: ChatOptions): ChatSessionManager {
 
     async handle(caller, thread, message) {
       const threadKey = threadKeyOf(caller, thread);
-      // Step 1: the message rate of the account.
+      // The message rate of the account.
       if (!takeMessage(caller.accountId)) return { kind: 'message', text: TEXT.tooFast };
-      // Step 2: a structured answer goes straight to runs.answer.
+      // A structured answer goes straight to runs.answer.
       if (message.kind === 'answer') return answerRun(caller, message.runId, message.waitId, message.value);
       const session = await openSession(threadKey, caller.accountId);
       // A press or a yes for a session that is gone, or not confirming, starts nothing.
@@ -844,7 +863,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
         return confirming.answer !== null ? sendAnswer(caller, confirming) : start(caller, thread, threadKey, confirming);
       }
       const word = message.text.trim().toLowerCase();
-      // Step 2 for a text: the yes or the no to a parsed answer, else a new parse of the text.
+      // A text in the answer flow: the yes or the no to a parsed answer, else a new parse of the text.
       if (confirming?.answer != null) {
         if (settings.yesWords.has(word)) return sendAnswer(caller, confirming);
         if (settings.noWords.has(word)) {
@@ -858,7 +877,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
       // Only a login ends a re-login wait, so a text gets no model call.
       if (target !== null && target.wait.relogin !== undefined) return { kind: 'message', text: TEXT.loginRequired };
       if (target !== null) return parseAnswer(caller, threadKey, session, target, message.text);
-      // Step 3: the confirm flow of a proposed run.
+      // The confirm flow of a proposed run.
       if (confirming !== null && confirming.answer === null) {
         if (settings.yesWords.has(word)) return start(caller, thread, threadKey, confirming);
         if (settings.noWords.has(word)) {
@@ -867,7 +886,7 @@ export function createChat(options: ChatOptions): ChatSessionManager {
         }
         // Each other text is a correction. The session returns to collecting with the message added.
       }
-      // Step 4: the conversation flow.
+      // The conversation flow.
       return converse(caller, threadKey, session, message.text);
     },
 

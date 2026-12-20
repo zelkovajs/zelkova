@@ -26,6 +26,8 @@ import { DEV_KEY_FILE, compileProject, devSetup, main, runDev } from '../src/ind
 import { DEV_WORKER_SECRET_FILE, startDevWorker } from '../src/browser-worker.js';
 import type { CliContext } from '../src/index.js';
 
+// zelkova dev reads each new revision in a child process. These hooks let it load the TypeScript sources.
+const TS_HOOKS = `--import=${pathToFileURL(join(import.meta.dirname, 'support', 'ts-hooks.mjs')).href}`;
 const FIXTURE = pathToFileURL(join(import.meta.dirname, 'fixtures', 'check-app.ts')).href;
 const CONFIG = `export default { server: { publicUrl: 'http://localhost:8080' } };\n`;
 
@@ -65,7 +67,7 @@ afterEach(async () => {
 }, HOOK_TIMEOUT_MS);
 
 describe('zelkova dev', () => {
-  it('acceptance 9: on an empty database it applies the migrations, creates a dev key and prints an owner invitation URL', async () => {
+  it('on an empty database it applies the migrations, creates a dev key and prints an owner invitation URL', async () => {
     const setup = await devSetup(context());
     expect(setup.keyCreated).toBe(true);
     expect(setup.applied.length).toBeGreaterThan(0);
@@ -111,6 +113,95 @@ describe('zelkova dev', () => {
     const compiled = await readFile(join(dir, '.zelkova', 'dev', 'workflows', 'report.js'), 'utf8');
     expect(compiled).toMatch(/design:paramtypes[\s\S]*Formatter/);
   });
+});
+
+describe('zelkova dev with application migrations (#831)', () => {
+  let crm: PGlite;
+  const MIGRATIONS_FIXTURE = pathToFileURL(join(import.meta.dirname, 'fixtures', 'migrations-app.ts')).href;
+
+  beforeEach(async () => {
+    crm = await newPglite();
+  }, HOOK_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await crm.close();
+  }, HOOK_TIMEOUT_MS);
+
+  const ids = async (db: PGlite): Promise<string[]> =>
+    (await db.query<{ id: string }>(`select id from schema_migrations where module = 'app' order by id`)).rows.map((r) => r.id);
+
+  /**
+   * Writes `src/main.ts`. The application process writes `run.txt`, and ends. zelkova dev
+   * reads `module` from it. Each read adds the ID of the process that reads to `read.txt`.
+   */
+  async function entry(module: string): Promise<void> {
+    await mkdir(join(dir, 'src'), { recursive: true });
+    await writeFile(
+      join(dir, 'src', 'main.ts'),
+      `import { appendFileSync, writeFileSync } from 'node:fs';
+if (process.env.ZELKOVA_DEV === '1') {
+  writeFileSync('run.txt', 'started');
+} else {
+  appendFileSync(${JSON.stringify(join(dir, 'read.txt'))}, process.pid + '\\n');
+  const { Zelkova, ZelkovaModule } = await import('@zelkovajs/core');
+  ${module}
+}
+`,
+    );
+  }
+
+  async function started(): Promise<void> {
+    const file = join(dir, 'run.txt');
+    for (let i = 0; i < 300 && !existsSync(file); i++) await new Promise((wait) => setTimeout(wait, 100));
+    expect(existsSync(file)).toBe(true);
+    await rm(file);
+  }
+
+  it('the setup applies the migrations of the system store and of an adapter with a migration connection', async () => {
+    await entry(`await Zelkova.create((await import('${MIGRATIONS_FIXTURE}')).MigrationsModule);`);
+    const setup = await devSetup(context({ migrateConnection: () => pgliteConnection(crm) }));
+    expect(setup.applied).toEqual(expect.arrayContaining(['202701010000_app_audit', '202701010100_crm_notes', '202701010200_crm_tags']));
+    expect(await ids(pg)).toEqual(['202701010000_app_audit']);
+    expect(await ids(crm)).toEqual(['202701010100_crm_notes', '202701010200_crm_tags']);
+    expect(errors).toEqual([]);
+  });
+
+  it('the setup names the variable of an adapter without ZELKOVA_MIGRATE_URL__<ADAPTER>, and does not change its database', async () => {
+    await entry(`await Zelkova.create((await import('${MIGRATIONS_FIXTURE}')).MigrationsModule);`);
+    const setup = await devSetup(context());
+    expect(setup.applied).toContain('202701010000_app_audit');
+    expect(printed).toContain('The adapter "crm-db" has migrations. Set ZELKOVA_MIGRATE_URL__CRM_DB to let zelkova dev apply them.');
+    expect((await crm.query<{ t: string | null }>(`select to_regclass('schema_migrations') as t`)).rows[0]?.t).toBeNull();
+  });
+
+  it('applies the migrations of each new revision before it starts the application again', async () => {
+    const app = (ids: string[], table = 't'): string =>
+      `class App {}\n  ZelkovaModule({ migrations: ${JSON.stringify(ids.map((id) => ({ id, sql: [`create table ${table}_${id.slice(-1)} (id int)`] })))} })(App);\n  await Zelkova.create(App);`;
+    await entry(app(['202701010000_app_a']));
+    // A structured clone cannot copy a function. The read of a new revision still works (#847).
+    await writeFile(join(dir, 'zelkova.config.ts'), `export default { server: { publicUrl: 'http://localhost:8080' }, app: { format: (s: string) => s.trim() } };\n`);
+    const end = new AbortController();
+    const done = runDev(context({ env: { NODE_OPTIONS: TS_HOOKS } }), { signal: end.signal });
+    await started();
+    expect(await ids(pg)).toEqual(['202701010000_app_a']);
+
+    await entry(app(['202701010000_app_a', '202701020000_app_b']));
+    await started();
+    expect(await ids(pg)).toEqual(['202701010000_app_a', '202701020000_app_b']);
+
+    // A changed migration prints the error, and the application still starts. It reports the problem itself.
+    await entry(app(['202701010000_app_a', '202701020000_app_b'], 'u'));
+    await started();
+    expect(errors.join('\n')).toContain('zelkova dev could not apply the application migrations of the new source.');
+    expect(await ids(pg)).toEqual(['202701010000_app_a', '202701020000_app_b']);
+    end.abort();
+    expect(await done).toBe(0);
+    // The setup reads the first revision in this process. A child process reads each new revision (#847).
+    const readers = (await readFile(join(dir, 'read.txt'), 'utf8')).trim().split('\n');
+    expect(readers[0]).toBe(String(process.pid));
+    expect(readers.length).toBeGreaterThanOrEqual(3);
+    expect(readers.slice(1)).not.toContain(String(process.pid));
+  }, 60_000);
 });
 
 // A fake `docker` command. It writes each call to the file FAKE_DOCKER_LOG. `run` prints
@@ -190,9 +281,9 @@ if (process.env.ZELKOVA_DEV === '1') {
     await writeFile(join(bin, 'docker'), FAKE_DOCKER, { mode: 0o755 });
   });
 
-  const dockerEnv = (): Record<string, string> => ({ PATH: `${bin}:${process.env['PATH']}`, FAKE_DOCKER_LOG: log });
+  const dockerEnv = (): Record<string, string> => ({ PATH: `${bin}:${process.env['PATH']}`, FAKE_DOCKER_LOG: log, NODE_OPTIONS: TS_HOOKS });
 
-  it('acceptance 25: starts a local worker with a new secret, gives the application its URL, and stops the worker at its end', async () => {
+  it('starts a local worker with a new secret, gives the application its URL, and stops the worker at its end', async () => {
     await browserProject();
     await devEntry('BrowserModule');
     const end = new AbortController();
@@ -215,6 +306,8 @@ if (process.env.ZELKOVA_DEV === '1') {
     expect(got.url).toBe(`ws://127.0.0.1:${published.split(':')[1]}/`);
     // The seccomp profile of the package lets Chromium use its sandbox (#765).
     expect(run.args[run.args.indexOf('--security-opt') + 1]).toMatch(/^seccomp=.*node_modules\/@zelkovajs\/adapter-browser\/worker\/seccomp\.json$/);
+    // The name has no value, so Docker passes the variable on only if the developer set it (#820).
+    expect(run.args).toContain('ZELKOVA_WORKER_ALLOW_NO_SANDBOX');
     expect((await calls()).at(-1)).toBe('stopped');
     expect(printed.join('\n')).toContain(`Started a local browser worker at ${got.url}.`);
   }, 60_000);
@@ -326,7 +419,7 @@ describe('zelkova migrate', () => {
     expect(errors.join('\n')).toContain('ZELKOVA_DATABASE_URL');
   });
 
-  it('acceptance 16: cancels the unfinished runs of a workflow version that the application does not have', async () => {
+  it('cancels the unfinished runs of a workflow version that the application does not have', async () => {
     const key = withKey();
     expect(await main(['migrate'], context(key))).toBe(0);
     expect(printed).toContain('The project has no application, so the command cancelled no run of an old workflow version.');
@@ -356,6 +449,58 @@ describe('zelkova migrate', () => {
       { id: 'run_kept', status: 'waiting', cancel_reason: null },
       { id: 'run_old', status: 'cancelled', cancel_reason: 'upgrade' },
     ]);
+  });
+});
+
+describe('zelkova migrate with application migrations (#800)', () => {
+  let crm: PGlite;
+
+  beforeEach(async () => {
+    crm = await newPglite();
+    const fixture = pathToFileURL(join(import.meta.dirname, 'fixtures', 'migrations-app.ts')).href;
+    await writeFile(
+      join(dir, 'main.js'),
+      `import { Zelkova } from '@zelkovajs/core';\nimport { MigrationsModule } from '${fixture}';\nawait (await Zelkova.create(MigrationsModule)).start();\n`,
+    );
+  }, HOOK_TIMEOUT_MS);
+
+  afterEach(async () => {
+    await crm.close();
+  }, HOOK_TIMEOUT_MS);
+
+  const withCrm = (key: Partial<CliContext>): CliContext => context({ ...key, migrateConnection: () => pgliteConnection(crm) });
+  const ids = async (db: PGlite, module: string): Promise<string[]> =>
+    (await db.query<{ id: string }>('select id from schema_migrations where module = $1 order by id', [module])).rows.map((r) => r.id);
+
+  it('applies the migrations of the system store and of the adapter, and --status lists both', async () => {
+    const key = withKey();
+    expect(await main(['migrate', '--entry', 'main.js'], withCrm(key)), errors.join('\n')).toBe(0);
+    expect(await ids(pg, 'app')).toEqual(['202701010000_app_audit']);
+    expect(await ids(crm, 'app')).toEqual(['202701010100_crm_notes', '202701010200_crm_tags']);
+    expect(printed).toContain('The database of the adapter "crm-db": applied 2 migration(s):');
+
+    printed = [];
+    expect(await main(['migrate', '--entry', 'main.js', '--status'], withCrm(key))).toBe(0);
+    expect(printed).toContain('The database of the adapter "crm-db":');
+    expect(printed.filter((line) => line === 'Pending migrations: 0')).toHaveLength(2);
+  });
+
+  it('needs ZELKOVA_MIGRATE_URL__CRM_DB, and changes no database without it', async () => {
+    expect(await main(['migrate', '--entry', 'main.js'], context(withKey()))).toBe(2);
+    expect(errors.join('\n')).toContain('Set ZELKOVA_MIGRATE_URL__CRM_DB');
+    expect((await pg.query<{ t: string | null }>(`select to_regclass('schema_migrations') as t`)).rows[0]?.t).toBeNull();
+  });
+
+  it('--baseline records the migrations up to the ID in the target that holds it, and runs none', async () => {
+    const key = withKey();
+    expect(await main(['migrate', '--entry', 'main.js', '--baseline', '202701010100_crm_notes'], withCrm(key)), errors.join('\n')).toBe(0);
+    expect(printed).toEqual(['Recorded 1 migration(s) as applied in the database of the adapter "crm-db", without a run:', '  202701010100_crm_notes']);
+    expect(await ids(crm, 'app')).toEqual(['202701010100_crm_notes']);
+    expect((await crm.query<{ t: string | null }>(`select to_regclass('notes') as t`)).rows[0]?.t).toBeNull();
+
+    expect(await main(['migrate', '--entry', 'main.js', '--baseline', '202601010000_app_none'], withCrm(key))).toBe(2);
+    expect(errors.join('\n')).toContain('The application has no migration "202601010000_app_none"');
+    expect(await main(['migrate', '--status', '--baseline', 'x'], withCrm(key))).toBe(2);
   });
 });
 
@@ -403,7 +548,7 @@ describe('zelkova accounts reset-factors', () => {
     return ((await pg.query<{ n: number }>(query)).rows[0]?.n ?? -1);
   }
 
-  it('acceptance 28: issues an invitation for an active owner, prints its URL, and writes one entry; an unknown email exits with 2 and changes nothing', async () => {
+  it('issues an invitation for an active owner, prints its URL, and writes one entry; an unknown email exits with 2 and changes nothing', async () => {
     const key = withKey();
     expect(await main(['migrate'], context(key))).toBe(0);
     printed = [];
@@ -510,7 +655,7 @@ async function permissionsAfterInvitation(inviteUrl: string, masterKeyProvider: 
 }
 
 describe('zelkova accounts create-owner --role', () => {
-  it('acceptance 1: gives the owner the permissions of the role, without a start of the application', async () => {
+  it('gives the owner the permissions of the role, without a start of the application', async () => {
     const key = withKey();
     await writeFile(join(dir, 'main.js'), ENTRY);
     expect(await main(['migrate'], context(key))).toBe(0);
@@ -531,7 +676,7 @@ describe('zelkova accounts create-owner --role', () => {
     expect(permissions).not.toContain('reports:approve');
   });
 
-  it('acceptance 2: exits with the code 2 for an undeclared role, and creates no account', async () => {
+  it('exits with the code 2 for an undeclared role, and creates no account', async () => {
     const key = withKey();
     await writeFile(join(dir, 'main.js'), ENTRY);
     expect(await main(['migrate'], context(key))).toBe(0);
@@ -543,7 +688,7 @@ describe('zelkova accounts create-owner --role', () => {
     expect(existsSync(join(dir, 'started'))).toBe(false);
   });
 
-  it('acceptance 1 (issue #86): without a build, it compiles the source, gives the owner the role, and leaves no compiled files', async () => {
+  it('without a build, it compiles the source, gives the owner the role, and leaves no compiled files', async () => {
     const key = withKey();
     await mkdir(join(dir, 'src'), { recursive: true });
     await writeFile(join(dir, 'src', 'roles.ts'), SOURCE_ROLES);
@@ -620,7 +765,7 @@ describe('zelkova keys rewrap', () => {
       )
     ).rows;
 
-  it('acceptance 7: wraps each data key with the new master key, and the old rows still decrypt', async () => {
+  it('wraps each data key with the new master key, and the old rows still decrypt', async () => {
     const oldKey = randomBytes(32);
     const newKey = randomBytes(32);
     expect(await main(['migrate'], context({ masterKeyProvider: envMasterKeyProvider(oldKey) }))).toBe(0);

@@ -78,7 +78,7 @@ const LISTEN_RETRY_MS = 5_000;
 const KEY_SERVICE_PROBE_TTL_MS = 60_000;
 
 /**
- * Opens the system store, as the startup steps of SPECS.md state:
+ * Opens the system store in these startup steps:
  *
  * 1. Refuses the `env` master key provider when `NODE_ENV` is `production`. This
  *    check runs before the store opens a connection.
@@ -112,6 +112,8 @@ export interface MigrateOptions extends StoreOptions {
   logger?: AdminLogWriter;
   /** Runs once if a different session holds the lock `zelkova.migrate`, before the command waits for it. */
   onLockWait?: () => void;
+  /** Records the application migrations up to this ID as applied, as `applyMigrations` states. No upgrade hook runs. */
+  baseline?: string;
 }
 
 /**
@@ -138,7 +140,7 @@ export async function migrate(options: MigrateOptions): Promise<ApplyResult> {
       for (const contribution of hooks) {
         await contribution.upgrade?.(store);
       }
-    }, options.onLockWait);
+    }, options.onLockWait, options.baseline !== undefined ? { baseline: options.baseline } : {});
   } finally {
     await db.destroy();
   }

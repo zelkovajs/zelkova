@@ -268,7 +268,7 @@ export const CONFIG_SCHEMA = z.strictObject({
     ),
     links: optional(
       z.array(z.strictObject({ label: z.string(), href: z.string() })),
-      'The links of the landing page of the built-in console at `/`. The console comes first, then each link in its order. ' +
+      'The links of the Apps page of the built-in console at `/`. The console comes first, then each link in its order. ' +
         'With no link, `/` redirects to Home at `/home`. Each link holds a `label` and an `href`. ' +
         'The `href` is a path on the origin of the console, such as `/services/`, or an `https` URL. ' +
         'The environment variable holds a JSON array.',
@@ -303,6 +303,12 @@ export const CONFIG_SCHEMA = z.strictObject({
     yesWords: optional(z.array(z.string()), 'A reply that is exactly one of these words starts the proposed run. Case does not matter.'),
     noWords: optional(z.array(z.string()), 'A reply that is exactly one of these words closes the conversation. Case does not matter.'),
     maxResultChars: optional(count, 'The most characters of the run result in a result item of the chat outbox. A longer result is cut.'),
+    adapters: optional(
+      z.array(z.strictObject({ registration: z.string(), package: z.string(), secrets: z.record(z.string(), z.string()).optional() })),
+      'The chat service adapters that run in the instance process. Each entry names an adapter registration and the npm package of the adapter. ' +
+        '`secrets` gives each option of the adapter from a stored secret: the key is the option, and the value is the name of the secret, ' +
+        'such as `{ "botToken": "chat.slack.bot" }`. One instance at a time runs each adapter. The environment variable holds a JSON array.',
+    ),
   }),
   scheduler: z.strictObject({
     tick: optional(positive, 'The time between two ticks of the scheduler on one instance. Each tick starts the runs of the due schedules.'),
@@ -319,6 +325,15 @@ export const CONFIG_SCHEMA = z.strictObject({
       'The URL of the browser worker, for example `ws://browser-worker:3000/`. An application with a browser adapter needs it. `zelkova dev` starts a local worker when it is not set.',
     ),
     maxDownloadBytes: optional(count, 'The largest file that one browser operation downloads, in bytes. A larger download fails with `invalid_input`.'),
+    workerIdleTimeout: optional(
+      positive,
+      'The instance closes its connection to the browser worker after this time with no browser operation, no session check and no open login view. The next call connects again. Without it, the connection stays open.',
+    ),
+    workerConnectTimeout: optional(positive, 'The longest time of one connect to the browser worker, and of one wait for a new browser context. A connect that takes longer fails with `source_unavailable`, and the step retries. If the worker does not open a context within this time, the call connects again once.'),
+    workerMaxAge: optional(
+      positive,
+      'The maximum age of the connection to the browser worker. A new call after this age gets a new connection, and the old connection closes after its last call. Set it below the request timeout of the platform of the worker. Without it, the connection has no maximum age.',
+    ),
   }),
   telemetry: z.strictObject({
     otlpEndpoint: optional(
@@ -447,6 +462,7 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['chat.yesWords', 'list'],
   ['chat.noWords', 'list'],
   ['chat.maxResultChars', 'number'],
+  ['chat.adapters', 'object-list'],
   ['scheduler.tick', 'string'],
   ['scheduler.missedGrace', 'string'],
   ['scheduler.maxCatchUp', 'number'],
@@ -458,6 +474,9 @@ export const SETTING_KINDS: ReadonlyMap<string, LeafKind> = new Map<string, Leaf
   ['telemetry.interval', 'string'],
   ['browser.workerUrl', 'string'],
   ['browser.maxDownloadBytes', 'number'],
+  ['browser.workerIdleTimeout', 'string'],
+  ['browser.workerConnectTimeout', 'string'],
+  ['browser.workerMaxAge', 'string'],
   ['app.shutdownTimeout', 'string'],
 ]);
 

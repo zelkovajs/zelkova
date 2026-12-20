@@ -8,8 +8,7 @@ import type { ModelAdapter, ModelResponse } from '@zelkovajs/adapter-kit/contrac
 import { createTestingModule, scriptedLlm } from '../../src/testing/index.js';
 import type { TestCaller, TestingModule, TestingOptions } from '../../src/testing/index.js';
 
-// SPECS.md, section "LLM provider", check 6 and acceptance tests 5, 6, 12 and 18, and
-// section "Testing module", part "Budgets". Each test runs on the testing module.
+// The budgets of the LLM provider and of the testing module. Each test runs on the testing module.
 
 /** A model that answers each call with 500 output tokens. With `PRICE`, each call costs 1 USD. */
 function paidModel(): ModelAdapter & { calls: number } {
@@ -82,7 +81,7 @@ async function outcome(fn: () => Promise<{ text: string }>): Promise<unknown> {
 const ask = (llm: LlmClient, name: string) => outcome(() => llm.generate(name, { instructions: 'Draft.', input: 'x' }));
 
 describe('model budgets', () => {
-  it("acceptance 5 and done means: when Alice's account budget is spent, her next call fails and Bob's calls go on", async () => {
+  it("when Alice's account budget is spent, her next call fails and Bob's calls go on", async () => {
     const model = paidModel();
     const t = await testing({ llm: model, prices: { default: { inputPerMTok: 0, outputPerMTok: 20_000 } } });
     script = async (_ctx, llm) => ask(llm, 'draft');
@@ -103,7 +102,7 @@ describe('model budgets', () => {
     expect(bobs.result).toBe('Answer 2.');
   });
 
-  it('acceptance 6: a run budget of 1 USD for monthly-sales-report stops the second call of each of its runs, and no other workflow', async () => {
+  it('a run budget of 1 USD for monthly-sales-report stops the second call of each of its runs, and no other workflow', async () => {
     const model = paidModel();
     const t = await testing({ llm: model, prices: { default: PRICE } });
     await t.budgets.set({ scope: 'run', target: 'monthly-sales-report', limitUsd: 1 });
@@ -132,7 +131,7 @@ describe('model budgets', () => {
     });
   });
 
-  it('acceptance 12: no budget refuses a model without a price', async () => {
+  it('no budget refuses a model without a price', async () => {
     const t = await testing({ llm: paidModel() });
     await t.budgets.set({ scope: 'account', target: '*', limitUsd: 0 });
     script = async (_ctx, llm) => ask(llm, 'draft');
@@ -140,7 +139,7 @@ describe('model budgets', () => {
     expect((await t.start('monthly-sales-report', {})).result).toBe('Answer 1.');
   });
 
-  it('acceptance 18: an account budget of 0 refuses the call, the scripted model is not called, and the run fails without a retry', async () => {
+  it('an account budget of 0 refuses the call, the scripted model is not called, and the run fails without a retry', async () => {
     script = async (_ctx, llm) => llm.generate('draft', { instructions: 'Draft.', input: 'x' });
     // The documentation website imports these regions: docs/site/guides/testing.md.
     // #region budget-module

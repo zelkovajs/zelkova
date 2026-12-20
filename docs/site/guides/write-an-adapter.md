@@ -50,6 +50,9 @@ Each adapter implements `AdapterLifecycle`: `open(credential)` and `close()`.
 - `open` receives the value of the stored secret, or `null` if the configuration has
   no `credentials`. Connect here, and check the credential.
 - `close` releases each connection. Zelkova calls it before it drops the instance.
+- `pendingMigrations()` is optional. It returns the IDs of the migrations that the
+  last check found missing in the database. `/readyz` answers `503` while the list is
+  not empty.
 
 The application gives the secret name in the `credentials` field of the configuration.
 Zelkova reads the secret, and gives its value to `open`. The adapter never reads the
@@ -335,7 +338,7 @@ The package of the example has these fields:
 
 - `peerDependencies` holds `@zelkovajs/adapter-kit`. The example is a part of the
   Zelkova repository, so it uses `workspace:^`. In your own package, write a version
-  range, for example `^0.11.0`. Use the version of `@zelkovajs/core` in the application.
+  range, for example `^0.12.0`. Use the version of `@zelkovajs/core` in the application.
 - `devDependencies` holds `@zelkovajs/adapter-kit` for the build. It also holds
   `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.

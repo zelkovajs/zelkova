@@ -26,7 +26,7 @@ import { ReadReport } from '../src/workflows/read-report.workflow.js';
 import { crmAdapter } from './support/crm-adapter.js';
 import { ScriptedModel } from './support/scripted-model.js';
 
-// The milestone 6 scenario of WHITEPAPER.md, section Milestones: running for a customer.
+// The scenario of `docs/milestones/6-running-for-a-customer.md`: running for a customer.
 // The testing module runs one instance on an embedded database, so this test runs the
 // parts of the scenario that one instance shows. A directory stands in for the office
 // NAS, and `run.restart()` stands in for the loss of an instance. The opt-in test

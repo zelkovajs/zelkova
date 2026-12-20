@@ -1,7 +1,6 @@
 import type { DataAdapter } from './adapters.js';
 
-// The browser contracts of milestone 7. SPECS.md, section "Browser connections", part
-// "2. Public interface", states them. `@zelkovajs/core` gives the port, and
+// The browser contracts of milestone 7. `@zelkovajs/core` gives the port, and
 // `@zelkovajs/adapter-browser` gives the driver, so neither package depends on the
 // other. `markBrowserAdapter`, `isBrowserAdapter`, `BrowserConnectionConfig` and
 // `filterStorageState` are additions: the core reads the connection of an adapter
@@ -16,7 +15,10 @@ export interface StorageState {
 
 export type BrowserStatus = 'needs-login' | 'active' | 'expired';
 
-/** The port that the core gives each browser adapter (#409). */
+/**
+ * The port that the core gives each browser adapter (#409). Each function accepts only the
+ * connection name of that adapter. A different name fails with `internal` (#824).
+ */
 export interface BrowserSessions {
   /** Checks connections:<name> for the caller of the current operation, then waits for a free context. */
   lease(name: string, signal: AbortSignal): Promise<BrowserLease>;
@@ -67,6 +69,20 @@ export interface BrowserWorker {
 export interface BrowserAdapterSettings {
   /** `browser.maxDownloadBytes`: the largest download of one operation. */
   maxDownloadBytes: number;
+  /**
+   * `browser.workerIdleTimeout` in milliseconds. The adapter closes the connection to the
+   * worker after this time with no call. Without it, the connection stays open. A core
+   * before 0.12 does not send it.
+   */
+  workerIdleTimeoutMs?: number;
+  /** `browser.workerConnectTimeout` in milliseconds: the longest connect to the worker, and the longest wait for a new context. A core before 0.12 does not send it. */
+  workerConnectTimeoutMs?: number;
+  /**
+   * `browser.workerMaxAge` in milliseconds. A new call after this age of the connection
+   * gets a new connection. Without it, the connection has no maximum age. A core before
+   * 0.12 does not send it.
+   */
+  workerMaxAgeMs?: number;
 }
 
 /** Each browser adapter instance is a DataAdapter with these additions. */

@@ -2,7 +2,7 @@ import type { ColumnType } from 'kysely';
 
 import type { Migration, RetentionTarget } from '../store/index.js';
 
-/** A row of the `model_settings` table of SPECS.md, section "LLM provider", part "3. Data". */
+/** A row of the `model_settings` table. */
 export interface ModelSettingsTable {
   name: string;
   allowed: ColumnType<boolean, boolean | undefined, boolean>;
@@ -72,7 +72,7 @@ declare module '../store/index.js' {
 }
 
 /**
- * The migrations of the LLM provider. The Application spec orders the modules as system
+ * The migrations of the LLM provider. The application orders the modules as system
  * store, logger, identity, runtime and LLM provider, so each ID sorts after each runtime
  * migration.
  */

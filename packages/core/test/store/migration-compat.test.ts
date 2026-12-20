@@ -4,7 +4,7 @@ import { moduleContributions } from '../../src/index.js';
 import type { Migration, StoreContribution } from '../../src/store/index.js';
 import { withStoreContribution } from '../../src/store/migrations.js';
 
-// SPECS.md, section "System store": a migration stays compatible with the previous
+// A migration stays compatible with the previous
 // release, because old and new instances run side by side during a rolling restart.
 // This test allows only the compatible statement shapes. It matches patterns in the
 // text and does not parse SQL.
@@ -20,6 +20,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
     'The unique index covers only rows with no run_id. An older instance always writes a run_id, so the index does not refuse its rows.',
   '202612100700_scheduler_managed-by':
     'The check is on a new column that allows null and has no default. An older instance does not write the column, and the check allows null.',
+  '202612170100_browser_session-login-by':
+    'The foreign key is on a new column that allows null. An older instance does not write the column, and no code deletes an account. The login view gives a session only while session_login_version equals session_version, and each session write of an older instance makes them differ.',
 };
 
 const NAME = String.raw`(?:"[^"]+"|[a-z_][a-z0-9_$]*)`;
@@ -151,7 +153,7 @@ describe('migration compatibility', () => {
     'alter table runs add column note text, drop column status',
     'alter table runs add column note text; drop table logs',
     "insert into runs (id) values ('--'); drop table logs",
-  ])('acceptance 29: refuses "%s" and names the migration, unless the allow-list names it', (statement) => {
+  ])('refuses "%s" and names the migration, unless the allow-list names it', (statement) => {
     const contributions = demo({ id: NOTE, sql: [statement] });
     const found = refusals(contributions, {});
     expect(found.length).toBeGreaterThan(0);

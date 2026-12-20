@@ -18,8 +18,7 @@ import { FakeDbos } from './support/fake-dbos.js';
 import { grantCaller, newHarness, request, sessionCaller } from './support/harness.js';
 import type { Harness, HarnessOptions } from './support/harness.js';
 
-// The cancellation of SPECS.md, section "Router and runs", part "4. Behavior"
-// (Cancellation), and its acceptance tests 14, 21 and 31, on the in-memory engine.
+// The cancellation of a run, on the in-memory engine.
 
 type Script = (input: { marker?: string }, ctx: WorkflowContext) => Promise<unknown>;
 let script: Script = async () => null;
@@ -131,7 +130,7 @@ function longStep(ctx: WorkflowContext, log: string[], reasons: unknown[]): Prom
 }
 
 describe('runs.cancel', () => {
-  it('acceptance 14: the step signal aborts, no later step starts, and the run is cancelled', async () => {
+  it('the step signal aborts, no later step starts, and the run is cancelled', async () => {
     const h = await start();
     const log: string[] = [];
     const reasons: unknown[] = [];
@@ -163,7 +162,7 @@ describe('runs.cancel', () => {
     expect(rows[0]!.purge_after).not.toBeNull();
   });
 
-  it('acceptance 31: a waiting run stays cancelled after a late message, and no step runs', async () => {
+  it('a waiting run stays cancelled after a late message, and no step runs', async () => {
     const h = await start();
     const log: string[] = [];
     script = async (_input, ctx) => {
@@ -292,7 +291,7 @@ describe('runs.cancel', () => {
 });
 
 describe('the cancel of the runs of a suspended account', () => {
-  it('acceptance 21: queued, waiting and running runs all end cancelled with the reason account-suspended', async () => {
+  it('queued, waiting and running runs all end cancelled with the reason account-suspended', async () => {
     const h = await start();
     const log: string[] = [];
     const reasons: unknown[] = [];

@@ -55,7 +55,7 @@ afterEach(() => {
 });
 
 describe('the 1password secret store', () => {
-  it('shipped tests 1 and 2: startup with five secrets makes one sign-in, one vaults.list and one resolveAll; a check with no change makes one vaults.list', async () => {
+  it('startup with five secrets makes one sign-in, one vaults.list and one resolveAll; a check with no change makes one vaults.list', async () => {
     fake = fakeVaults();
     const harness = await newHarness();
     const admin = 'acc_01JD3Q0000000000000000000A' as AccountId;
@@ -97,7 +97,7 @@ describe('the 1password secret store', () => {
     }
   });
 
-  it('shipped test 3: refuses a reference with ?attribute=otp with invalid_input, and makes no call', async () => {
+  it('refuses a reference with ?attribute=otp with invalid_input, and makes no call', async () => {
     fake = fakeVaults();
     const s = store();
     expect(() => s.validate('op://Zelkova/crm-db/one-time password?attribute=otp')).toThrow(
@@ -108,7 +108,7 @@ describe('the 1password secret store', () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it('shipped test 4: a rate limit fails with rate_limited after one attempt, and status() gives the code with no call', async () => {
+  it('a rate limit fails with rate_limited after one attempt, and status() gives the code with no call', async () => {
     fake = fakeVaults();
     fake.fail('resolveAll', sdkError('rateLimit'));
     const s = store();
@@ -120,7 +120,7 @@ describe('the 1password secret store', () => {
     expect(fake.calls).toHaveLength(2);
   });
 
-  it('shipped test 5: a client that does not answer times out at each attempt, and the call fails within 30 seconds', async () => {
+  it('a client that does not answer times out at each attempt, and the call fails within 30 seconds', async () => {
     vi.useFakeTimers();
     fake = fakeVaults();
     fake.hang('resolveAll', 10);
@@ -134,7 +134,7 @@ describe('the 1password secret store', () => {
     expect(fake.calls).toEqual(['signIn', 'resolveAll', 'resolveAll', 'resolveAll']);
   });
 
-  it('shipped test 6: a message never holds the token', async () => {
+  it('a message never holds the token', async () => {
     fake = fakeVaults();
     fake.fail('resolveAll', new Error(`bad request with ${FAKE_TOKEN} in it`));
     const error = await failureOf(store().read(['op://Zelkova/crm-db/password']));

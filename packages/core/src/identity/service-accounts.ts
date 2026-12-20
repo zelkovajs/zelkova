@@ -7,7 +7,7 @@ import type { AdminContext } from './admin.js';
 import type { AuthEngine } from './engine/port.js';
 import type { IdentityAdmin } from './types.js';
 
-// SPECS.md, section Identity, part "Service accounts": the service accounts and their
+// The service accounts of identity and their
 // client credentials. Decision 0004 states how identity creates each OAuth client.
 
 /** The most active client credentials of one service account. Two let one replace the other without a gap. */

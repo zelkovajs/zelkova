@@ -72,7 +72,7 @@ import type { LoginView, UploadCode } from '../browser/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
 
-import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireOrigin, requireSession } from './authenticate.js';
+import { PLATFORM_USER_HEADER, authenticate, bearerTokenOf, requireOrigin, requireSession, webHeaders } from './authenticate.js';
 import { createOpenApiCache, routesFor } from './openapi.js';
 import type { OpenApiDocument } from './openapi.js';
 import {
@@ -155,7 +155,7 @@ export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 export interface ApiOptions {
   modules: ServerModules;
   origins: ReadonlySet<string>;
-  /** The links of `console.links`. `GET /v1/me` returns them, and the console shows them on its landing page. */
+  /** The links of `console.links`. `GET /v1/me` returns them, and the console shows them on its Apps page. */
   consoleLinks: readonly ConsoleLink[];
   clock: Clock;
   /** Returns the request ID that the server gave to the request. */
@@ -250,7 +250,7 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Handler<R extends ApiRoute> = (context: { request: FastifyRequest; reply: FastifyReply; caller: Caller }) => Promise<ApiResponses[R]>;
 
 /**
- * Parses one part of the request against its schema. Step 5 of "Handling a web request".
+ * Parses one part of the request against its schema.
  * @throws {ZelkovaError} `invalid_input` with the issues in `details`.
  */
 function parse<S extends z.ZodType>(schema: S, value: unknown, part: 'path' | 'query' | 'body'): z.infer<S> {
@@ -281,7 +281,7 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 /** Registers the `/v1` routes of milestones 1 to 4. */
 export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const { modules, origins, clock, draining } = options;
-  const { identity, access, router, runs, logger, store, llm, chat, schedules, tools, browser } = modules;
+  const { identity, access, router, runs, logger, store, llm, chat, schedules, tools, browser, chatAdapters } = modules;
 
   /** The platform user of a chat request without a link, by request. The chat route passes it to `chat.handleUnlinked`. */
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
@@ -309,7 +309,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     });
   };
 
-  // Step 3 and 4: each /v1 route authenticates before Fastify reads the body.
+  // Each /v1 route finds the caller and checks the origin before Fastify reads the body.
   api.addHook('onRequest', async (request, reply) => {
     if (OUTBOX_ROUTE_URLS.has(request.routeOptions.url ?? '')) {
       outboxAdapters.set(request, await authenticateOutbox(request, reply));
@@ -349,7 +349,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       handler: async (request, reply) => {
         const caller = options.callerOf(request);
         if (caller === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
-        // Step 6: the module call runs inside one permission cache scope.
+        // The module call runs inside one permission cache scope.
         return access.scope(() => handler({ request, reply, caller }));
       },
     });
@@ -483,7 +483,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
 
   route('GET /me/links', async ({ caller }) => ({ items: await identity.links.list(caller, caller.accountId) }));
 
-  // Flow 1 of "Linking a channel account". Identity refuses a caller without a session.
+  // The link with the sign-in of a channel account. Identity refuses a caller without a session.
   route('POST /me/links', async ({ request, caller }) => {
     const { provider } = parse(startLinkBody, request.body, 'body');
     return identity.links.startFromWeb(caller, provider);
@@ -811,7 +811,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   // The adapter routes need a session. The admin methods of identity check zelkova:adapters.
   route('GET /admin/adapters', async ({ caller }) => {
     requireSession(caller);
-    return { items: await identity.admin.listAdapters(caller) };
+    return { items: await identity.admin.listAdapters(caller), inProcess: chatAdapters?.() ?? [] };
   });
 
   route('POST /admin/adapters', async ({ request, reply, caller }) => {
@@ -1002,9 +1002,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
       };
       const left = new AbortController();
       socket.once('close', () => left.abort());
+      // The session can end while the view is open (#822). This read sends no new cookie.
+      const headers = webHeaders(request);
+      const signedIn = async (): Promise<boolean> => (await identity.authenticate.session(headers))?.accountId === caller.accountId;
       let view: LoginView;
       try {
-        view = await access.scope(() => browserOf().openLoginView(caller, name, viewport, left.signal));
+        view = await access.scope(() => browserOf().openLoginView(caller, name, viewport, left.signal, signedIn));
       } catch (error) {
         const busy = error instanceof ZelkovaError && error.details?.['reason'] === 'busy';
         send(busy ? { type: 'busy', by: String(error.details?.['by']) } : { type: 'closed', reason: 'error' });

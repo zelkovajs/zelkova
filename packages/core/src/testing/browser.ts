@@ -60,6 +60,8 @@ export function testBrowserConnections(modules: RunningModules): TestBrowserConn
           session_version: sql<number>`session_version + 1` as unknown as number,
           session_updated_at: now,
           session_updated_by: changes.owner ?? null,
+          session_login_by: changes.owner ?? null,
+          session_login_version: changes.owner !== undefined ? (sql<number>`session_version + 1` as unknown as number) : null,
           updated_at: now,
           ...(changes.status !== undefined ? { status: changes.status, expired_at: null } : {}),
           ...(changes.owner !== undefined ? { owner_id: changes.owner } : {}),

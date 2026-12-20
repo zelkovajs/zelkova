@@ -2,7 +2,7 @@ import { Cron } from 'croner';
 
 import { ZelkovaError } from '../contracts/index.js';
 
-// The rule of SPECS.md, section "Scheduled tasks", part "Time". croner gives the rule
+// The time rule of the scheduled tasks. croner gives the rule
 // only for a fixed-time job, so the scheduler runs croner in UTC on the local clock
 // times of the zone. UTC has no clock change, so croner applies no rule of its own.
 // Then `instantOf` maps each local time to an instant. Decision 0004, check 1, and
@@ -59,7 +59,7 @@ function cronOf(expr: string): Cron {
 }
 
 /**
- * The next due time of `expr` in `zone` after the instant `after`, as SPECS.md states.
+ * The next due time of `expr` in `zone` after the instant `after`.
  * A local time in a gap fires at the end of the gap. A local time that occurs twice
  * fires once, at its first instant.
  * @returns `null` if the expression never fires again.

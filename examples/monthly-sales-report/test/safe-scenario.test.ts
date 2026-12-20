@@ -26,7 +26,7 @@ import { PASSWORD, send } from './support/http.js';
 import type { HttpResponse, Session } from './support/http.js';
 import { ScriptedModel } from './support/scripted-model.js';
 
-// The milestone 5 scenario of WHITEPAPER.md, section Milestones: safe with real data. The
+// The scenario of `docs/milestones/5-safe-with-real-data.md`: safe with real data. The
 // test starts the application module of the example on a local port with
 // `startTestInstance`. The model `private` is the real OpenAI-compatible adapter on a fake
 // runtime. The hosted model `default` is a script that expects no call. The master key is

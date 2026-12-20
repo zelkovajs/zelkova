@@ -63,7 +63,7 @@ const gcpEnv = (extra: Record<string, string> = {}): Record<string, string> => (
 });
 
 describe('the key provider loader', () => {
-  it('acceptance 15: gcp-kms without the package stops startup before the store opens, and names the package', async () => {
+  it('gcp-kms without the package stops startup before the store opens, and names the package', async () => {
     const config = await loadConfig({ cwd: dir, env: {}, values: { server: { publicUrl: 'http://localhost:8080' } } });
     const error = await storeAccess(config, gcpEnv(), {}, dir).then(
       () => undefined,
@@ -79,7 +79,7 @@ describe('the key provider loader', () => {
     ]);
   });
 
-  it('acceptance 16: aws-kms is not known, and the message names env and gcp-kms', async () => {
+  it('aws-kms is not known, and the message names env and gcp-kms', async () => {
     await expect(readStoreEnvironment(gcpEnv({ ZELKOVA_MASTER_KEY_PROVIDER: 'aws-kms' }), dir)).rejects.toThrow(
       expect.objectContaining({
         code: 'invalid_input',

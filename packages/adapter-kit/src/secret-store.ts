@@ -1,5 +1,4 @@
-// The contracts of a secret store adapter (milestone 7). SPECS.md, section "Adapter
-// kit", part "2. Public interface", states them. The system store of `@zelkovajs/core`
+// The contracts of a secret store adapter (milestone 7). The system store of `@zelkovajs/core`
 // reads each secret with a secret store adapter. The core keeps the `env` store, and a
 // package such as `@zelkovajs/secrets-op` gives each other store.
 

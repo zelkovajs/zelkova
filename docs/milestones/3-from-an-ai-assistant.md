@@ -2,7 +2,7 @@
 
 This checklist runs the milestone 3 scenario against a real instance, a real
 PostgreSQL server, a real model and Claude Code. The source of the scenario is
-`WHITEPAPER.md`, section Milestones, part "3. From an AI assistant". The automated
+`WHITEPAPER.md` (tag `v0.11.0`), section Milestones, part "3. From an AI assistant". The automated
 form of the same scenario is `examples/monthly-sales-report/test/mcp-scenario.test.ts`.
 
 A person does each step. Record the result as a comment on issue #345.
@@ -259,9 +259,8 @@ Then ask Claude: "Read the report for Korea for November 2026."
 
 ## 14. Check DBOS by hand
 
-SPECS.md, section "Testing module", requires a person to check the behaviour on DBOS
-before a milestone ships. The automated tests run the run rules on an engine in
-memory, not on DBOS. Use the run ID of step 8.
+A person checks the behaviour on DBOS before a milestone ships. The automated tests
+run the run rules on an engine in memory, not on DBOS. Use the run ID of step 8.
 
 1. The saved steps. Run this command:
 

@@ -10,9 +10,7 @@ import type { ScriptedTurn, TestRun, TestingModule } from '../../src/testing/ind
 
 import { InvoiceCustomer, InvoiceCustomerNow } from './support/model-tools.js';
 
-// SPECS.md, section "LLM provider", part "4. Behavior" (The tool loop), and section
-// "Tools, data contexts, and adapters", part "4. Behavior" (A model calls a tool). Each
-// test uses a scripted model. No test calls the API of a model vendor.
+// The tool loop of the LLM provider, and a tool call of a model. Each test uses a scripted model. No test calls the API of a model vendor.
 
 @DataContext('crm')
 class CrmContext {
@@ -103,7 +101,7 @@ const lookup: ScriptedTurn = { toolCalls: [{ name: 'lookup_customer', input: { e
 const invoice: ScriptedTurn = { toolCalls: [{ name: 'send_invoice', input: { customerId: 'c1', amount: 120 } }] };
 
 describe('the tool loop', () => {
-  it('LLM acceptance 7: saves three turns and two tool calls as sub-steps, and a read tool needs no approval', async () => {
+  it('saves three turns and two tool calls as sub-steps, and a read tool needs no approval', async () => {
     const t = await testing(scriptedLlm([lookup, lookup, { text: 'Acme is c1.' }]));
     request = { tools: ['lookup_customer'] };
 
@@ -134,7 +132,7 @@ describe('the tool loop', () => {
     ]);
   });
 
-  it('Tools acceptance 5: an action tool waits for a person, runs after the approval, and logs the approver', async () => {
+  it('an action tool waits for a person, runs after the approval, and logs the approver', async () => {
     const t = await testing(scriptedLlm([invoice, { text: 'Sent.' }]));
     request = { tools: ['lookup_customer', 'send_invoice'], approval: { from: { permission: 'invoices:approve' } } };
 
@@ -160,7 +158,7 @@ describe('the tool loop', () => {
     expect(call!.meta?.approver).not.toBe(call!.accountId);
   });
 
-  it('Access acceptance 16: an OAuth client cannot answer the approval of a model, and a person can', async () => {
+  it('an OAuth client cannot answer the approval of a model, and a person can', async () => {
     const t = await testing(scriptedLlm([invoice, { text: 'Sent.' }]));
     request = { tools: ['send_invoice'] };
 
@@ -181,7 +179,7 @@ describe('the tool loop', () => {
     expect(invoices).toHaveLength(1);
   });
 
-  it('Tools acceptance 6: a decline goes back to the model as approval_refused with the note, and the run continues', async () => {
+  it('a decline goes back to the model as approval_refused with the note, and the run continues', async () => {
     const t = await testing(scriptedLlm([invoice, invoice, { text: 'I did not send it.' }]));
     request = { tools: ['send_invoice'] };
 
@@ -212,7 +210,7 @@ describe('the tool loop', () => {
     expect(run.status).toBe('waiting');
   });
 
-  it('Tools acceptance 7: an action tool in autoApprove runs without a wait', async () => {
+  it('an action tool in autoApprove runs without a wait', async () => {
     const t = await testing(scriptedLlm([invoice, { text: 'Sent.' }]));
     request = { tools: ['send_invoice'] };
 
@@ -249,7 +247,7 @@ describe('the tool loop', () => {
     expect(result).toMatchObject({ isError: true, content: { error: { code: 'invalid_input' } } });
   });
 
-  it('check 7: refuses tools for a model without tool support with invalid_input, before the model call', async () => {
+  it('refuses tools for a model without tool support with invalid_input, before the model call', async () => {
     const adapter = scriptedLlm([{ text: 'unused' }]);
     const t = await testing({ ...adapter, capabilities: { ...adapter.capabilities, tools: false }, complete: adapter.complete.bind(adapter) });
     request = { tools: ['lookup_customer'] };
@@ -293,7 +291,7 @@ describe('the workflows of the guide', () => {
 });
 
 describe('a restart in the tool loop', () => {
-  it('LLM acceptance 8 and Tools acceptance 8: replays the saved turns and a vendor part, and asks the model only for later turns', async () => {
+  it('replays the saved turns and a vendor part, and asks the model only for later turns', async () => {
     const vendor: ContentPart = { type: 'vendor', vendor: 'scripted', data: { type: 'thinking', thinking: 'Send it.', signature: 'sig' } };
     const replies: ModelResponse[] = [
       { content: [{ type: 'tool_call', id: 'call_1', name: 'lookup_customer', input: { email: 'acme@example.com' } }], stopReason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 } },

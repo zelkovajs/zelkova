@@ -50,8 +50,8 @@ function canonicalJson(value: unknown): string {
 }
 
 /**
- * The router of SPECS.md, section "Router and runs". `submit` runs the checks 1 to 5
- * of "Admitting a request".
+ * The router. `submit` runs the checks for the admission of a request: the workflow, the
+ * permissions, the input, the start rate and the idempotency key.
  */
 export function createRouter(options: RouterOptions): Router {
   const { store, records, workflows, access, logger, settings, clock, ids, out } = options;
@@ -88,16 +88,16 @@ export function createRouter(options: RouterOptions): Router {
   const admit = async (request: InternalRequest) => {
     const { caller } = request;
 
-    // Check 1: the workflow exists in the code of this instance. A built-in workflow
+    // The workflow exists in the code of this instance. A built-in workflow
     // exists only for a request of the scheduler with the module of its record.
     const workflow = workflows.get(request.workflow);
     if (workflow === undefined || workflow.managedBy !== request.managedBy) {
       throw new ZelkovaError('not_found', 'The workflow does not exist.', { workflow: request.workflow });
     }
-    // Check 2: the caller holds the permissions of the workflow.
+    // The caller holds the permissions of the workflow.
     await access.require(caller, workflow.permissions, { attempt: `workflow:${workflow.name}` });
 
-    // Check 3: the size of the input, then its schema.
+    // The size of the input, then its schema.
     let json: string | undefined;
     try {
       json = JSON.stringify(request.input);
@@ -120,7 +120,7 @@ export function createRouter(options: RouterOptions): Router {
       });
     }
 
-    // Check 4: the start rate of the caller on this instance.
+    // The start rate of the caller on this instance.
     const giveBack = takeStart(caller.accountId);
 
     const id = ids('run') as RunId;
@@ -129,7 +129,7 @@ export function createRouter(options: RouterOptions): Router {
     try {
       // The record keeps the parsed input. The schema drops each key that it does not know.
       const inputEnc = await store.crypto.encrypt(parsed.data, encContext('input_enc', id));
-      // Check 5: the HMAC of the workflow and the parsed input shows a reused key with different input.
+      // The HMAC of the workflow and the parsed input shows a reused key with different input.
       const hash = key === undefined ? null : await idempotencyHash(workflow.name, parsed.data);
       const result = await store.transaction(async (tx): Promise<{ row: RunRow; created: boolean }> => {
         const inserted = await tx

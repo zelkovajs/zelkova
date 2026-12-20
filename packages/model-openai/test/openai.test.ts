@@ -78,7 +78,7 @@ async function errorOf(reply: RawReply): Promise<ZelkovaError> {
   return error as ZelkovaError;
 }
 
-describe('acceptance test 1: the adapter passes the model conformance suite', () => {
+describe('the adapter passes the model conformance suite', () => {
   describe('a model with structured output', () => {
     modelAdapterConformance(async () => new OpenAIModel({ model: MODEL, baseUrl: fake.baseUrl }), fakeProxy);
   });
@@ -209,7 +209,7 @@ describe('the OpenAI-compatible adapter', () => {
     ['a different baseUrl, such as Ollama or vLLM', { baseUrl: 'http://ollama.internal:11434/v1' }, 'max_tokens'],
     ['no baseUrl and tokenField max_tokens', { tokenField: 'max_tokens' }, 'max_tokens'],
     ['a different baseUrl and tokenField max_completion_tokens', { baseUrl: 'http://ollama.internal:11434/v1', tokenField: 'max_completion_tokens' }, 'max_completion_tokens'],
-  ] as const)('acceptance test 7: sends the output limit for %s in the field $2', async (_name, config, field) => {
+  ] as const)('sends the output limit for %s in the field $2', async (_name, config, field) => {
     fake.reset();
     const adapter = new OpenAIModel({ model: MODEL, ...config });
     Object.assign(adapter, { baseUrl: fake.baseUrl });
@@ -222,7 +222,7 @@ describe('the OpenAI-compatible adapter', () => {
     await adapter.close();
   });
 
-  it('acceptance test 2: an optional field goes with strict false, and an array root goes inside value', async () => {
+  it('an optional field goes with strict false, and an array root goes inside value', async () => {
     const optional = { type: 'object', properties: { name: { type: 'string' }, note: { type: 'string' } }, required: ['name'], additionalProperties: false };
     expect(toBody(MODEL, { ...base, responseSchema: optional }, options).response_format?.json_schema.strict).toBe(false);
     const strict = { $schema: 'x', type: 'object', properties: { name: { type: 'string' } }, required: ['name'], additionalProperties: false };
@@ -256,7 +256,7 @@ describe('the OpenAI-compatible adapter', () => {
     expect(toBody(MODEL, { ...base, responseSchema: { type: 'object' } }, { ...options, structuredOutput: false })).not.toHaveProperty('response_format');
   });
 
-  it('acceptance test 3: inputTokens excludes cached_tokens', () => {
+  it('inputTokens excludes cached_tokens', () => {
     const usage = (raw: unknown) => toResponse(chat({ content: 'Hi' }, 'stop', raw)).usage;
     expect(usage({ prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 60 } })).toEqual({ inputTokens: 40, outputTokens: 7, cachedInputTokens: 60 });
     // vLLM without --enable-prompt-tokens-details gives null.
@@ -264,7 +264,7 @@ describe('the OpenAI-compatible adapter', () => {
     expect(usage(null)).toEqual({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 });
   });
 
-  it('acceptance test 4: 429 with insufficient_quota is source_unavailable with quota_exceeded', async () => {
+  it('429 with insufficient_quota is source_unavailable with quota_exceeded', async () => {
     const error = await errorOf({ status: 429, body: { error: { message: 'You exceeded your current quota.', type: 'insufficient_quota', code: 'insufficient_quota' } } });
     expect(error.code).toBe('source_unavailable');
     expect(error.details?.reason).toBe('quota_exceeded');
@@ -319,7 +319,7 @@ describe('the OpenAI-compatible adapter', () => {
     expect(back).toEqual({ role: 'assistant', content: null, tool_calls: [{ id: 'call_x', type: 'function', function: { name: 'lookup_customer', arguments: '{"email": ' } }] });
   });
 
-  it.each(['reasoning', 'reasoning_content'])('acceptance test 5: the field %s goes back in the same field in the next turn', async (field) => {
+  it.each(['reasoning', 'reasoning_content'])('the field %s goes back in the same field in the next turn', async (field) => {
     const adapter = await opened();
     fake.replyRaw({ status: 200, body: chat({ content: null, [field]: 'The user wants a lookup.', tool_calls: [{ id: 'call_r', type: 'function', function: { name: 'lookup_customer', arguments: '{"email":"ada@example.com"}' } }] }, 'tool_calls') });
     const first = await adapter.complete({ ...base, tools: [lookup] }, ctx());

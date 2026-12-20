@@ -14,7 +14,7 @@ import { SERVER_URL, checkServer, exited, parseLine } from './support/postgres.j
 
 // The test of issue #320 on a real PostgreSQL server with the real DBOS: two instances
 // tick on one schedule that fires each minute, and each due time starts exactly one run.
-// SPECS.md, section "Scheduled tasks", acceptance test 1, with two instances.
+// The scheduler with two instances.
 //
 // The test runs only when ZELKOVA_TEST_POSTGRES_URL names a server on this computer.
 // Never give it a cloud database. The test creates its own database on the server, and

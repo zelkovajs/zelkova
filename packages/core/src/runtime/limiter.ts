@@ -1,5 +1,5 @@
 /**
- * The instance limit of SPECS.md, section "Router and runs", part "4. Behavior". The
+ * The instance limit of the runtime. The
  * engine limits each queue on its own, so all the queues of the instance share this
  * one limiter. A run takes a place before its first step and gives it back at the end.
  */

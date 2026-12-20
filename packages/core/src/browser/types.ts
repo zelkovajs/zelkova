@@ -4,8 +4,7 @@ import type { BrowserSessions, StorageState } from '@zelkovajs/adapter-kit/contr
 
 import type { LoginView } from './login-view.js';
 
-// The types in this file are copied from SPECS.md, section "Browser connections", part
-// "2. Public interface".
+// The types in this file are the public interface of browser connections.
 // The core contracts hold `BrowserConnection`, because the console reads it.
 
 export type { BrowserConnection };
@@ -19,7 +18,7 @@ export interface BrowserConnections {
   setCheck(caller: Caller, name: string, check: { cron: string; timezone?: string } | null): Promise<BrowserConnection>;
   /**
    * `setOwner` and `setCheck` in one transaction, for `PATCH /v1/browser-connections/{name}`.
-   * A change of both fields changes both or neither. The spec names no such method, so it is an addition.
+   * A change of both fields changes both or neither.
    */
   update(
     caller: Caller,
@@ -34,16 +33,20 @@ export interface BrowserConnections {
   upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
   /**
    * The login view (#417): the owner or zelkova:adapters, in a session. The viewport is at
-   * most 1280 x 720. An abort of the signal stops the wait for a context.
+   * most 1280 x 720. An abort of the signal stops the wait for a context. The view calls
+   * `signedIn` at an interval. When it resolves false or throws, the view ends with `error`.
+   * The view ends in the same way when the account is not active or the person lost the right.
    * @throws {ZelkovaError} `conflict` with `details.reason = 'busy'` and `details.by`, the
    *   display name of the person, when a login view of the connection is open.
    */
-  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal): Promise<LoginView>;
+  openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal, signedIn?: () => Promise<boolean>): Promise<LoginView>;
 }
 export type UploadCode = { uploadCode: string };
 
 export interface BrowserModule {
   connections: BrowserConnections;
-  sessions: BrowserSessions;        // given to each browser adapter through bind
+  sessions: BrowserSessions;        // the port for each connection name, for the core only
+  /** The port that `bind` gives the adapter of `connection`. A different name fails with `internal` (#824). */
+  sessionsFor(connection: string): BrowserSessions;
   store: StoreContribution;
 }

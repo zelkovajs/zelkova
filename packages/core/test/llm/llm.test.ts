@@ -373,7 +373,7 @@ describe('LLM provider', () => {
     expect(entered).toBe(2);
   });
 
-  it('acceptance 10: fails with non_retryable and reason invalid_model_output after exactly two turns', async () => {
+  it('fails with non_retryable and reason invalid_model_output after exactly two turns', async () => {
     const config = scripted([{ text: 'not json' }, { text: '{"total": "many"}' }]);
     const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
     const output = z.object({ total: z.number() });
@@ -400,7 +400,7 @@ describe('LLM provider', () => {
     expect(steps).toEqual(['summary/turn-1#1', 'summary/turn-2#1']);
   });
 
-  it('acceptance 10: a run fails with non_retryable when the workflow does not catch the error', async () => {
+  it('a run fails with non_retryable when the workflow does not catch the error', async () => {
     const config = scripted([{ text: '[]' }, { text: '[]' }]);
     const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
     script = (_input, _ctx, client) => client.generate('summary', { instructions: 'Sum.', input: 'x', output: z.object({ total: z.number() }) });
@@ -425,7 +425,7 @@ describe('LLM provider', () => {
     expect(config.calls[0]!.request.responseSchema).toMatchObject({ type: 'object', required: ['total'] });
   });
 
-  it('acceptance 11: waits about 2 seconds for retryAfter, succeeds, and the step does not retry', async () => {
+  it('waits about 2 seconds for retryAfter, succeeds, and the step does not retry', async () => {
     const clock = manualClock();
     const config = scripted(
       [{ error: new ZelkovaError('rate_limited', 'Slow down.', { retryAfter: '2s' }) }, { text: 'The draft.' }],
@@ -450,7 +450,7 @@ describe('LLM provider', () => {
     ]);
   });
 
-  it('acceptance 15: no prompt or response text appears in any log entry', async () => {
+  it('no prompt or response text appears in any log entry', async () => {
     const marker = 'MARKER-15-beef';
     const config = scripted([{ text: `${marker} response` }]);
     const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
@@ -589,7 +589,7 @@ describe('LLM provider', () => {
     expect(missing.calls).toHaveLength(0);
   });
 
-  it('acceptance 13: a running call finishes with the old key, a later call uses the new key, and the old adapter then closes', async () => {
+  it('a running call finishes with the old key, a later call uses the new key, and the old adapter then closes', async () => {
     let open!: () => void;
     const gate = new Promise<void>((resolve) => {
       open = resolve;
@@ -755,7 +755,7 @@ describe('LLM provider', () => {
 });
 
 describe('the allowed setting and the model permission', () => {
-  it('acceptance 1: a new model fails with model_not_allowed until an administrator allows it', async () => {
+  it('a new model fails with model_not_allowed until an administrator allows it', async () => {
     const config = scripted([{ text: 'The draft.' }]);
     const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) }, allowNewModels: false });
     script = caught((_ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' }));
@@ -771,7 +771,7 @@ describe('the allowed setting and the model permission', () => {
     expect((await view(h, allowed)).result).toMatchObject({ ok: { text: 'The draft.' } });
   });
 
-  it('acceptance 2: a caller without model:<name> gets permission_denied, and the adapter is not called', async () => {
+  it('a caller without model:<name> gets permission_denied, and the adapter is not called', async () => {
     const config = scripted([{ text: 'unused' }]);
     const { h } = await start({
       models: { default: ScriptedModel.configure(scripted([])), private: ScriptedModel.configure(config) },
@@ -1004,7 +1004,7 @@ describe('the open of a model adapter whose host gives no answer (#695)', () => 
 });
 
 describe('the retry of a failed open of a model adapter (#705)', () => {
-  it('acceptance 21: tries the open again after 1, 2, 4, 8, 16 and 32 seconds, then each 60 seconds, and opens when the host comes back', async () => {
+  it('tries the open again after 1, 2, 4, 8, 16 and 32 seconds, then each 60 seconds, and opens when the host comes back', async () => {
     const clock = manualClock();
     const start0 = clock.now().getTime();
     // The time of each open, in seconds after startup.
@@ -1206,7 +1206,7 @@ describe('usage records', () => {
     for (const r of spend) expect(Number(r.cost_usd)).toBeCloseTo(turnCost, 6);
   });
 
-  it('done means: in acceptance 7, the model_calls rows sum to the usage that generate returns', async () => {
+  it('the model_calls rows sum to the usage that generate returns', async () => {
     const config = scripted([{ toolCall: 'lookup_customer' }, { toolCall: 'lookup_customer' }, { text: 'Acme is c1.' }], { price, tools: true });
     const toolSet = {
       definitions: [{ name: 'lookup_customer', description: 'Find a customer', inputSchema: { type: 'object' } }],
@@ -1256,7 +1256,7 @@ describe('usage records', () => {
     expect((await spendRows(h)).find((row) => row.scope === 'run')?.input_tokens).toBe('1000');
   });
 
-  it('acceptance 9: an instance that stops after the record and before the save records the turn again', async () => {
+  it('an instance that stops after the record and before the save records the turn again', async () => {
     const config = scripted([{ text: 'Lost draft.' }, { text: 'Draft.' }], { price });
     let recorded = 0;
     const { h } = await start({
@@ -1288,7 +1288,7 @@ describe('usage records', () => {
     expect(Number(run.cost_usd)).toBeCloseTo(2 * turnCost, 6);
   });
 
-  it('acceptance 12: a model with no price records its tokens and a cost of 0', async () => {
+  it('a model with no price records its tokens and a cost of 0', async () => {
     const config = scripted([{ text: 'Free.' }]);
     const { h } = await start({ models: { default: ScriptedModel.configure(config) } });
     script = (_input, _ctx, client) => client.generate('draft', { instructions: 'Draft.', input: 'x' });
@@ -1365,7 +1365,7 @@ describe('chat calls', () => {
     throw new Error('The chat call did not fail.');
   }
 
-  it('acceptance 14: a chat call records purpose chat with no run, step or workflow, and adds only to the account', async () => {
+  it('a chat call records purpose chat with no run, step or workflow, and adds only to the account', async () => {
     const price = { inputPerMTok: 3, outputPerMTok: 15 };
     const config = scripted([{ text: 'Hello.' }], { price });
     const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
@@ -1435,7 +1435,7 @@ describe('chat calls', () => {
     expect(config.calls).toHaveLength(0);
   });
 
-  it('acceptance 15: no prompt or response text of a chat call appears in model_calls or in a log entry', async () => {
+  it('no prompt or response text of a chat call appears in model_calls or in a log entry', async () => {
     const marker = 'MARKER-15-chat';
     const config = scripted([{ text: `${marker} response` }]);
     const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
@@ -1479,7 +1479,7 @@ describe('budgets and usage', () => {
     return rows.map((row) => row.meta);
   }
 
-  it('acceptance 5 and 14: a chat call counts against the account budget only, and a spent account budget refuses chat and workflow calls', async () => {
+  it('a chat call counts against the account budget only, and a spent account budget refuses chat and workflow calls', async () => {
     const config = scripted([{ text: 'One.' }, { text: 'Two.' }, { text: 'unused' }], { price: TEN_USD });
     const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
     const carol = sessionCaller(h.carol);
@@ -1546,7 +1546,7 @@ describe('budgets and usage', () => {
     expect(await failure(() => provider.admin.budgets(sessionCaller(h.bob)))).toMatchObject({ code: 'permission_denied' });
   });
 
-  it('acceptance 17: the usage of a month counts each call and each failed call, and groups by model, account or workflow', async () => {
+  it('the usage of a month counts each call and each failed call, and groups by model, account or workflow', async () => {
     const config = scripted(
       [{ text: 'One.' }, { text: 'Two.' }, { error: new ZelkovaError('non_retryable', 'The vendor refused the request.') }, { text: 'Run.' }],
       { price: TEN_USD },

@@ -30,8 +30,8 @@ export function bearerTokenOf(authorization: string): string | null {
 }
 
 /**
- * Steps 3 and 4 of "Handling a web request" in SPECS.md, section "Entry points".
- * It tries each credential in the order of the conventions: a chat service adapter credential
+ * Finds the caller of each request, and checks the origin of a cookie request.
+ * It tries each credential in this order: a chat service adapter credential
  * (`zka_`) with the `Zelkova-Platform-User` header, then a different `Authorization:
  * Bearer` token for the resource `api`, then the session cookie. A request with an
  * `Authorization` header does not fall back to the cookie, and it needs no `Origin` check.

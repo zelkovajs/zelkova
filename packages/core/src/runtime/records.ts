@@ -58,8 +58,8 @@ export interface Transition {
 }
 
 /**
- * The run record: reads and the guarded status changes of SPECS.md, section "Core
- * contracts", part "Run record". The router, the run service and the executor share it.
+ * The run record: reads and the guarded status changes. The router, the run service
+ * and the executor share it.
  */
 export interface RunRecords {
   read(id: RunId): Promise<RunRow | undefined>;

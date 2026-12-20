@@ -125,7 +125,7 @@ export interface TurnInput {
   /** The name of the turn, `<call>/turn-<k>`. */
   step: string;
   request: ModelRequest;
-  /** The caller of the turn, for check 4. */
+  /** The caller of the turn, for the check of `model:<name>`. */
   caller: Caller;
   /** The run of the turn, or `null` for a chat call. A chat call saves nothing. */
   run: {
@@ -138,7 +138,7 @@ export interface TurnInput {
     save(send: (signal: AbortSignal) => Promise<ModelResponse>): Promise<ModelResponse>;
     /**
      * `RunHooks.restriction`: the current `runs.restricted_models` and `runs.restricted_contexts`
-     * of the run, for check 5. `null` before a restricted read.
+     * of the run, for the check of the restricted models. `null` before a restricted read.
      */
     restriction(): Promise<{ models: readonly string[]; contexts: readonly RestrictedContextRead[] } | null>;
   } | null;
@@ -154,13 +154,16 @@ export interface LlmProvider {
    */
   modelOf(name: string): { structuredOutput: boolean; price: ModelConfig['price']; fallbackPrices: ModelConfig['fallbackPrices'] } | undefined;
   /**
-   * Sends one model turn. It runs checks 3, 4 and 7 before each turn, also before a saved
-   * turn. It runs checks 5 and 6 only before an adapter call, not before a saved turn.
+   * Sends one model turn. Before each turn, also before a saved turn, it checks that an
+   * administrator allowed the model, that the caller holds `model:<name>` and that the
+   * adapter supports the tools of the request. Only before an adapter call, not before a
+   * saved turn, it checks the restricted models of the run and the budgets.
    * Then it calls the adapter, with the timeout and the retries in place, and it
    * records the usage of each adapter call. The runtime group runs the tool loop around it.
    * @throws {ZelkovaError} `invalid_input` for a model that is not registered, or for tools
    *   that the adapter does not support. `model_not_allowed` and `permission_denied` from
-   *   checks 3, 4 and 5. `budget_exceeded` from check 6. `source_unavailable` if the
+   *   the checks of the allowed setting, of `model:<name>` and of the restricted models.
+   *   `budget_exceeded` from the check of the budgets. `source_unavailable` if the
    *   model is unavailable.
    */
   turn(input: TurnInput): Promise<ModelResponse>;
@@ -220,7 +223,7 @@ export interface LlmOptions {
   secrets: Pick<SecretStore, 'use'>;
   /** The system store, for the `model_settings`, `model_calls` and `model_spend` tables. */
   store: Pick<SystemStore, 'db' | 'transaction'>;
-  /** Access management, for check 4 and for the permission of the admin methods. */
+  /** Access management, for the check of `model:<name>` and for the permission of the admin methods. */
   access: Pick<AccessManagement, 'require' | 'scope'>;
   /** The name of each registered workflow. A budget of a workflow or of its runs must name one of them, or `*`. */
   workflows?: ReadonlySet<string>;
@@ -277,14 +280,13 @@ export function checkModels(models: Readonly<Record<string, ConfiguredModel>>, s
 }
 
 /**
- * Starts the LLM provider. It runs the startup checks of SPECS.md, section "LLM
- * provider", part "4. Behavior", and opens each model adapter with its key. A missing
- * key or a failed open marks the model unavailable, and startup continues. Startup waits
- * at most `MODEL_OPEN_WAIT_MS` for the opens. A model whose open has not ended then is
- * unavailable until the open ends. After a failed open, the provider tries the open again,
- * with the backoff of `retryDelayMs`.
- * @throws {ZelkovaError} with the code `invalid_input` if the models have a problem.
- *   `details.problems` lists each problem. The instance then does not start.
+ * Starts the LLM provider. It runs the startup checks of the LLM provider, and opens each
+ * model adapter with its key. A missing key or a failed open marks the model unavailable,
+ * and startup continues. Startup waits at most `MODEL_OPEN_WAIT_MS` for the opens. A
+ * model whose open has not ended then is unavailable until the open ends. After a failed
+ * open, the provider tries the open again, with the backoff of `retryDelayMs`. @throws
+ * {ZelkovaError} with the code `invalid_input` if the models have a problem.
+ * `details.problems` lists each problem. The instance then does not start.
  */
 export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   const settings = resolveLlmSettings(options.settings);
@@ -377,11 +379,12 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     if (model === undefined) {
       throw new ZelkovaError('invalid_input', `The model "${input.model}" is not registered.`, { model: input.model });
     }
-    // Checks 3 and 4 run before each turn, also before a saved turn, so a change applies to the next turn.
+    // The checks of the allowed setting and of `model:<name>` run before each turn, also before a
+    // saved turn, so a change applies to the next turn.
     // A chat call has no run, and access management needs a scope for each check.
     if (input.run === null) await access.scope(() => checkTurn(input.model, input.caller));
     else await checkTurn(input.model, input.caller);
-    // Check 7: an adapter without tool support cannot take tools. An unavailable model fails in the turn.
+    // An adapter without tool support cannot take tools. An unavailable model fails in the turn.
     if (input.request.tools !== undefined && model.swap.current()?.capabilities.tools === false) {
       throw new ZelkovaError('invalid_input', `The model "${input.model}" does not support tools.`, { model: input.model, reason: 'tools_not_supported' });
     }
@@ -399,8 +402,8 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
       });
     }
     return run.save(async (signal) => {
-      // Check 5 runs only before an adapter call. A saved turn came before each later
-      // restriction, so its replay does not check it again.
+      // The check of the restricted models runs only before an adapter call. A saved turn
+      // came before each later restriction, so its replay does not check it again.
       const restricted = await run.restriction();
       if (restricted !== null && !restricted.models.includes(input.model)) throw restrictedError(input.model, restricted);
       await checkBudgets(model, input.caller.accountId, run);
@@ -416,7 +419,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   };
 
   /**
-   * Check 3: an administrator allowed the model. Check 4: the caller holds `model:<name>`.
+   * Checks that an administrator allowed the model and that the caller holds `model:<name>`.
    * The run reads the row again before each turn, so a change applies at once.
    */
   async function checkTurn(modelName: string, caller: Caller): Promise<void> {
@@ -431,7 +434,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
   }
 
   /**
-   * Check 6: no budget that applies is spent. A workflow call checks the run, the
+   * Checks that no budget that applies is spent. A workflow call checks the run, the
    * workflow for this month and the account for this month. A chat call checks only the
    * account. A specific target overrides `*`. A model without a price costs nothing, so
    * no budget limits it. Calls at the same moment can each pass and overshoot the limit.
@@ -669,7 +672,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
         errorCode,
       });
     for (let attempt = 1; ; attempt += 1) {
-      // Check 2, second part: the model is available. The error goes to the step, which retries it.
+      // The second part of the check of the model: the model is available. The error goes to the step, which retries it.
       // Each attempt takes the current adapter, so an attempt after a key change uses the new key.
       const lease = model.swap.acquire();
       if (lease === undefined) {
@@ -906,7 +909,7 @@ function normalize(response: unknown): ModelResponse {
 }
 
 /**
- * The error of check 5. The message names the restricted contexts that the run read and
+ * The error of the check of the restricted models. The message names the restricted contexts that the run read and
  * the models that remain. A run from before `runs.restricted_contexts` has no contexts.
  */
 export function restrictedError(model: string, { models, contexts }: { models: readonly string[]; contexts: readonly RestrictedContextRead[] }): ZelkovaError {

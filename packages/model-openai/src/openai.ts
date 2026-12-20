@@ -11,8 +11,7 @@ import type {
   ModelResponse,
 } from '@zelkovajs/adapter-kit/contracts';
 
-// SPECS.md, section "Shipped adapters", part "OpenAI-compatible", states the rules of
-// this adapter. Decision record 0007 states the trial. The adapter calls Chat
+// The model adapter for OpenAI-compatible APIs. Decision record 0007 states the trial. The adapter calls Chat
 // Completions with `fetch`, so it has no SDK.
 //
 // The reasoning text of a reply goes into a `vendor` part with the vendor `openai`.
@@ -146,7 +145,7 @@ export class OpenAIModel implements ModelAdapter {
 
   /**
    * Sends one request to Chat Completions.
-   * @throws {ZelkovaError} with the code of the error table in SPECS.md. An aborted
+   * @throws {ZelkovaError} with the code of `mapError`. An aborted
    *   signal rejects with the reason of the signal, or with `cancelled`.
    */
   async complete(request: ModelRequest, ctx: AdapterCallContext): Promise<ModelResponse> {
@@ -241,7 +240,7 @@ function toMessages(message: Message): ChatMessage[] {
     return message.content.map((part) => {
       if (part.type !== 'tool_result') throw wrongPart(message.role, part);
       // Chat Completions has no error flag on a tool result. The content already holds
-      // `{ "error": ... }` for an error (SPECS.md, section "LLM provider", the tool loop).
+      // `{ "error": ... }` for an error (the tool loop of the LLM provider).
       return { role: 'tool', tool_call_id: part.callId, content: part.content };
     });
   }
@@ -442,8 +441,7 @@ async function readJson(response: Response): Promise<unknown> {
 const CONTEXT_TOO_LONG = /context_length_exceeded|maximum context length|context length|context window|too many (input )?tokens|prompt is too long/i;
 
 /**
- * Maps a failure to a `ZelkovaError` with the error table of SPECS.md, section "Shipped
- * adapters", part "OpenAI-compatible". It reads the error body of OpenAI and vLLM,
+ * Maps a failure to a `ZelkovaError`. It reads the error body of OpenAI and vLLM,
  * `{ error: { message, type, code } }`, the older body of vLLM, `{ object: 'error',
  * message, type, code }`, and the body of Ollama, `{ error: "<text>" }`.
  */

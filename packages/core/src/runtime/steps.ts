@@ -60,8 +60,7 @@ function iso(ms: number | undefined): string | undefined {
 }
 
 /**
- * Makes the steps of a run from the steps that the engine saved: SPECS.md, section
- * "Router and runs", part "4. Behavior" (Steps of a run). It groups the attempts
+ * Makes the steps of a run from the steps that the engine saved. It groups the attempts
  * `<name>#<n>` under the step name and decrypts each result. A lost result shows as
  * `lost: ['result']`. It leaves out the steps
  * that the wrapper adds for its own records, such as `$start`, `$finish` and the steps
@@ -96,7 +95,7 @@ export async function stepViews(
     const startedAt = iso(first.startedAtMs ?? first.completedAtMs) ?? row.created_at.toISOString();
     const finishedAt = iso(last.completedAtMs) ?? null;
     if ('ok' in last.outcome) {
-      // SPECS.md, section System store, part "A lost master key": a lost result does not fail the steps.
+      // A lost master key: a lost result does not fail the steps.
       const result = await unlessLost(crypto.decrypt(Buffer.from(last.outcome.ok, 'base64'), stepEncContext(row.id, last.engineName)));
       const shown = result === LOST ? { lost: ['result' as const] } : { result };
       views.push({ name, status: 'completed', attempts: attempts.length, startedAt, finishedAt, ...shown });
