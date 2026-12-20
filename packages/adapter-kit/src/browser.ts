@@ -75,7 +75,7 @@ export interface BrowserAdapterSettings {
    * before 0.12 does not send it.
    */
   workerIdleTimeoutMs?: number;
-  /** `browser.workerConnectTimeout` in milliseconds: the longest connect to the worker. A core before 0.12 does not send it. */
+  /** `browser.workerConnectTimeout` in milliseconds: the longest connect to the worker, and the longest wait for a new context. A core before 0.12 does not send it. */
   workerConnectTimeoutMs?: number;
   /**
    * `browser.workerMaxAge` in milliseconds. A new call after this age of the connection

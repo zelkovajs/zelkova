@@ -12,7 +12,7 @@ import type {
 import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
 
 import { abortError, connectionFailed, credentialRejected, scriptError } from './errors.js';
-import { WORKER_PROXY_SERVER, useWorker, workerProxy } from './worker.js';
+import { CONNECT_TIMEOUT_MS, WORKER_PROXY_SERVER, useWorker, workerProxy } from './worker.js';
 import type { WorkerHold, WorkerUse } from './worker.js';
 
 // The browser adapter. `@BrowserAdapter`
@@ -217,6 +217,11 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
   }) as unknown as ClassDecorator;
 }
 
+/** The longest wait for the worker to open a context: `browser.workerConnectTimeout`. */
+function connectWaitMs(bound: Bound): number {
+  return bound.settings.workerConnectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+}
+
 /** The port, the worker and the settings of a bound instance. */
 interface Bound {
   sessions: BrowserSessions;
@@ -270,7 +275,7 @@ async function withContext<T>(
   signal?.addEventListener('abort', onAbort, { once: true });
   const call = bound.worker.hold();
   try {
-    context = await openContext(call, signal, (opened) => {
+    context = await openContext(call, signal, connectWaitMs(bound), (opened) => {
       browser = opened;
       return newContext(opened, view, bound, state, viewport);
     });
@@ -293,14 +298,55 @@ async function withContext<T>(
  * Opens a context on the browser of the call. If `open` fails and the browser lost its
  * connection, the call connects again once and opens the context on the new browser.
  * No work of the call started yet, so this is safe (#807).
+ *
+ * The worker must answer each `open` within `waitMs`. Playwright sends no keepalive, so
+ * on a half-open WebSocket `open` waits forever and the browser stays connected. At
+ * `waitMs`, the call closes that browser. `open` then fails, and the call connects
+ * again once (#870).
  */
-async function openContext(call: WorkerHold, signal: AbortSignal | null, open: (browser: Browser) => Promise<BrowserContext>): Promise<BrowserContext> {
+async function openContext(
+  call: WorkerHold,
+  signal: AbortSignal | null,
+  waitMs: number,
+  open: (browser: Browser) => Promise<BrowserContext>,
+): Promise<BrowserContext> {
   const browser = await untilAbort(call.browser(), signal);
   try {
-    return await open(browser);
+    return await answered(browser, open(browser), waitMs, signal);
   } catch (error) {
-    if (browser.isConnected()) throw error;
-    return open(await untilAbort(call.reconnect(), signal));
+    if ((browser.isConnected() && !unanswered.has(browser)) || signal?.aborted) throw error;
+    const next = await untilAbort(call.reconnect(), signal);
+    return answered(next, open(next), waitMs, signal);
+  }
+}
+
+/**
+ * Each browser that the limit of `answered` closed. Playwright can reject `newContext`
+ * before `isConnected()` gives false, so `openContext` reads this set too.
+ */
+const unanswered = new WeakSet<Browser>();
+
+/**
+ * Waits for the context from `browser`. Without an answer within `waitMs`, it closes
+ * `browser`, and `opening` fails. After an abort, a context that comes later closes.
+ */
+async function answered(browser: Browser, opening: Promise<BrowserContext>, waitMs: number, signal: AbortSignal | null): Promise<BrowserContext> {
+  const timer = setTimeout(() => {
+    unanswered.add(browser);
+    void browser.close().catch(() => {});
+  }, waitMs);
+  timer.unref();
+  const settled = opening.finally(() => clearTimeout(timer));
+  try {
+    return await untilAbort(settled, signal);
+  } catch (error) {
+    if (signal?.aborted) {
+      settled.then(
+        (context) => context.close().catch(() => {}),
+        () => {},
+      );
+    }
+    throw error;
   }
 }
 
@@ -505,7 +551,7 @@ function driverOf(view: ConnectionView, site: BrowserSite, signIn: readonly URL[
       let browser = null as Browser | null;
       let opened: BrowserContext | null = null;
       try {
-        const context = await openContext(call, null, (current) => {
+        const context = await openContext(call, null, connectWaitMs(bound), (current) => {
           browser = current;
           return newContext(current, view, bound, state, viewport);
         });

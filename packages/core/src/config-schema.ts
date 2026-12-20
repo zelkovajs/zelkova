@@ -329,7 +329,7 @@ export const CONFIG_SCHEMA = z.strictObject({
       positive,
       'The instance closes its connection to the browser worker after this time with no browser operation, no session check and no open login view. The next call connects again. Without it, the connection stays open.',
     ),
-    workerConnectTimeout: optional(positive, 'The longest time of one connect to the browser worker. A connect that takes longer fails with `source_unavailable`, and the step retries.'),
+    workerConnectTimeout: optional(positive, 'The longest time of one connect to the browser worker, and of one wait for a new browser context. A connect that takes longer fails with `source_unavailable`, and the step retries. If the worker does not open a context within this time, the call connects again once.'),
     workerMaxAge: optional(
       positive,
       'The maximum age of the connection to the browser worker. A new call after this age gets a new connection, and the old connection closes after its last call. Set it below the request timeout of the platform of the worker. Without it, the connection has no maximum age.',
