@@ -20,7 +20,7 @@ export interface BrowserSettingsInput {
   maxDownloadBytes?: number;
   /** `browser.workerIdleTimeout`: the adapter closes the worker connection after this time with no call. No default: the connection stays open. */
   workerIdleTimeout?: Duration;
-  /** `browser.workerConnectTimeout`: the longest connect to the worker. */
+  /** `browser.workerConnectTimeout`: the longest connect to the worker, and the longest wait for a new context. */
   workerConnectTimeout?: Duration;
   /** `browser.workerMaxAge`: a new call after this age of the worker connection gets a new connection. No default. */
   workerMaxAge?: Duration;

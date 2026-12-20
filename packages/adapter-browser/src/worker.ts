@@ -8,8 +8,11 @@ import type { Browser } from 'playwright-core';
 /** The filter proxy of the browser worker, as the browser in the worker container reaches it. */
 export const WORKER_PROXY_SERVER = 'http://127.0.0.1:3128';
 
-/** The longest time of one connect to the worker when the core sends no `browser.workerConnectTimeout`. */
-const CONNECT_TIMEOUT_MS = 30_000;
+/**
+ * The longest time of one connect to the worker, and of one wait for a new context, when
+ * the core sends no `browser.workerConnectTimeout`.
+ */
+export const CONNECT_TIMEOUT_MS = 30_000;
 
 /** The `proxy` option of a Playwright browser context. */
 export interface WorkerProxy {

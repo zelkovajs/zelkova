@@ -10,6 +10,8 @@ sources:
   - packages/adapter-browser/test/login.test.ts  # a scripted login, and a session that fails the check
   - packages/adapter-browser/test/worker-idle.test.ts  # the idle close and the maximum age of the worker connection (#806, #807)
   - packages/adapter-browser/test/worker-reconnect.test.ts  # the one reconnect at newContext (#807)
+  - packages/adapter-browser/test/worker-unanswered.test.ts  # the limit on the wait for newContext (#870)
+  - packages/adapter-browser/test/worker-half-open.test.ts  # a real half-open WebSocket to the worker (#870)
   - packages/adapter-browser/src/testing.ts  # the fake site and the test worker (#418)
   - packages/adapter-browser/src/local-worker.ts  # the worker script on the local Chromium
   - packages/core/src/data/adapters.ts  # the bind hook of each binding
@@ -100,6 +102,8 @@ stateDiagram-v2
 ```
 
 With `browser.workerMaxAge`, a new call after that age gets a new connection. Each hold keeps the connection that it got, so an open login view stays on the old connection. The old connection closes after its last hold. For a short time, two connections can be open, and `release` closes both. If `newContext` fails on a browser that lost its connection, the call connects again once. No work of the call started yet (#807).
+
+A platform can end the WebSocket without a close. Playwright sends no keepalive, so it then sees no disconnect, and `newContext` waits forever. So the worker must answer `newContext` within `browser.workerConnectTimeout`. At that limit, the call closes the browser, and the call connects again once. If the new browser does not answer either, the call fails with `connection_failed`. An abort ends the wait at once, and a context that comes later closes (#870).
 
 ### Errors
 

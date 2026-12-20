@@ -595,6 +595,10 @@ the instance share it. The first browser call opens the connection.
   connects again once. No work of the call started, so the call does not fail.
 - `browser.workerConnectTimeout` limits each connect. The default is `30s`. A connect
   that takes longer fails with `source_unavailable`, and the step tries again.
+- The same time limits the wait for a new browser context. A platform can end the
+  connection without a close, and the worker then never answers. At the limit, the
+  call closes that connection and connects again once. If the new connection does not
+  answer either, the call fails with `source_unavailable`, and the step tries again.
 
 ### A worker on a serverless platform
 
