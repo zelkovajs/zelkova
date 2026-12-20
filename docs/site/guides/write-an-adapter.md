@@ -338,7 +338,7 @@ The package of the example has these fields:
 
 - `peerDependencies` holds `@zelkovajs/adapter-kit`. The example is a part of the
   Zelkova repository, so it uses `workspace:^`. In your own package, write a version
-  range, for example `^0.11.0`. Use the version of `@zelkovajs/core` in the application.
+  range, for example `^0.12.0`. Use the version of `@zelkovajs/core` in the application.
 - `devDependencies` holds `@zelkovajs/adapter-kit` for the build. It also holds
   `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.
