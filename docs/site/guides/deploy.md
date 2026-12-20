@@ -599,6 +599,8 @@ the instance share it. The first browser call opens the connection.
   connection without a close, and the worker then never answers. At the limit, the
   call closes that connection and connects again once. If the new connection does not
   answer either, the call fails with `source_unavailable`, and the step tries again.
+- The close at that limit ends each call on the same connection. So do not set a low
+  `browser.workerConnectTimeout` for a slow worker.
 
 ### A worker on a serverless platform
 
