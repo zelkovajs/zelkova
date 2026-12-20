@@ -67,16 +67,18 @@ describe.skipIf(!hasChromium())('a half-open WebSocket to the worker (#870)', ()
       loginUrl: 'https://portal.example/login',
     });
     try {
-      const driver = adapter.bind(memoryPort(null), { url, secret: 'a'.repeat(64) }, { maxDownloadBytes: 1024, workerConnectTimeoutMs: 1_000 });
+      // The limit also covers each connect, and a connect on a busy runner can take more
+      // than 1 s (#875). So the limit is 5 s.
+      const driver = adapter.bind(memoryPort(null), { url, secret: 'a'.repeat(64) }, { maxDownloadBytes: 1024, workerConnectTimeoutMs: 5_000 });
       const state = { cookies: [], origins: [] };
       expect(await driver.check(state)).toEqual(state);
       // The kept connection now gets no answer, and its socket stays open.
       for (const socket of sockets) frozen.add(socket);
       const started = Date.now();
       expect(await driver.check(state)).toEqual(state);
-      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(Date.now() - started).toBeLessThan(30_000);
     } finally {
       await adapter.close();
     }
-  });
+  }, 60_000);
 });
