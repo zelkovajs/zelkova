@@ -34,9 +34,14 @@ describe.skipIf(!hasChromium())('a half-open WebSocket to the worker (#870)', ()
   beforeAll(async () => {
     server = await chromium.launchServer({ headless: true });
     const target = new URL(server.wsEndpoint());
+    process.env['ZELKOVA_DEBUG_878'] = '1';
+    console.error('DEBUG 878 endpoint:', server.wsEndpoint());
     relay = createServer((client) => {
       sockets.add(client);
       const upstream = connect(Number(target.port), target.hostname);
+      console.error('DEBUG 878 relay connection', sockets.size);
+      upstream.on('error', (error) => console.error('DEBUG 878 upstream error:', error));
+      upstream.on('close', () => console.error('DEBUG 878 upstream close'));
       client.on('data', (data: Buffer) => {
         if (!frozen.has(client)) upstream.write(data);
       });
