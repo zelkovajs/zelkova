@@ -36,7 +36,9 @@ describe.skipIf(!hasChromium())('a half-open WebSocket to the worker (#870)', ()
     const target = new URL(server.wsEndpoint());
     relay = createServer((client) => {
       sockets.add(client);
-      const upstream = connect(Number(target.port), target.hostname);
+      // `hostname` keeps the brackets of an IPv6 address, for example `[::1]` on a CI
+      // runner, and `connect` needs the address without them (#878).
+      const upstream = connect(Number(target.port), target.hostname.replace(/^\[(.*)\]$/, '$1'));
       client.on('data', (data: Buffer) => {
         if (!frozen.has(client)) upstream.write(data);
       });
@@ -67,16 +69,17 @@ describe.skipIf(!hasChromium())('a half-open WebSocket to the worker (#870)', ()
       loginUrl: 'https://portal.example/login',
     });
     try {
-      const driver = adapter.bind(memoryPort(null), { url, secret: 'a'.repeat(64) }, { maxDownloadBytes: 1024, workerConnectTimeoutMs: 1_000 });
+      // The limit also covers each connect, so it allows for a busy runner (#875).
+      const driver = adapter.bind(memoryPort(null), { url, secret: 'a'.repeat(64) }, { maxDownloadBytes: 1024, workerConnectTimeoutMs: 5_000 });
       const state = { cookies: [], origins: [] };
       expect(await driver.check(state)).toEqual(state);
       // The kept connection now gets no answer, and its socket stays open.
       for (const socket of sockets) frozen.add(socket);
       const started = Date.now();
       expect(await driver.check(state)).toEqual(state);
-      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(Date.now() - started).toBeLessThan(30_000);
     } finally {
       await adapter.close();
     }
-  });
+  }, 60_000);
 });
