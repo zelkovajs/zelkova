@@ -127,6 +127,7 @@ class TestLock(Repo):
         hook = self.tree / ".githooks/pre-commit"
         hook.write_text(hook.read_text().replace('TEST_CMD=""', f'TEST_CMD="touch {self.marker}"'))
 
+    @unittest.skipUnless(shutil.which("flock"), "flock is not installed")
     def test_second_hook_waits_for_the_lock(self):
         lock = open(self.work / ".git/test.lock", "w")
         self.addCleanup(lock.close)
