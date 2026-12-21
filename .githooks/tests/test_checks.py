@@ -201,7 +201,10 @@ class CheckPush(Repo):
 
 
 class CheckPr(unittest.TestCase):
-    BODY = "## What changed\n\nX.\n\n## Review\n\nOne round.\n\nCloses #42\n"
+    BODY = (
+        "## What changed\n\nX.\n\n## Review\n\nOne round.\n\nTests:\n\n"
+        "- empty login: test/login.test.ts\n\nCloses #42\n"
+    )
 
     def check(self, title, head, base="staging", body=BODY):
         env = dict(CLEAN_ENV, PR_TITLE=title, PR_BODY=body, PR_BASE=base, PR_HEAD=head)
@@ -212,6 +215,14 @@ class CheckPr(unittest.TestCase):
 
     def test_crlf_body_passes(self):
         body = self.BODY.replace("\n", "\r\n")
+        self.assertEqual(self.check("fix: h (#42)", "fix/42-x", body=body).returncode, 0)
+
+    def test_no_behaviour_change_passes(self):
+        body = "## Review\n\nOne round.\n\nNo behaviour change: docs only.\n\nCloses #42\n"
+        self.assertEqual(self.check("docs: d (#42)", "docs/42-x", body=body).returncode, 0)
+
+    def test_issue_reference_in_review_passes(self):
+        body = "## Review\n#901 was a dependency.\nTests:\n- a: b\nCloses #42\n"
         self.assertEqual(self.check("fix: h (#42)", "fix/42-x", body=body).returncode, 0)
 
     def test_valid_release_and_hotfix_merge_pass(self):
@@ -228,6 +239,20 @@ class CheckPr(unittest.TestCase):
             "no closes": ("fix: h (#42)", "fix/42-x", "staging", "## Review\n"),
             "closes other": ("fix: h (#42)", "fix/42-x", "staging", "## Review\nCloses #420\n"),
             "no review": ("fix: h (#42)", "fix/42-x", "staging", "Closes #42\n"),
+            "no test list": ("fix: h (#42)", "fix/42-x", "staging", "## Review\nOne round.\nCloses #42\n"),
+            "empty test list": ("fix: h (#42)", "fix/42-x", "staging", "## Review\nTests:\nCloses #42\n"),
+            "items after other text": (
+                "fix: h (#42)", "fix/42-x", "staging",
+                "## Review\nTests:\nnone yet\nFindings:\n- bug: fixed\nCloses #42\n",
+            ),
+            "no behaviour change outside review": (
+                "fix: h (#42)", "fix/42-x", "staging",
+                "## What changed\nNo behaviour change\n## Review\nOne round.\nCloses #42\n",
+            ),
+            "test list outside review": (
+                "fix: h (#42)", "fix/42-x", "staging",
+                "## Review\nOne round.\n## Notes\nTests:\n- a: b\nCloses #42\n",
+            ),
             "bad branch": ("fix: h (#42)", "my-branch", "staging", self.BODY),
             "task to main": ("fix: h (#42)", "fix/42-x", "main", self.BODY),
             "hotfix to staging": ("fix: h (#42)", "hotfix/42-x", "staging", self.BODY),

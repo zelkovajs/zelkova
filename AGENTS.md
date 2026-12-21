@@ -271,6 +271,11 @@ Give the reviewer these instructions:
 - Compare the tests in the change with the `## Tests` part of the issue. Report each
   planned test that the change does not add. Report a change that needs a higher
   test level than the plan states.
+- List each changed behaviour in the diff and the test that covers it. A changed
+  behaviour is a new or changed branch, a parser, an API field, a security check or a
+  script.
+- For a behaviour with no test, write `no test` and report a finding. A pure rename, a
+  comment and a doc change need no test.
 - For each finding, report the file, the line, the defect and a concrete failure
   scenario.
 - Do not report a finding that has no failure scenario.
@@ -310,6 +315,15 @@ reason for your last decision. List each real finding and its fix. Mark each obv
 fix that no reviewer saw. List each follow-up issue. List each finding that you
 rejected, and give the reason.
 
+Add a test list to the `Review` part. Start the list with a `Tests:` line. Give one
+list item for each changed behaviour: the behaviour and its test file. Copy the final
+list from the last reviewer report. If the change alters no behaviour, write
+`No behaviour change` in place of the list.
+
+    Tests:
+
+    - <behaviour>: <test file>
+
 ## Pull requests
 
 Follow these steps for each issue.
@@ -344,8 +358,9 @@ the Code review section states.
 
 Before you open the pull request, check the title and the body with
 `.githooks/check-pr`. The script checks the branch name, the base branch, the title,
-`Closes #<issue>` and the `Review` part. If it reports a defect, fix the defect. Set
-`PR_BASE` to the base branch of the pull request: `staging`, or `main` for a hotfix.
+`Closes #<issue>`, the `Review` part and its test list. If it reports a defect, fix
+the defect. Set `PR_BASE` to the base branch of the pull request: `staging`, or `main`
+for a hotfix.
 
     PR_TITLE="<title>" PR_BODY="$(cat <body-file>)" PR_BASE=<base> \
       PR_HEAD=<branch> sh .githooks/check-pr
