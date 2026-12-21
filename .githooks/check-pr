@@ -39,4 +39,14 @@ printf '%s\n' "$PR_BODY" | grep -Eqi "(^|[^a-z])closes #$issue([^0-9]|\$)" ||
   fail "the body does not contain 'Closes #$issue'."
 printf '%s\n' "$PR_BODY" | grep -Eq '^#+ +Review *$' ||
   fail "the body does not contain a '## Review' part."
+# The Review part ends at the next heading. It needs a 'Tests:' line with a list
+# item after it, or the line 'No behaviour change'.
+printf '%s\n' "$PR_BODY" | awk '
+  /^#+ +Review *$/ { r = 1; next }
+  /^#/ { r = 0 }
+  r && /^Tests: *$/ { t = 1; next }
+  r && t && /^[-*] +[^ ]/ { ok = 1 }
+  r && /^No behaviour change/ { ok = 1 }
+  END { exit !ok }' ||
+  fail "the '## Review' part has no 'Tests:' list and no 'No behaviour change' line."
 exit $status
