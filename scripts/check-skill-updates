@@ -21,8 +21,11 @@ echo "$pins" | {
     name=${repo##*/}
     title="Update the $name skill to $latest"
     # A plain list, not --search: the search index shows a new issue only
-    # after a delay, and the next run then opens a duplicate.
-    if ! found=$(gh issue list --state all --limit 1000 --json title --jq '.[].title'); then
+    # after a delay, and the next run then opens a duplicate. --paginate reads
+    # each page, so an old issue stops a duplicate too. The list also holds
+    # pull requests, and the select removes them.
+    if ! found=$(gh api --paginate "repos/{owner}/{repo}/issues?state=all&per_page=100" \
+        --jq '.[] | select(.pull_request == null) | .title'); then
       echo "check-skill-updates: cannot list the issues for $repo." >&2
       status=1
       continue

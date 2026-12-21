@@ -16,14 +16,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ZERO = "0" * 40
 GH_STUB = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 args = " ".join(sys.argv[1:])
 with open(os.environ["GH_LOG"], "a") as log:
     log.write(args + "\\n")
 answers = json.load(open(os.environ["GH_ANSWERS"]))
 for key, value in answers.items():
     if key in args:
-        print(value)
+        if isinstance(value, list):
+            # A list holds the pages of a REST answer. Like gh, the stub reads
+            # each page only with --paginate, and applies --jq to each page.
+            pages = value if "--paginate" in sys.argv else value[:1]
+            jq = sys.argv[sys.argv.index("--jq") + 1]
+            for page in pages:
+                subprocess.run(["jq", "-r", jq], input=json.dumps(page), text=True, check=True)
+        else:
+            print(value)
         break
 else:
     # The real gh writes the error body to stdout and exits 1.
@@ -337,15 +345,25 @@ class CheckSkillUpdates(Repo):
         self.assertIn("--title Update the b skill to v2.0.0", creates[0])
         self.assertIn("scripts/update-skill b v2.0.0", self.gh_calls())
 
-    def test_existing_issue_stops_a_duplicate(self):
+    def test_existing_issue_on_a_later_page_stops_a_duplicate(self):
+        title = "Update the b skill to v2.0.0"
+        pages = [[{"title": "new issue"}], [{"title": "old issue"}, {"title": title}]]
         self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
-                     "issue list": "Update the b skill to v2.0.0"})
+                     "/issues?state=all": pages})
         self.git("sh scripts/check-skill-updates", check=True)
         self.assertEqual(self.creates(), [])
+        self.assertNotIn("--search", self.gh_calls())
+
+    def test_pull_request_with_the_title_does_not_stop_the_issue(self):
+        pr = {"title": "Update the b skill to v2.0.0", "pull_request": {}}
+        self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
+                     "/issues?state=all": [[pr]]})
+        self.git("sh scripts/check-skill-updates", check=True)
+        self.assertEqual(len(self.creates()), 1)
 
     def test_similar_issue_title_does_not_stop_the_issue(self):
         self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
-                     "issue list": "Update the b skill to v2.0.0-rc1"})
+                     "/issues?state=all": "Update the b skill to v2.0.0-rc1"})
         self.git("sh scripts/check-skill-updates", check=True)
         self.assertEqual(len(self.creates()), 1)
 
@@ -359,7 +377,7 @@ class CheckSkillUpdates(Repo):
     def test_failed_issue_create_fails_and_still_checks_the_others(self):
         self.env["GH_STRICT"] = "1"
         self.answer({"repos/x/a/releases/latest": "v2.0.0", "repos/x/b/releases/latest": "v2.0.0",
-                     "issue list": ""})
+                     "/issues?state=all": ""})
         result = self.git("sh scripts/check-skill-updates")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(self.creates()), 2)
