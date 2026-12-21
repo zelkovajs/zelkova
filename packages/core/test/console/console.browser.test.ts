@@ -3432,7 +3432,7 @@ describe('console in the browser: the login view', () => {
     const thumb = page.locator('[data-login-view-scrollbar="y"] > div');
     await thumb.waitFor();
     expect(await page.locator('[data-login-view-scrollbar="x"]').count()).toBe(0);
-    expect(await thumb.evaluate((element) => (element as HTMLElement).style.top)).toBe('0%');
+    expect(await thumb.getAttribute('style')).toContain('top: 0%');
     const box = (await thumb.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -3440,7 +3440,7 @@ describe('console in the browser: the login view', () => {
     await page.mouse.up();
     await expect.poll(() => site.evaluate('window.scrollY'), slow).toBeGreaterThan(0);
     // The thumb follows the scroll position of the page.
-    await expect.poll(() => thumb.evaluate((element) => (element as HTMLElement).style.top), slow).not.toBe('0%');
+    await expect.poll(() => thumb.getAttribute('style'), slow).not.toContain('top: 0%');
 
     await back.click();
     await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/');
