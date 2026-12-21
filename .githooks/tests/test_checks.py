@@ -3,6 +3,7 @@
 Each test builds a temporary repository with a bare `origin` and a stub `gh`.
 The stub logs each call and prints a canned answer. Nothing reaches GitHub.
 """
+import fcntl
 import json
 import re
 import os
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -112,6 +114,56 @@ class CheckCommit(Repo):
     def test_allows_a_commit_on_a_task_branch(self):
         self.git("git checkout -q -b fix/1-a", check=True)
         self.git("git commit -q --allow-empty -m x", check=True)
+
+
+class TestLock(Repo):
+    """The pre-commit hook runs TEST_CMD under one lock for all the worktrees."""
+
+    def setUp(self):
+        super().setUp()
+        self.tree = self.tmp / "tree"
+        self.git(f"git worktree add -q -b fix/1-a {self.tree}", check=True)
+        self.marker = self.tmp / "tests-ran"
+        hook = self.tree / ".githooks/pre-commit"
+        hook.write_text(hook.read_text().replace('TEST_CMD=""', f'TEST_CMD="touch {self.marker}"'))
+
+    def test_second_hook_waits_for_the_lock(self):
+        lock = open(self.work / ".git/test.lock", "w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        err = self.tmp / "err"
+        with open(err, "w") as err_file:
+            commit = subprocess.Popen(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.tree,
+                                      env=self.env, stdout=subprocess.DEVNULL, stderr=err_file)
+            self.addCleanup(commit.kill)
+            # The hook runs the template checks first. Wait until it reaches the lock.
+            for _ in range(600):
+                if "waits for the lock" in err.read_text() or commit.poll() is not None:
+                    break
+                time.sleep(0.1)
+            self.assertIn("waits for the lock", err.read_text())
+            time.sleep(0.5)
+            self.assertIsNone(commit.poll())
+            self.assertFalse(self.marker.exists())
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            self.assertEqual(commit.wait(timeout=60), 0, err.read_text())
+        self.assertTrue(self.marker.exists())
+
+    def test_hook_runs_the_tests_without_flock(self):
+        # A PATH that holds each command of the real PATH, but not flock.
+        bin_dir = self.tmp / "noflock"
+        bin_dir.mkdir()
+        for directory in self.env["PATH"].split(":"):
+            if not os.path.isdir(directory):
+                continue
+            for name in os.listdir(directory):
+                if name != "flock" and not (bin_dir / name).exists():
+                    (bin_dir / name).symlink_to(Path(directory) / name)
+        env = dict(self.env, PATH=str(bin_dir))
+        result = run("git commit -q --allow-empty -m x", self.tree, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("flock is not installed", result.stderr)
+        self.assertTrue(self.marker.exists())
 
 
 class CheckPush(Repo):
