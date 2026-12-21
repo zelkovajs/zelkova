@@ -722,7 +722,7 @@ value to that store. You copy each value:
 5. Restart the instances with the new build, `ZELKOVA_SECRET_STORE=1password` and
    `OP_SERVICE_ACCOUNT_TOKEN`.
 6. Set the reference of each secret with `PUT /v1/admin/secrets/<name>` and the body
-   `{ "kind": "...", "ref": "op://..." }`. An instance of version 0.8 refuses this
+   `{ "ref": "op://..." }`. An instance of version 0.8 refuses this
    body, so wait until the last old instance stops.
 7. Run `npx zelkova secrets purge`. The command deletes each credential from the
    table `secrets`. It refuses while a credential has no 1Password reference.
@@ -739,7 +739,7 @@ To move later from the `database` store to 1Password, do steps 1, 2 and 5 to 7. 
 not run `zelkova migrate`. To move from 1Password to the `database` store, restart the
 instances without `ZELKOVA_SECRET_STORE`. Then set the value of each secret on the
 Secrets page of the console, or with `PUT /v1/admin/secrets/<name>` and the body
-`{ "kind": "...", "value": "..." }`. Until
+`{ "value": "..." }`. Until
 then, each adapter whose secret has no value is unavailable.
 
 ### Upgrade from version 0.8 or earlier: the second factor

@@ -1657,20 +1657,21 @@ describe('console in the browser', () => {
     await navLinks(page).getByText('Secrets', { exact: true }).click();
     await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
     const row = page.locator('[data-secret="connection.crm-db"]');
-    await row.getByText('Connection', { exact: true }).waitFor();
+    await row.locator('[data-secret-ref]').waitFor();
+    // #883: a secret has no kind, so the page shows none.
+    expect(await page.getByLabel('Kind', { exact: true }).count()).toBe(0);
     expect(await row.locator('[data-secret-users]').textContent()).toBe('adapter:crm-db');
     await rowAction(page, 'connection.crm-db', 'Change');
     // The action moves the focus to the reference, and the closed menu keeps that focus.
     const reference = page.getByLabel('Reference', { exact: true });
     await expect.poll(() => page.evaluate('document.activeElement?.id')).toBe(await reference.getAttribute('id'));
     expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
-    expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
     await page.getByLabel('Reference', { exact: true }).fill('vault/crm-db-rotated');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Zelkova saved the reference of connection.crm-db.').waitFor();
     await row.getByText('vault/crm-db-rotated').waitFor();
     // The page sent the reference, not a value.
-    expect(puts).toEqual([{ kind: 'connection', ref: 'vault/crm-db-rotated' }]);
+    expect(puts).toEqual([{ ref: 'vault/crm-db-rotated' }]);
 
     // The next operation of the CRM connection uses the new password. Nothing restarted.
     await expect.poll(() => instance.crmCredential()).toBe(NEW_PASSWORD);
@@ -1700,7 +1701,6 @@ describe('console in the browser', () => {
 
     // A new secret whose reference has no value yet shows the code of the failed read.
     await page.getByLabel('Name', { exact: true }).fill('model.extra');
-    await page.getByLabel('Kind', { exact: true }).selectOption('model');
     await page.getByLabel('Reference', { exact: true }).fill('vault/model.extra');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     const extra = page.locator('[data-secret="model.extra"]');
@@ -3524,7 +3524,6 @@ describe('console in the browser: the database secret store', () => {
 
     // A new secret.
     await page.getByLabel('Name', { exact: true }).fill('model.extra');
-    await page.getByLabel('Kind', { exact: true }).selectOption('model');
     await value.fill(ADDED);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Zelkova saved the value of model.extra.').waitFor();
@@ -3535,7 +3534,6 @@ describe('console in the browser: the database secret store', () => {
     const crm = page.locator('[data-secret="connection.crm-db"]');
     await rowAction(page, 'connection.crm-db', 'Change');
     await expect.poll(() => page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
-    expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
     expect(await value.inputValue()).toBe('');
     await value.fill(NEW_PASSWORD);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -3544,8 +3542,8 @@ describe('console in the browser: the database secret store', () => {
     await expect.poll(() => stored.crmCredential(), PAGE_WAIT).toBe(NEW_PASSWORD);
     // The page sent each value once, and no reference.
     expect(puts).toEqual([
-      { kind: 'model', value: ADDED },
-      { kind: 'connection', value: NEW_PASSWORD },
+      { value: ADDED },
+      { value: NEW_PASSWORD },
     ]);
 
     // No page holds a value after the save, also after a reload. No response holds a value.
@@ -3591,13 +3589,12 @@ describe('console in the browser: the database secret store', () => {
     expect(await area.getAttribute('autocomplete')).toBe('off');
 
     await page.getByLabel('Name', { exact: true }).fill('adapter.pem');
-    await page.getByLabel('Kind', { exact: true }).selectOption('adapter');
     await area.fill(PEM);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Zelkova saved the value of adapter.pem.').waitFor();
     await page.locator('[data-secret="adapter.pem"]').waitFor();
     expect(await area.inputValue()).toBe('');
-    expect(puts).toEqual([{ kind: 'adapter', value: PEM }]);
+    expect(puts).toEqual([{ value: PEM }]);
 
     // No page holds a line of the value after the save, also after a reload. No response holds one.
     const items = LINES.slice(1, 3);

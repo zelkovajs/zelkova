@@ -392,6 +392,41 @@ that holds #415:
   outbox read for that adapter fails with `internal`. The kit tries the read again,
   and a new instance answers it.
 
+### The removal of the secret kind (#883)
+
+A secret has no kind. The release that holds #883 increases `MAJOR`. Put these items
+under "Breaking changes" in its notes:
+
+- `PUT /v1/admin/secrets/{name}`: the body is `{ "value" }` or `{ "ref" }`. A body
+  with `kind` gets `400 invalid_input`, so a client removes the field.
+- `GET /v1/admin/secrets`: no item has the field `kind`.
+- `SecretStore.put` of the core takes `(name, source, actor)`. The type `SecretKind` is
+  gone.
+- The admin log entries `secret.put` and `secret.delete` have no `secretKind` in
+  `meta`.
+- `zelkova secrets export` writes `{ "name", "value" }` on each line, with no `kind`.
+- The console has no **Kind** field and no **Kind** column on the page **Secrets**.
+
+The migration `202612210000_store_no-secret-kind` only drops `not null` from
+`secrets.kind` and `secret_refs.kind`. So an instance of the version before still runs
+during a rolling restart. A later release drops `secret_refs.kind` (#886).
+
+Put the limits of a rolling restart in the notes too. The first limit applies to each
+secret store:
+
+- A new instance writes each new secret reference with no kind. The console of an older
+  instance cannot show the page **Secrets** after that, and its **Change** action gets
+  `400 invalid_input`.
+
+The other limits apply only to the `database` secret store:
+
+- A new instance writes each new secret value with no kind. An older instance filters
+  with `kind <> 'internal'`, so it does not find that value. Its read gives
+  `not_found`, and its put of the same name gives `conflict`.
+- A delete on an older instance keeps that value in the table `secrets`. The next
+  `zelkova migrate` then adds the deleted secret back.
+- So do not put or delete a secret until each instance runs the new version.
+
 ## A later release
 
 Before the tag push, add a trusted publisher to each package that a maintainer

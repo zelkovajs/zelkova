@@ -60,7 +60,7 @@ describe('Logger', () => {
     };
     store.attachLogger(failsAfterEntry);
 
-    await expect(putSecret(harness, 'model.openai', 'model', 'sk-value', admin)).rejects.toThrow('a later statement fails');
+    await expect(putSecret(harness, 'model.openai', 'sk-value', admin)).rejects.toThrow('a later statement fails');
 
     await expect(store.secrets.use('model.openai')).rejects.toMatchObject({ code: 'not_found' });
     expect(await countLogs(store)).toBe(0);
@@ -72,7 +72,7 @@ describe('Logger', () => {
     harness = await newLoggerHarness();
     const { store, logger } = harness;
 
-    await putSecret(harness, 'model.openai', 'model', 'sk-value', admin);
+    await putSecret(harness, 'model.openai', 'sk-value', admin);
 
     expect(await store.secrets.use('model.openai')).toBe('sk-value');
     const rows = await readLogs(store);
@@ -83,7 +83,7 @@ describe('Logger', () => {
       account_id: admin,
       outcome: 'ok',
       run_id: null,
-      meta: { action: 'secret.put', secret: 'model.openai', secretKind: 'model', ref: 'vault/model.openai' },
+      meta: { action: 'secret.put', secret: 'model.openai', ref: 'vault/model.openai' },
       data_enc: null,
     });
     expect(row.id).toMatch(/^log_[0-9A-HJKMNP-TV-Z]{26}$/);
@@ -300,7 +300,7 @@ describe('Logger', () => {
     const { store, logger } = harness;
 
     logger.write(step(1));
-    await putSecret(harness, 'model.openai', 'model', 'sk-value', admin);
+    await putSecret(harness, 'model.openai', 'sk-value', admin);
     await logger.flush();
 
     expect(await countLogs(store)).toBe(2);

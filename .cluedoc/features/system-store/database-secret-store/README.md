@@ -12,7 +12,7 @@ sources:
 
 ```mermaid
 flowchart LR
-    admin["Administrator"] -->|"name, kind, value"| put["Put of a secret"]
+    admin["Administrator"] -->|"name, value"| put["Put of a secret"]
     subgraph tx["One transaction"]
         enc["Encrypted value"]
         ref["Reference: the name"]
@@ -65,6 +65,7 @@ An instance uses one store. Production refuses only the `env` store.
 - The reference of a secret is its name. The adapter refuses each reference that does not have the form of a secret name. So a reference of the `env` store or of 1Password gets an error and no read.
 - A put takes a value and refuses a reference. Each other store takes a reference and refuses a value.
 - A put refuses the name of an internal key of version 0.8 with a conflict, and writes nothing.
+- A row of the table of the values has a mark only if it is an internal key. A new user row has no mark, and a user row of an earlier version keeps its old mark. The read, the revision, the delete, the export and the purge skip only the internal rows.
 - The put writes the value, the reference, the notification and the admin log entry in one transaction. Only the put writes. Each other adapter only reads.
 
 ### Read, revision and status

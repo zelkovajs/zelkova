@@ -1,15 +1,21 @@
 import type { SecretReadResult, SecretStoreAdapter } from '@zelkovajs/adapter-kit/contracts';
 import { sql } from 'kysely';
-import type { Kysely } from 'kysely';
+import type { Kysely, SqlBool } from 'kysely';
 
 import { ZelkovaError, isSecretName, toZelkovaError } from '../contracts/index.js';
 import type { AccountId, ErrorCode } from '../contracts/index.js';
 
 import type { Database, Transaction } from './database.js';
-import type { Crypto, EncContext, SecretKind } from './types.js';
+import type { Crypto, EncContext } from './types.js';
 
 /** The ID of the `database` secret store, the value of `ZELKOVA_SECRET_STORE`. */
 export const DATABASE_SECRET_STORE = 'database';
+
+/**
+ * True for a row of `secrets` that is not an internal key of v0.8.0. A user row has the
+ * kind `null`, or an old kind such as `model`.
+ */
+export const isUserRow = sql<SqlBool>`secrets.kind is distinct from 'internal'`;
 
 /** The context of `secrets.value_enc`, as in v0.8.0. So a value of v0.8.0 is a value of this store. */
 export function secretValueContext(name: string): EncContext {
@@ -26,7 +32,7 @@ export interface DatabaseSecretStore extends SecretStoreAdapter {
    * Encrypts the value into `secrets`, in the transaction of the put.
    * @throws {ZelkovaError} `conflict` if the row of the name has the kind `internal`. Then nothing changes.
    */
-  write(tx: Transaction, row: { name: string; kind: SecretKind; value: string; at: Date; actor: AccountId }): Promise<void>;
+  write(tx: Transaction, row: { name: string; value: string; at: Date; actor: AccountId }): Promise<void>;
 }
 
 /** True for the `database` store of the core. */
@@ -71,7 +77,7 @@ export function databaseSecretStore(db: Kysely<Database>, crypto: Crypto, now: (
       const result = new Map<string, SecretReadResult>();
       if (refs.length === 0) return result;
       const rows = await query(() =>
-        db.selectFrom('secrets').select(['name', 'value_enc']).where('name', 'in', [...refs]).where('kind', '<>', 'internal').execute(),
+        db.selectFrom('secrets').select(['name', 'value_enc']).where('name', 'in', [...refs]).where(isUserRow).execute(),
       );
       const found = new Map(rows.map((row) => [row.name, row.value_enc]));
       for (const ref of refs) {
@@ -95,7 +101,7 @@ export function databaseSecretStore(db: Kysely<Database>, crypto: Crypto, now: (
       const { rows } = await query(() =>
         sql<{ revision: string }>`
           select coalesce(md5(string_agg(name || '|' || updated_at::text, ',' order by name)), '') as revision
-          from secrets where kind <> 'internal'`.execute(db),
+          from secrets where ${isUserRow}`.execute(db),
       );
       return rows[0]?.revision ?? '';
     },
@@ -106,12 +112,12 @@ export function databaseSecretStore(db: Kysely<Database>, crypto: Crypto, now: (
       const valueEnc = await crypto.encrypt(row.value, secretValueContext(row.name));
       const written = await tx
         .insertInto('secrets')
-        .values({ name: row.name, kind: row.kind, value_enc: valueEnc, updated_at: row.at, updated_by: row.actor })
+        .values({ name: row.name, value_enc: valueEnc, updated_at: row.at, updated_by: row.actor })
         .onConflict((oc) =>
           oc
             .column('name')
-            .doUpdateSet({ kind: row.kind, value_enc: valueEnc, updated_at: row.at, updated_by: row.actor })
-            .where('secrets.kind', '<>', 'internal'),
+            .doUpdateSet({ value_enc: valueEnc, updated_at: row.at, updated_by: row.actor })
+            .where(isUserRow),
         )
         .returning('name')
         .executeTakeFirst();

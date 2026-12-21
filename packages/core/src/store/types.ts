@@ -33,9 +33,6 @@ export interface Crypto {
   decrypt<T = unknown>(blob: Buffer, ctx: EncContext): Promise<T>;
 }
 
-// Milestone 7 removes the kind 'internal'. The keys that Zelkova makes for itself go to InternalKeys.
-export type SecretKind = SecretView['kind'];
-
 // The core contracts own the shape, because `GET /v1/admin/secrets` returns it and the console reads it.
 export type SecretInfo = SecretView;
 
@@ -44,7 +41,7 @@ export interface SecretStore {
    * With the `database` store, it takes the value and stores it encrypted. With each
    * other store, it takes the reference and never a value.
    */
-  put(name: string, kind: SecretKind, source: { ref: string } | { value: string }, actor: AccountId): Promise<void>;
+  put(name: string, source: { ref: string } | { value: string }, actor: AccountId): Promise<void>;
   /** The last good value, from memory. It makes no call. Never logged, never returned by any API. */
   use(name: string): Promise<string>;
   list(): Promise<SecretInfo[]>;   // never includes values

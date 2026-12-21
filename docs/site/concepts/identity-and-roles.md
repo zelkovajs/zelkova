@@ -394,7 +394,7 @@ console can use it only one time. Only the same Zelkova account can end it.
 #### Chat services for the link from My account
 
 Each entry of `identity.linkProviders` has the keys `provider`, `issuer`, `clientId`
-and `clientSecret`. `clientSecret` names a stored secret of kind `adapter`, such as
+and `clientSecret`. `clientSecret` names a stored secret, such as
 `identity.link.discord`. Never put the client secret itself in the configuration. In
 each service, add the redirect URL `<publicUrl>/account/link-callback`.
 

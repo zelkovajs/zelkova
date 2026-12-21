@@ -89,8 +89,8 @@ Add one entry to the setting `chat.adapters` in `zelkova.config.ts`:
 After this change of the configuration, an administrator does each step in the console:
 
 1. Create the Slack app from the manifest, as the section above states.
-2. On the page **Secrets**, set the bot token as the secret `chat.slack.bot` of kind `adapter`.
-3. Set the app-level token as the secret `chat.slack.app` of kind `adapter`.
+2. On the page **Secrets**, set the bot token as the secret `chat.slack.bot`.
+3. Set the app-level token as the secret `chat.slack.app`.
 4. On the page **Chat services**, add the registration with the name of the entry.
 
 The instance tries to start the adapter after each change of one of its secrets. It also
@@ -171,10 +171,10 @@ Set up the sign-in once:
    `server.publicUrl`.
 3. Under **User Token Scopes**, add `openid` and `profile`.
 4. On the page **Basic Information**, copy the **Client ID** and the **Client Secret**.
-5. Put the client secret in the secret store. Then set it in Zelkova as a secret of
-   kind `adapter`, for example `identity.link.slack`. Use
+5. Put the client secret in the secret store. Then set it in Zelkova as a secret, for
+   example `identity.link.slack`. Use
    `PUT /v1/admin/secrets/identity.link.slack` with the body
-   `{ "kind": "adapter", "ref": "<reference in the secret store>" }`.
+   `{ "ref": "<reference in the secret store>" }`.
 6. Add an entry to `identity.linkProviders` in `zelkova.config.ts`, as the table below
    states. Then restart Zelkova.
 

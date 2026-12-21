@@ -262,15 +262,15 @@ The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkov
 ```
  Secrets (/admin/secrets, pages/secrets.tsx)
  +-- Secret store: ID fake   Status OK   Master key provider env   [Reload]
- +-- Set a secret: Name  Kind [Connection v]  Reference  [Save]
+ +-- Set a secret: Name  Reference  [Save]
  +-- Secrets
-     Name              | Kind       | Reference                | Used by        | Last change    | Last read on this instance        | Actions
-     connection.crm-db | Connection | vault/connection.crm-db  | adapter:crm-db | acc_... 10:01  | OK 10:01                          | [...] Change, Delete
-     model.extra       | Model      | vault/model.extra        | Not used       | acc_... 10:02  | not_found 10:03 The old value ... | [...] Change, Delete
+     Name              | Reference                | Used by        | Last change    | Last read on this instance        | Actions
+     connection.crm-db | vault/connection.crm-db  | adapter:crm-db | acc_... 10:01  | OK 10:01                          | [...] Change, Delete
+     model.extra       | vault/model.extra        | Not used       | acc_... 10:02  | not_found 10:03 The old value ... | [...] Change, Delete
 ```
 
-- "Save" sends `PUT /v1/admin/secrets/<name>` with `{ kind, ref }`. "Change" puts the name, the kind and the reference of a row in the form.
-- With the `database` store, "Save" sends `{ kind, value }`. Only the password field holds the value. React state and the mutation variables hold no value. The page reads the field when it sends the request, and clears the field after each response. The text area of a value with more than one line follows the same rule. It has `spellcheck=false` and `autocomplete=off`, and its help text states that it shows the value while the administrator types it. The page sends each line break as the text area holds it. "Change" puts the name and the kind in the form, and moves the focus to the empty Value field. The delete text says that Zelkova deletes the value too.
+- "Save" sends `PUT /v1/admin/secrets/<name>` with `{ ref }`. "Change" puts the name and the reference of a row in the form.
+- With the `database` store, "Save" sends `{ value }`. Only the password field holds the value. React state and the mutation variables hold no value. The page reads the field when it sends the request, and clears the field after each response. The text area of a value with more than one line follows the same rule. It has `spellcheck=false` and `autocomplete=off`, and its help text states that it shows the value while the administrator types it. The page sends each line break as the text area holds it. "Change" puts the name in the form, and moves the focus to the empty Value field. The delete text says that Zelkova deletes the value too.
 - "Reload" sends `POST /v1/admin/secrets/reload`, and the page names each secret whose value changed on this instance.
 - A failed read shows its code. The cell says "The old value stays in use" if `hasValue` is true, and "This instance has no value" if not.
 - A delete opens a confirmation that names the secret. The store refuses a secret in use with `409 conflict`, and the page names each user from `details.usedBy`.

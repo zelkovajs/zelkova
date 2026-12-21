@@ -38,8 +38,6 @@ A secret name has one or more parts with a dot between them. Each part starts wi
 lowercase letter. It holds only lowercase letters, digits, `_` and `-`, and it has 63
 characters or fewer. The instance refuses to store a secret with a different name.
 
-A secret has one of three kinds: `connection`, `model` and `adapter`.
-
 ## The secret store
 
 `ZELKOVA_SECRET_STORE` selects the secret store of each instance:
@@ -79,8 +77,8 @@ request needs a session and the permission `zelkova:secrets`.
 
 | Request | What it does |
 | --- | --- |
-| `GET /v1/admin/secrets` | Lists the name, the kind and the reference of each secret, the parts that use it, the last change and the last read. A failed read also gives its reason, such as `data_key_lost`. The answer also gives the ID and the status of the secret store. |
-| `PUT /v1/admin/secrets/<name>` | Stores a secret, or replaces it. With the `database` store, the body holds `kind` and `value`, and a body with `ref` gets `400 invalid_input`. With each other store, the body holds `kind` and `ref`, and a body with `value` gets `400 invalid_input`. |
+| `GET /v1/admin/secrets` | Lists the name and the reference of each secret, the parts that use it, the last change and the last read. A failed read also gives its reason, such as `data_key_lost`. The answer also gives the ID and the status of the secret store. |
+| `PUT /v1/admin/secrets/<name>` | Stores a secret, or replaces it. With the `database` store, the body holds `value`, and a body with `ref` gets `400 invalid_input`. With each other store, the body holds `ref`, and a body with `value` gets `400 invalid_input`. A body with any other field gets `400 invalid_input`. |
 | `POST /v1/admin/secrets/reload` | Reads each reference again on each instance. The answer lists the names whose value changed. |
 | `DELETE /v1/admin/secrets/<name>` | Deletes a secret. The instance refuses to delete a secret that a part uses. |
 
