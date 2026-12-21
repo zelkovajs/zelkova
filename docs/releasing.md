@@ -411,6 +411,17 @@ The migration `202612210000_store_no-secret-kind` only drops `not null` from
 `secrets.kind` and `secret_refs.kind`. So an instance of the version before still runs
 during a rolling restart. A later release drops `secret_refs.kind` (#886).
 
+Put the limit of a rolling restart in the notes too. The limit applies only to the
+`database` secret store:
+
+- A new instance writes each new secret value with no kind. An older instance filters
+  with `kind <> 'internal'`, so it does not find that value. Its read gives
+  `not_found`, and its put of the same name gives `conflict`.
+- A delete on an older instance keeps that value in the table `secrets`. The next
+  `zelkova migrate` then adds the deleted secret back.
+- So do not put or delete a secret of the `database` store until each instance runs
+  the new version.
+
 ## A later release
 
 Before the tag push, add a trusted publisher to each package that a maintainer

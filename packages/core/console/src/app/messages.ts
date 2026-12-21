@@ -515,7 +515,7 @@ export const en = {
   'secrets.reloadNone': 'No value changed on this instance.',
   'secrets.set': 'Set a secret',
   'secrets.setText': 'Put the value in the secret store first. Then give the name of the secret and its reference in the secret store.',
-  'secrets.setTextDatabase': 'Give the name of the secret, its kind and its value. The page sends the value once, and then clears the field.',
+  'secrets.setTextDatabase': 'Give the name of the secret and its value. The page sends the value once, and then clears the field.',
   'secrets.name': 'Name',
   'secrets.ref': 'Reference',
   'secrets.value': 'Value',
