@@ -8,7 +8,14 @@ states the steps of a login.
 zelkova-browser login <connection> --url <instance URL> [--identity-proxy]
   [--channel <channel> | --executable-path <path>] [--browser-arg <argument>]...
   [--no-device-bound-sessions]
+
+zelkova-browser login <connection> --url <instance URL> --session-file <path>
+  --public-key <key> --login-url <URL> --origin <origin>... [the browser flags above]
 ```
+
+The second form writes an encrypted session file and sends no request to the
+instance. The console gives the full command line. [Log in with a session
+file](../guides/browser-adapter.md#log-in-with-a-session-file) states the steps.
 
 | Argument | What it does |
 | --- | --- |
@@ -19,9 +26,15 @@ zelkova-browser login <connection> --url <instance URL> [--identity-proxy]
 | `--executable-path` | Optional. Uses the browser program at this path. Do not use it together with `--channel` |
 | `--browser-arg` | Optional, and you can give it more than once. Adds one launch argument to the browser, for example `--browser-arg --lang=de`. The command refuses an argument that holds the text `sandbox` or `single-process` |
 | `--no-device-bound-sessions` | Optional. Turns off device-bound session credentials (DBSC) in the login browser. [Device-bound sessions](../guides/browser-adapter.md#device-bound-sessions) states when to use it |
+| `--session-file` | The session file mode. The path of the new file. The command refuses a path that exists |
+| `--public-key` | The session file mode. The one-time public key of the instance, from the console |
+| `--login-url` | The session file mode. The login address of the connection. It must be on one of the origins |
+| `--origin` | The session file mode, one or more times. An allowed origin of the connection. The file holds only the state of these origins |
 
-The command reads no configuration file and no environment variable. It asks for the
-upload code on the standard input. On a terminal, the command does not show the code.
+The session file mode needs each of its four flags. It does not take `--identity-proxy`.
+
+The command reads no configuration file and no environment variable. Without
+`--session-file`, it asks for the upload code on the standard input. On a terminal, the command does not show the code.
 The command does not follow a redirect of the instance, because the code goes only to
 the instance URL.
 
@@ -65,12 +78,14 @@ error of the command states the two install commands.
 - The standard error holds the prompts and each error.
 - The standard output holds one line with the new status, for example
   `The status of portal is active.`
+- In the session file mode, the standard output holds one line with the path of the
+  file. The line tells you to delete the file after the upload.
 - No line holds a cookie, a storage value, a proxy cookie or the upload code.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The instance saved the session. |
+| `0` | The instance saved the session. In the session file mode, the command wrote the file. |
 | `1` | An error: a browser that does not start, a refused code, a connection that the code no longer declares, a session that failed the check, or no connection to the instance. |
 | `2` | The arguments are not valid. The command prints the usage, or the error of a refused `--browser-arg`. |

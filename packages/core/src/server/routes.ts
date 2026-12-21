@@ -208,6 +208,8 @@ export const patchBrowserConnectionBody = z
   .strict();
 /** The Playwright `storageState` JSON. The browser module keeps only the allowed origins. */
 export const storageStateBody = z.looseObject({ cookies: z.array(z.unknown()), origins: z.array(z.unknown()) });
+/** The JSON of a session file (#887). The browser module checks each field again. */
+export const sessionFileBody = z.looseObject({ format: z.string(), publicKey: z.string(), ciphertext: z.string() });
 
 /** A name of a response schema in `components.schemas` of the OpenAPI description. */
 export type ResponseSchema =
@@ -251,6 +253,7 @@ export type ResponseSchema =
   | 'BrowserConnection'
   | 'BrowserConnectionList'
   | 'UploadCode'
+  | 'SessionFileKey'
   | 'OpenApiDocument';
 
 /** What the OpenAPI description states about one `/v1` route. */
@@ -697,6 +700,23 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     params: browserConnectionParams,
     status: 201,
     response: 'UploadCode',
+  },
+  'POST /browser-connections/:name/session-file-keys': {
+    summary:
+      'Create a one-time X25519 public key for a session file of the command `zelkova-browser login --session-file`. The instance keeps the private key encrypted, for one upload to this connection, for 30 minutes.',
+    session: true,
+    params: browserConnectionParams,
+    status: 201,
+    response: 'SessionFileKey',
+  },
+  'PUT /browser-connections/:name/session-file': {
+    summary:
+      'Save a new session of a browser connection from an encrypted session file. The owner or `zelkova:adapters` in a session can upload it. The key of the file works for one upload; the instance then deletes it. A file that does not match a valid key, or that does not decrypt, is 400 `invalid_input`. With no free context or no worker, the reply is 503 `source_unavailable`, and the key stays valid.',
+    session: true,
+    params: browserConnectionParams,
+    body: sessionFileBody,
+    status: 200,
+    response: 'BrowserConnection',
   },
   'POST /threads/:thread/messages': {
     summary:

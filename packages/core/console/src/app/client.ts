@@ -259,8 +259,8 @@ export const linksQuery = queryOptions({
   refetchInterval: LIST_REFRESH_MS,
 });
 
-/** The path of `/v1/browser-connections`, of one connection, and of its `session` or `upload-codes` route. */
-export function browserConnectionsPath(name?: string, action?: 'session' | 'upload-codes'): string {
+/** The path of `/v1/browser-connections`, of one connection, and of one of its routes. */
+export function browserConnectionsPath(name?: string, action?: 'session' | 'upload-codes' | 'session-file-keys' | 'session-file'): string {
   if (name === undefined) return '/v1/browser-connections';
   const base = `/v1/browser-connections/${encodeURIComponent(name)}`;
   return action === undefined ? base : `${base}/${action}`;

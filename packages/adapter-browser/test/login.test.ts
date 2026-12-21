@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
-import { configureAdapter } from '@zelkovajs/adapter-kit/contracts';
-import type { BrowserConnectionAdapter } from '@zelkovajs/adapter-kit/contracts';
+import { configureAdapter, createSessionFileKeys, openSessionFile } from '@zelkovajs/adapter-kit/contracts';
+import type { BrowserConnectionAdapter, SessionFile } from '@zelkovajs/adapter-kit/contracts';
 import { ZelkovaModule, defineRoles } from '@zelkovajs/core';
 import type { AccountId, Caller } from '@zelkovajs/core/contracts';
 import { startTestInstance } from '@zelkovajs/core/testing';
@@ -63,6 +63,11 @@ describe('zelkova-browser login: the arguments', () => {
       ['login', 'portal', '--url', 'https://z.test', '--channel', 'chrome', '--channel', 'msedge'],
       ['login', 'portal', '--url', 'https://z.test', '--browser-arg'],
       ['login', 'portal', '--url', 'https://z.test', '--no-device-bound-sessions', '--no-device-bound-sessions'],
+      // The session file mode needs each of its flags, and it has no identity proxy.
+      ['login', 'portal', '--url', 'https://z.test', '--session-file', 'a.json'],
+      ['login', 'portal', '--url', 'https://z.test', '--session-file', 'a.json', '--public-key', 'k', '--login-url', 'https://p.test/'],
+      ['login', 'portal', '--url', 'https://z.test', '--session-file', 'a.json', '--public-key', 'k', '--login-url', 'https://p.test/', '--origin', 'https://p.test', '--identity-proxy'],
+      ['login', 'portal', '--url', 'https://z.test', '--session-file', 'a.json', '--session-file', 'b.json', '--public-key', 'k', '--login-url', 'https://p.test/', '--origin', 'https://p.test'],
     ]) {
       const { text, streams: s } = streams();
       expect(await main(args, s)).toBe(2);
@@ -125,6 +130,70 @@ describe('zelkova-browser login: the arguments', () => {
     s.in.write('zbu_abc\n\n');
     expect(await exit).toBe(1);
     expect(text.err).toContain('The instance answered with the status 504. Create a new upload code on the Connections page, and run the command again.\n');
+  });
+
+  describe('the session file mode (#887)', () => {
+    const cookie = 'cookie-value-5d1e';
+    const page = { goto: async () => null };
+    const context = {
+      newPage: async () => page,
+      storageState: async () => ({
+        cookies: [
+          { name: 'sid', value: cookie, domain: 'portal.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' },
+          { name: 'other', value: 'tracker', domain: 'tracker.test', path: '/', expires: -1, httpOnly: false, secure: true, sameSite: 'Lax' },
+        ],
+        origins: [],
+      }),
+    };
+    const browser = { newContext: async () => context, close: async () => {} } as unknown as Browser;
+    const noRequest: typeof fetch = () => Promise.reject(new Error('The file mode sent a request.'));
+    let dir: string;
+    beforeAll(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'zelkova-session-file-'));
+    });
+    afterAll(() => rm(dir, { recursive: true, force: true }));
+
+    const runFile = async (path: string, publicKey: string, origins = ['https://portal.test']) => {
+      const { text, streams: s } = streams();
+      const flags = ['--session-file', path, '--public-key', publicKey, '--login-url', 'https://portal.test/login', ...origins.flatMap((o) => ['--origin', o])];
+      const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test', ...flags], s, { fetch: noRequest, launch: async () => browser });
+      s.in.write('\n');
+      return { exit: await exit, text };
+    };
+
+    it('writes the encrypted session of the allowed origins with the mode 0600, and sends no request', async () => {
+      const keys = createSessionFileKeys();
+      const path = join(dir, 'portal.json');
+      const { exit, text } = await runFile(path, keys.publicKey);
+      expect(text.err).not.toContain('failed');
+      expect(exit).toBe(0);
+      expect((await stat(path)).mode & 0o777).toBe(0o600);
+      const raw = await readFile(path, 'utf8');
+      // The file holds no cookie value as plain text, and no output line holds the session.
+      expect(raw).not.toContain(cookie);
+      expect(`${text.out}${text.err}`).not.toContain(cookie);
+      expect(text.out).toContain('Delete the file after the upload.');
+      const state = openSessionFile(JSON.parse(raw) as SessionFile, keys.privateKey, 'portal') as { cookies: Array<{ value: string }> };
+      expect(state.cookies.map((c) => c.value)).toEqual([cookie]);
+      expect(() => openSessionFile(JSON.parse(raw) as SessionFile, keys.privateKey, 'crm-web')).toThrow();
+      expect(() => openSessionFile(JSON.parse(raw) as SessionFile, createSessionFileKeys().privateKey, 'portal')).toThrow();
+    });
+
+    it('refuses a path that exists before it opens the browser, and keeps the file', async () => {
+      const path = join(dir, 'exists.json');
+      await writeFile(path, 'old');
+      const { exit, text } = await runFile(path, createSessionFileKeys().publicKey);
+      expect(exit).toBe(1);
+      expect(text.err).toBe(`The file ${path} exists. Give a path of a new file.\n`);
+      expect(await readFile(path, 'utf8')).toBe('old');
+    });
+
+    it('refuses a public key that is not an X25519 key, and a login URL off the origins', async () => {
+      expect((await runFile(join(dir, 'a.json'), 'not-a-key')).text.err).toContain('The public key is not valid.');
+      const off = await runFile(join(dir, 'b.json'), createSessionFileKeys().publicKey, ['https://other.test']);
+      expect(off.exit).toBe(1);
+      expect(off.text.err).toContain('The --login-url must be on one of the origins.');
+    });
   });
 
   /** Runs the command up to the launch, and returns the launch options. By default, the launch fails. */
@@ -474,6 +543,40 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
     } finally {
       await proxy.close();
     }
+  });
+
+  it('the session file mode writes a file that the upload of the console saves, with no request of the command (#887)', async () => {
+    await modules().access.scope(() => modules().browser.connections.logOut(owner, 'portal'));
+    const key = await modules().access.scope(() => modules().browser.connections.createSessionFileKey(owner, 'portal'));
+    const path = join(dir, 'portal-session.json');
+    const input = new PassThrough();
+    const text = { out: '', err: '' };
+    let browser: Browser | null = null;
+    const err = (t: string): void => {
+      text.err += t;
+      if (t.includes('press Enter here')) {
+        const page = browser!.contexts().at(-1)!.pages()[0]!;
+        void page.goto(`${site.origin}/sign-in`).then(() => input.write('\n'));
+      }
+    };
+    const args = ['login', 'portal', '--url', instance.url, '--session-file', path, '--public-key', key.publicKey, '--login-url', `${site.origin}/login`, '--origin', site.origin];
+    const exit = await main(args, { out: (t) => (text.out += t), err, in: input }, {
+      launch: async () => (browser = await chromium.launch({ headless: true })),
+      fetch: () => Promise.reject(new Error('The file mode sent a request.')),
+    });
+    expect(text.err).not.toContain('failed');
+    expect(exit).toBe(0);
+    const raw = await readFile(path, 'utf8');
+    expect(raw).not.toContain(site.lastCookie!);
+
+    const saved = await modules().access.scope(() => modules().browser.connections.uploadSessionFile(owner, 'portal', JSON.parse(raw)));
+    expect(saved.status).toBe('active');
+    const { state } = await modules().browser.sessions.read('portal');
+    expect(state?.cookies.map((cookie) => cookie['value'])).toEqual([site.lastCookie]);
+    await modules().logger.flush();
+    const logs = await modules().access.scope(() => modules().logger.query(owner, { limit: 200 }));
+    expect(logs.items.find((item) => item.meta?.['via'] === 'session-file')).toMatchObject({ kind: 'admin', accountId: owner.accountId, meta: { action: 'browser.session-saved', target: 'portal' } });
+    expect(JSON.stringify(logs.items)).not.toContain(site.lastCookie!);
   });
 });
 

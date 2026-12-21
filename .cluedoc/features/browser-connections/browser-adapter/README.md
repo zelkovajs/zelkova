@@ -171,7 +171,7 @@ sequenceDiagram
     end
 ```
 
-The command keeps no copy of the session in a file. It prints only its own messages and the messages of the [instance](../../../terms/instance/README.md), so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
+With `--session-file` (#887), the command reads no code and sends no request. The console command line gives it the login address, the origins and a one-time public key. The command encrypts the session of the allowed origins to that key, and writes the file with the mode `0600`. It refuses a path that exists. The person then uploads the file in the console. Without `--session-file`, the command keeps no copy of the session in a file. It prints only its own messages and the messages of the [instance](../../../terms/instance/README.md), so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
 
 An identity proxy, for example Google Cloud IAP, can protect the instance. With `--identity-proxy` (#813), the command first opens the instance URL in a separate browser context, and the person signs in to the proxy there. Each request to the instance then carries the cookies of that context for the request URL. The separate context keeps the proxy cookies out of the session of the site. The command follows no redirect, so the code and the proxy cookies go only to the instance URL.
 

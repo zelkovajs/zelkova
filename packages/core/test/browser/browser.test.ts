@@ -1,12 +1,14 @@
-import type { BrowserDriver } from '@zelkovajs/adapter-kit/contracts';
+import { sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
+import type { BrowserDriver, SessionFile } from '@zelkovajs/adapter-kit/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { ZelkovaError, createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller } from '../../src/contracts/index.js';
-import { browserMigrations, createBrowser, resolveBrowserSettings } from '../../src/browser/index.js';
+import { browserContribution, browserMigrations, createBrowser, resolveBrowserSettings } from '../../src/browser/index.js';
 import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
 import type { ReloginRuleSource } from '../../src/runtime/index.js';
 import type { RunningServer } from '../../src/server/index.js';
+import { runRetention } from '../../src/store/index.js';
 import type { SqlMigration } from '../../src/store/index.js';
 import { PUBLIC_URL, newServerHarness } from '../server/support/harness.js';
 import type { ServerHarness } from '../server/support/harness.js';
@@ -340,6 +342,110 @@ describe('the routes of /v1/browser-connections', () => {
       { status: 'needs-login', session_enc: null, session_version: 2 },
     ]);
     expect(await browser.sessions.read('portal')).toEqual({ state: null, version: 2 });
+  });
+});
+
+describe('the session file (#887)', () => {
+  /** A new key for the connection, from the console session of the person. */
+  const newKey = async (cookie: string, name = 'portal'): Promise<string> => {
+    const response = await call('POST', `/v1/browser-connections/${name}/session-file-keys`, { cookie });
+    expect(response.statusCode, response.body).toBe(201);
+    return (response.json() as { publicKey: string }).publicKey;
+  };
+  const upload = (cookie: string, file: unknown, name = 'portal') => call('PUT', `/v1/browser-connections/${name}/session-file`, { cookie, body: file });
+  const keys = async () => (await h.pg.query<Record<string, unknown>>('select * from browser_upload_keys')).rows;
+  const refusedFile = (response: { statusCode: number; json: () => unknown; body: string }) => {
+    expect(response.statusCode, response.body).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { reason: 'session_file' } } });
+  };
+
+  it('a file works once, the instance deletes the key after the upload, and the admin entry names the method', async () => {
+    await setOwner(h.bob.id);
+    const file = sealSessionFile(sessionWith(MARKER), await newKey(h.bob.cookie), 'portal');
+    // The file holds no cookie value as plain text.
+    expect(JSON.stringify(file)).not.toContain(MARKER);
+    // The table keeps the private key encrypted.
+    const [stored] = await keys();
+    expect(Buffer.from(stored!['private_key_enc'] as Uint8Array).toString('latin1')).not.toContain('MC4CAQAwBQYDK2Vu');
+
+    const saved = await upload(h.bob.cookie, file);
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ status: 'active', session: { updatedBy: h.bob.id } });
+    expect(JSON.stringify((await browser.sessions.read('portal')).state)).toContain(MARKER);
+    expect(await keys()).toEqual([]);
+
+    refusedFile(await upload(h.bob.cookie, file));
+    await h.logger.flush();
+    const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
+    const entry = logs.items.find((item) => item.meta?.['action'] === 'browser.session-saved');
+    expect(entry).toMatchObject({ kind: 'admin', accountId: h.bob.id, meta: { target: 'portal', via: 'session-file' } });
+    expect(JSON.stringify(logs.items)).not.toContain(MARKER);
+    expect(JSON.stringify(h.lines)).not.toContain(MARKER);
+  });
+
+  it('an upload after the key expires fails, and the retention job deletes the key at the expiry', async () => {
+    const file = sealSessionFile(sessionWith('x'), await newKey(h.alice.cookie), 'portal');
+    const { rows } = await h.pg.query<{ purge_after: Date; expires_at: Date }>(
+      'select k.purge_after, c.expires_at from browser_upload_keys k join browser_upload_codes c using (code_hash)',
+    );
+    expect(rows[0]!.purge_after).toEqual(rows[0]!.expires_at);
+    clock.shift(30 * 60_000 + 1);
+    refusedFile(await upload(h.alice.cookie, file));
+    await runRetention({ db: h.store.db, contributions: [browserContribution], batchSize: 100, maxRuntimeMs: 60_000, clock, out: () => {} });
+    expect(await keys()).toEqual([]);
+  });
+
+  it('an upload to a different connection fails, and the key stays for its own connection', async () => {
+    const publicKey = await newKey(h.alice.cookie);
+    refusedFile(await upload(h.alice.cookie, sealSessionFile(sessionWith('x'), publicKey, 'portal'), 'crm-web'));
+    // A file that names the other connection does not decrypt for it either.
+    refusedFile(await upload(h.alice.cookie, sealSessionFile(sessionWith('x', 'crm.example.test'), publicKey, 'crm-web'), 'crm-web'));
+    expect(await keys()).toHaveLength(1);
+    expect((await upload(h.alice.cookie, sealSessionFile(sessionWith('x'), publicKey, 'portal'))).statusCode).toBe(200);
+  });
+
+  it('a changed file fails, and the key is used', async () => {
+    const publicKey = await newKey(h.alice.cookie);
+    const file = sealSessionFile(sessionWith('x'), publicKey, 'portal');
+    const bytes = Buffer.from(file.ciphertext, 'base64url');
+    bytes[0] = bytes[0]! ^ 1;
+    const changed: SessionFile = { ...file, ciphertext: bytes.toString('base64url') };
+    refusedFile(await upload(h.alice.cookie, changed));
+    expect(await keys()).toEqual([]);
+    refusedFile(await upload(h.alice.cookie, file));
+    expect((await browser.sessions.read('portal')).state).toBeNull();
+
+    // A file with a different connection field, or a file that is not a session file.
+    const other = sealSessionFile(sessionWith('x'), await newKey(h.alice.cookie), 'portal');
+    refusedFile(await upload(h.alice.cookie, { ...other, connection: 'crm-web', tag: Buffer.alloc(16).toString('base64url') }));
+    refusedFile(await upload(h.alice.cookie, { ...other, format: 'other' }));
+  });
+
+  it('a person who is not the owner or an administrator gets 403, and the key stays', async () => {
+    await setOwner(h.bob.id);
+    expect((await call('POST', '/v1/browser-connections/crm-web/session-file-keys', { cookie: h.bob.cookie })).statusCode).toBe(403);
+    const file = sealSessionFile(sessionWith('x'), await newKey(h.bob.cookie), 'portal');
+    await setOwner(h.alice.id);
+    const refused = await upload(h.bob.cookie, file);
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(refused.json()).toMatchObject({ error: { code: 'permission_denied' } });
+    expect(await keys()).toHaveLength(1);
+  });
+
+  it('an upload with no worker is 503, and the key and the code stay valid', async () => {
+    const file = sealSessionFile(sessionWith('x'), await newKey(h.alice.cookie), 'portal');
+    check = () => Promise.reject(new ZelkovaError('source_unavailable', 'The worker is down.', { reason: 'connection_failed' }));
+    expect((await upload(h.alice.cookie, file)).statusCode).toBe(503);
+    expect(await keys()).toHaveLength(1);
+    check = async (state) => state;
+    expect((await upload(h.alice.cookie, file)).statusCode).toBe(200);
+    expect(await keys()).toEqual([]);
+  });
+
+  it('a session file key does not work as an upload code of the command', async () => {
+    const publicKey = await newKey(h.alice.cookie);
+    expect((await call('GET', '/v1/browser-connections/portal', { code: publicKey })).statusCode).toBe(401);
+    expect((await call('GET', '/v1/browser-connections/portal', { code: `zbu_${publicKey}` })).statusCode).toBe(401);
   });
 });
 

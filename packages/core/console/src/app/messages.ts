@@ -882,6 +882,15 @@ export const en = {
   'connections.consoleHelp': 'Or open the screen of the site in the console, and log in there. Zelkova saves the session when the login is complete.',
   'connections.consoleLogin': 'Log in in the console',
   'connections.loginDone': 'The login is complete. Zelkova saved the session.',
+  'connections.fileHelp':
+    'If the command cannot reach Zelkova, for example behind an identity proxy, the command can write an encrypted session file. Then upload the file here.',
+  'connections.fileLogin': 'Log in with a session file',
+  'connections.fileTitle': 'Session file for {name}',
+  'connections.fileText':
+    'Run the command on your computer, and log in to the site in the browser that it opens. The command writes an encrypted file. Upload the file on this page before {time}. The file works for one upload.',
+  'connections.fileUpload': 'Upload a session file',
+  'connections.fileNotJson': 'The file is not a session file. Choose the file that the command wrote.',
+  'connections.fileUploaded': 'Zelkova saved the session from the file. Delete the file from your computer now.',
   'loginView.title': 'Log in to {name}',
   'loginView.help': 'Click the screen, then type. Each click and each key goes to the site. Zelkova saves the session when the site shows that you are logged in.',
   'loginView.connecting': 'Zelkova opens the site…',

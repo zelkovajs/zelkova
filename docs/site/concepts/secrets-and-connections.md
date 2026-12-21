@@ -164,6 +164,8 @@ through the API:
 | `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The session check of the adapter runs first. The status becomes `active`. |
 | `DELETE /v1/browser-connections/<name>/session` | Logs the connection out. The status becomes `needs-login`. |
 | `POST /v1/browser-connections/<name>/upload-codes` | Creates a one-time upload code for the command line. |
+| `POST /v1/browser-connections/<name>/session-file-keys` | Creates a one-time public key for a session file. |
+| `PUT /v1/browser-connections/<name>/session-file` | Saves a new session from an encrypted session file. The session check of the adapter runs first. |
 | `GET /v1/browser-connections/<name>/login-view` | Opens the WebSocket of the login view in the console. It needs a session and the `Origin` of the console. [Log in in the console](./console.md#log-in-in-the-console) states the view. |
 
 Each request that changes a connection needs a session. `PUT .../session` also takes
@@ -196,6 +198,21 @@ of the adapter on the browser worker:
   the login view ends.
 - After a good save, the `browser.session-saved` admin entry names the person who
   made the code.
+
+### The session file
+
+The command line can also write the session to an encrypted file. The person then
+uploads the file in the console, with a session:
+
+- `POST .../session-file-keys` makes an X25519 key pair. The instance keeps the private
+  key encrypted. The reply holds the public key.
+- The file works for one `PUT .../session-file` of one connection, for 30 minutes. After
+  the upload or the expiry, the instance deletes the private key.
+- A file of a different connection, or of a used or expired key, gets
+  `400 invalid_input`. A changed file gets the same error, and it uses the key.
+- With no free context or no worker, the reply is `503 source_unavailable`. The key
+  then stays valid.
+- The `browser.session-saved` admin entry has `via: 'session-file'`.
 
 [Automate a website](../guides/browser-adapter.md#log-in-with-the-command-line)
 states the command.

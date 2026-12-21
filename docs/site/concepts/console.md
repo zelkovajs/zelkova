@@ -1031,6 +1031,21 @@ The owner and a person with `zelkova:adapters` can log a connection in again:
 The dialog shows the code only once. The console does not keep it after the dialog
 closes. The code works for one upload in the next 10 minutes.
 
+### Log in with a session file
+
+If the command cannot reach the instance, for example behind an identity proxy, use a
+session file:
+
+1. Open the page of the connection.
+2. Click **Log in with a session file**.
+3. Copy the command from the dialog, and run it on your computer. Log in to the site in
+   the browser that it opens.
+4. Choose the file that the command wrote in **Upload a session file**.
+5. Delete the file from your computer.
+
+The command encrypts the file to a one-time key of the instance. The file works for one upload to this
+connection in the next 30 minutes. The console reads the file only in memory.
+
 ### Log in in the console
 
 The login view shows the screen of the site in the console. The site runs in a browser
