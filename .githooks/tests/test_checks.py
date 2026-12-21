@@ -337,15 +337,21 @@ class CheckSkillUpdates(Repo):
         self.assertIn("--title Update the b skill to v2.0.0", creates[0])
         self.assertIn("scripts/update-skill b v2.0.0", self.gh_calls())
 
-    def test_existing_issue_stops_a_duplicate(self):
+    def test_existing_issue_on_any_page_stops_a_duplicate(self):
         self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
-                     "issue list": "Update the b skill to v2.0.0"})
+                     "/issues?state=all": "Update the b skill to v2.0.0"})
         self.git("sh scripts/check-skill-updates", check=True)
         self.assertEqual(self.creates(), [])
+        lists = [line for line in self.gh_calls().splitlines() if "/issues?" in line]
+        self.assertTrue(lists)
+        for line in lists:
+            self.assertIn("--paginate", line)
+            self.assertNotIn("--limit", line)
+            self.assertNotIn("--search", line)
 
     def test_similar_issue_title_does_not_stop_the_issue(self):
         self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
-                     "issue list": "Update the b skill to v2.0.0-rc1"})
+                     "/issues?state=all": "Update the b skill to v2.0.0-rc1"})
         self.git("sh scripts/check-skill-updates", check=True)
         self.assertEqual(len(self.creates()), 1)
 
@@ -359,7 +365,7 @@ class CheckSkillUpdates(Repo):
     def test_failed_issue_create_fails_and_still_checks_the_others(self):
         self.env["GH_STRICT"] = "1"
         self.answer({"repos/x/a/releases/latest": "v2.0.0", "repos/x/b/releases/latest": "v2.0.0",
-                     "issue list": ""})
+                     "/issues?state=all": ""})
         result = self.git("sh scripts/check-skill-updates")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(self.creates()), 2)
