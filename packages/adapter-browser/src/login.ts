@@ -37,6 +37,7 @@ export interface LoginOptions {
 export const LOGIN_USAGE =
   'Usage: zelkova-browser login <connection> --url <instance URL> [--identity-proxy]\n' +
   '         [--channel <channel> | --executable-path <path>] [--browser-arg <argument>]... [--no-device-bound-sessions]\n' +
+  '         [--cdp-url <address of a browser on this computer>]\n' +
   '       zelkova-browser login <connection> --url <instance URL> --session-file <path> --public-key <key>\n' +
   '         --login-url <URL> --origin <origin>... [the browser flags above]\n';
 
@@ -55,11 +56,17 @@ const DBSC_FLAG = '--no-device-bound-sessions';
 /** The flag that adds one launch argument to the login browser. The person can give it more than once. */
 const ARG_FLAG = '--browser-arg';
 
+/** The flag that connects to a browser that the person started, in place of a launch (#896). */
+const CDP_FLAG = '--cdp-url';
+
+/** The flags that choose the launch. The command starts no browser with `--cdp-url`, so it refuses each one with it. */
+const LAUNCH_FLAGS = ['--channel', '--executable-path', ARG_FLAG, DBSC_FLAG];
+
 /** The flags of the session file mode (#887). The console gives each one in its command line. */
 const FILE_FLAGS = ['--session-file', '--public-key', '--login-url', '--origin'];
 
 /** The flags that take a value. Each flag except `--browser-arg` and `--origin` can occur once. */
-const VALUE_FLAGS = ['--url', '--channel', '--executable-path', ARG_FLAG, ...FILE_FLAGS];
+const VALUE_FLAGS = ['--url', '--channel', '--executable-path', ARG_FLAG, CDP_FLAG, ...FILE_FLAGS];
 const REPEATED_FLAGS = [ARG_FLAG, '--origin'];
 
 /**
@@ -145,6 +152,8 @@ export interface LoginArgs {
   executablePath?: string;
   browserArgs: string[];
   deviceBoundSessions: boolean;
+  /** The address of the debugging port of a browser that the person started (#896). */
+  cdpUrl?: string;
   /** The session file mode: the path of the new file and the values of the console. */
   file?: { path: string; publicKey: string; loginUrl: string; origins: string[] };
 }
@@ -171,6 +180,8 @@ function readArgs(args: readonly string[]): LoginArgs | undefined {
   const executablePath = flags.get('--executable-path')?.[0];
   // playwright-core uses one of the two, so the command refuses the pair.
   if (url === undefined || (channel !== undefined && executablePath !== undefined)) return undefined;
+  const cdpUrl = flags.get(CDP_FLAG)?.[0];
+  if (cdpUrl !== undefined && LAUNCH_FLAGS.some((flag) => flags.has(flag))) return undefined;
   // The file mode needs each of its flags. It sends no request, so it has no identity proxy.
   const given = FILE_FLAGS.filter((flag) => flags.has(flag));
   if (given.length > 0 && (given.length < FILE_FLAGS.length || flags.has(PROXY_FLAG))) return undefined;
@@ -186,6 +197,7 @@ function readArgs(args: readonly string[]): LoginArgs | undefined {
     ...(executablePath !== undefined ? { executablePath } : {}),
     browserArgs: flags.get(ARG_FLAG) ?? [],
     deviceBoundSessions: !flags.has(DBSC_FLAG),
+    ...(cdpUrl !== undefined ? { cdpUrl } : {}),
     ...(file !== undefined ? { file } : {}),
   };
 }
@@ -231,6 +243,23 @@ function instanceUrl(value: string): URL {
   url.hash = '';
   if (!url.pathname.endsWith('/')) url.pathname += '/';
   return url;
+}
+
+/**
+ * The debugging address of a browser on this computer (#896). The port gives full control
+ * of the browser, so the command connects to no other computer.
+ */
+function debuggingUrl(value: string): string {
+  let url: URL | null = null;
+  try {
+    url = new URL(value);
+  } catch {
+    // The check below refuses it.
+  }
+  if (url === null || !['http:', 'ws:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new LoginError('The --cdp-url must be an http or ws address on localhost, 127.0.0.1 or [::1].');
+  }
+  return url.href;
 }
 
 /** Reads the lines of the input. The upload code comes with hidden input on a terminal. */
@@ -364,7 +393,8 @@ async function writeSessionFile(
  * first opens the instance URL in a separate context of the same Chromium. The person
  * signs in to the proxy there, and each request to the instance carries the cookies of
  * that context for the instance URL. With `--session-file`, it asks for no code and sends
- * no request: it writes the encrypted session to the file (#887).
+ * no request: it writes the encrypted session to the file (#887). With `--cdp-url`, it
+ * connects to a browser that the person started, and it starts no browser (#896).
  * @returns the exit code: 0 for a saved session or a written file, 1 for an error, 2 for a usage error.
  */
 export async function main(args: readonly string[], streams: LoginStreams, options: LoginOptions = {}): Promise<number> {
@@ -387,8 +417,18 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
   try {
     const base = instanceUrl(parsed.url);
     const chosen = parsed.channel !== undefined || parsed.executablePath !== undefined;
+    const cdpUrl = parsed.cdpUrl === undefined ? undefined : debuggingUrl(parsed.cdpUrl);
+    // With `--cdp-url`, the command opens its own context in the browser of the person. It
+    // does not read or change the default context of that browser. `close` in `finally`
+    // then removes only that context and disconnects, and the browser stays open.
+    const connect = (url: string): Promise<Browser> =>
+      chromium.connectOverCDP(url).catch(() => {
+        throw new LoginError(
+          `The command cannot connect to the browser at ${url}. Start Chrome with --remote-debugging-port and a new, empty --user-data-dir. Then run the command again.`,
+        );
+      });
     const start = async (): Promise<Browser> =>
-      (browser ??= await launch(launchOptions(parsed)).catch((error: unknown) => {
+      (browser ??= cdpUrl !== undefined ? await connect(cdpUrl) : await launch(launchOptions(parsed)).catch((error: unknown) => {
         // The command does not try again without the sandbox.
         const text = error instanceof Error ? error.message : '';
         if (SANDBOX_FAILURES.some((failure) => text.includes(failure))) {

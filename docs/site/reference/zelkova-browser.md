@@ -7,7 +7,7 @@ states the steps of a login.
 ```sh
 zelkova-browser login <connection> --url <instance URL> [--identity-proxy]
   [--channel <channel> | --executable-path <path>] [--browser-arg <argument>]...
-  [--no-device-bound-sessions]
+  [--no-device-bound-sessions] [--cdp-url <address>]
 
 zelkova-browser login <connection> --url <instance URL> --session-file <path>
   --public-key <key> --login-url <URL> --origin <origin>... [the browser flags above]
@@ -26,6 +26,7 @@ file](../guides/browser-adapter.md#log-in-with-a-session-file) states the steps.
 | `--executable-path` | Optional. Uses the browser program at this path. Do not use it together with `--channel` |
 | `--browser-arg` | Optional, and you can give it more than once. Adds one launch argument to the browser, for example `--browser-arg --lang=de`. The command refuses an argument that holds the text `sandbox` or `single-process` |
 | `--no-device-bound-sessions` | Optional. Turns off device-bound session credentials (DBSC) in the login browser. [Device-bound sessions](../guides/browser-adapter.md#device-bound-sessions) states when to use it |
+| `--cdp-url` | Optional. Connects to a Chrome that you started, and starts no browser. Give the `http` address of its debugging port on `localhost`, `127.0.0.1` or `[::1]`, for example `http://127.0.0.1:9222`. A `ws` address must be the full `ws://…/devtools/browser/<id>` address that Chrome prints. Do not use it together with `--channel`, `--executable-path`, `--browser-arg` or `--no-device-bound-sessions`. [Use a browser that you started](#use-a-browser-that-you-started) states the steps |
 | `--session-file` | The session file mode. The path of the new file. The command refuses a path that exists |
 | `--public-key` | The session file mode. The one-time public key of the instance, from the console |
 | `--login-url` | The session file mode. The login address of the connection. It must be on one of the origins |
@@ -73,6 +74,55 @@ run `pnpm dlx playwright-core@1.65 install chromium`. A different version of
 `playwright-core` installs a different Chromium build. If Chromium does not start, the
 error of the command states the two install commands.
 
+## Use a browser that you started
+
+Some sites, for example Google, refuse a sign-in in a browser that `playwright-core`
+starts. This also applies to `--channel chrome`. For such a site, start Chrome
+yourself, and give its debugging address to the command with `--cdp-url`. The flag
+works in both forms of the command.
+
+Any program on your computer can control the browser while its debugging port is open.
+So follow these rules:
+
+- Start Chrome with a new, empty profile directory. Do not use the profile of your
+  daily work.
+- Close that Chrome after the sign-in.
+- Give only an address on this computer. The command refuses each other host.
+
+1. Start Chrome with a debugging port and a new profile directory:
+
+   ```sh
+   google-chrome --remote-debugging-port=9222 --user-data-dir="$(mktemp -d)"
+   ```
+
+2. Run the command with `--cdp-url`:
+
+   ```sh
+   zelkova-browser login portal --url https://zelkova.example.com --cdp-url http://127.0.0.1:9222
+   ```
+
+3. Sign in on the page that the command opens. Then press Enter in the terminal.
+4. Close Chrome. Delete the profile directory.
+
+The command opens a new browser context in that Chrome, as `browser.newContext()` of
+`playwright-core` does. The new context is a separate window, like a private window.
+It does not share cookies or storage with the default profile of the browser. The
+command reads the session only from its own context, and keeps only the allowed
+origins. At the end, the command closes its own context and disconnects. Chrome stays
+open.
+
+`playwright-core` attaches to the open pages of the browser at the connection. The
+command does not read or change those pages.
+
+Chrome listens on `127.0.0.1` by default. So use `127.0.0.1` or `localhost` in the
+address, not `[::1]`.
+
+The command does not start the browser, so it cannot turn off device-bound session
+credentials (DBSC). If the session on the browser worker ends after a short time,
+start Chrome with
+`--disable-features=EnableBoundSessionCredentials,DeviceBoundSessions`. [Device-bound
+sessions](../guides/browser-adapter.md#device-bound-sessions) states the reason.
+
 ## What the command prints
 
 - The standard error holds the prompts and each error.
@@ -87,5 +137,5 @@ error of the command states the two install commands.
 | Code | Meaning |
 | --- | --- |
 | `0` | The instance saved the session. In the session file mode, the command wrote the file. |
-| `1` | An error: a browser that does not start, a refused code, a connection that the code no longer declares, a session that failed the check, or no connection to the instance. |
+| `1` | An error: a browser that does not start, a `--cdp-url` that is not on this computer, no browser at the `--cdp-url`, a refused code, a connection that the code no longer declares, a session that failed the check, or no connection to the instance. |
 | `2` | The arguments are not valid. The command prints the usage, or the error of a refused `--browser-arg`. |

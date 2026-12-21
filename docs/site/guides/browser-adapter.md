@@ -345,6 +345,11 @@ zelkova-browser command](../reference/zelkova-browser.md) states each flag.
 npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com --channel chrome
 ```
 
+Some sites, for example Google, refuse a sign-in also in Chrome that `playwright-core`
+starts. Then start Chrome yourself, and connect the command to it with `--cdp-url`.
+[Use a browser that you started](../reference/zelkova-browser.md#use-a-browser-that-you-started)
+states the steps and the security rules.
+
 The command starts each browser with the Chromium sandbox. On Ubuntu 23.10 and later,
 the Chromium of `playwright-core` cannot start with the sandbox. Use `--channel chrome`
 there. [The Chromium sandbox](../reference/zelkova-browser.md#the-chromium-sandbox)
