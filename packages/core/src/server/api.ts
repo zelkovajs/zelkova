@@ -25,6 +25,7 @@ import type {
   InternalRequest,
   InvitedAccount,
   IssuedServiceCredential,
+  IssuedSessionFileKey,
   IssuedUploadCode,
   LoginViewMessage,
   ServiceCredentialList,
@@ -118,6 +119,7 @@ import {
   secretParams,
   startBody,
   startLinkBody,
+  sessionFileBody,
   storageStateBody,
   suspendBody,
   systemRoleBody,
@@ -240,6 +242,8 @@ export interface ApiResponses {
   'PUT /browser-connections/:name/session': BrowserConnection;
   'DELETE /browser-connections/:name/session': null;
   'POST /browser-connections/:name/upload-codes': IssuedUploadCode;
+  'POST /browser-connections/:name/session-file-keys': IssuedSessionFileKey;
+  'PUT /browser-connections/:name/session-file': BrowserConnection;
   'POST /threads/:thread/messages': Reply;
   'GET /openapi.json': OpenApiDocument;
 }
@@ -974,6 +978,22 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     const code = await browserOf().createUploadCode(caller, name);
     reply.code(201);
     return code;
+  });
+
+  route('POST /browser-connections/:name/session-file-keys', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    const key = await browserOf().createSessionFileKey(caller, name);
+    reply.code(201);
+    return key;
+  });
+
+  route('PUT /browser-connections/:name/session-file', async ({ request, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    // The parse gives only the form. The browser module checks the file again.
+    parse(sessionFileBody, request.body, 'body');
+    return browserOf().uploadSessionFile(caller, name, request.body);
   });
 
   // The login view (#417): a WebSocket. Each binary message to the console is one JPEG

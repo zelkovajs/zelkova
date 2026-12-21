@@ -279,7 +279,7 @@ in again.
 If the browser holds no session of the site, the command does not send it. It asks
 you to log in and press Enter again. If no browser context is free, the command asks
 you to press Enter to send again.
-The command keeps no copy of the session in a file. [The zelkova-browser
+In this mode, the command keeps no copy of the session in a file. [The zelkova-browser
 command](../reference/zelkova-browser.md) states its options and its exit codes.
 
 ### An instance behind an identity proxy
@@ -305,6 +305,34 @@ above in the second window.
 A redirect, `401` or `403` that is not an error of Zelkova possibly comes from a proxy.
 For such a reply, the error of the command names `--identity-proxy`. With the flag, the
 error asks you to sign in to the proxy again.
+
+### Log in with a session file
+
+In some setups, the identity proxy refuses the command also with `--identity-proxy`.
+The login view of the console can also fail, for example on a site that refuses an
+automated browser. Then use a session file. The command sends no request to the
+instance. It writes the session to an encrypted file, and you upload the file in the
+console. Do these steps:
+
+1. On the page of the connection in the console, click **Log in with a session file**.
+2. Copy the command from the dialog, and run it on your own computer.
+3. Log in to the site in the Chromium window that opens. Then press Enter in the
+   terminal.
+4. On the page of the connection, choose the file in **Upload a session file**.
+5. Delete the file from your computer.
+
+The command line holds a one-time public key of the instance. The command encrypts the
+session to that key, so only the instance can read the file. The file works for one
+upload to this connection, in the next 30 minutes. After the upload or the expiry, the
+instance deletes its key. A copy of the file is then useless.
+
+- The command keeps only the allowed origins before the encryption.
+- The command writes the file with the mode `0600`. It refuses a path that exists.
+- The console reads the file only in memory. It keeps no copy.
+- The instance runs `isLoggedIn` on the session before it saves it, as for each login.
+
+The flags `--channel`, `--executable-path`, `--browser-arg` and
+`--no-device-bound-sessions` work in this mode too.
 
 ### Use the installed Chrome
 

@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
 
 import type { AdminAccount, AdminAccountPage } from '../../../../src/contracts/views.js';
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION } from '../api.js';
-import type { BrowserConnection, BrowserStatus, IssuedUploadCode, Me } from '../api.js';
+import type { BrowserConnection, BrowserStatus, IssuedSessionFileKey, IssuedUploadCode, Me } from '../api.js';
 import { LIST_REFRESH_MS, accountsPath, api, browserConnectionsPath, browserConnectionsQuery, meQuery } from '../client.js';
 import { CopyField, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
@@ -184,6 +184,45 @@ function UploadCodeDialog({ shown, onClose }: { shown: ShownCode; onClose: () =>
   );
 }
 
+/** A value for a POSIX shell: as it is when it has only safe characters, otherwise in single quotes. */
+function shellWord(value: string): string {
+  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * The dialog that shows the command line of a session file (#887): the connection, the
+ * instance URL, the login URL, the origins and the one-time public key.
+ */
+function SessionFileDialog({ connection, issued, onClose }: { connection: BrowserConnection; issued: IssuedSessionFileKey; onClose: () => void }) {
+  const command = [
+    'zelkova-browser login',
+    connection.name,
+    `--url ${window.location.origin}`,
+    `--session-file ${shellWord(`${connection.name}-session.json`)}`,
+    `--public-key ${issued.publicKey}`,
+    `--login-url ${shellWord(connection.loginUrl)}`,
+    ...connection.origins.map((origin) => `--origin ${shellWord(origin)}`),
+  ].join(' ');
+  return (
+    <Dialog aria-labelledby="session-file-title" aria-describedby="session-file-text" onClose={onClose}>
+      <DialogHeader>
+        <DialogTitle id="session-file-title" className="break-all">
+          {t('connections.fileTitle', { name: connection.name })}
+        </DialogTitle>
+        <DialogDescription id="session-file-text">
+          {t('connections.fileText', { time: formatTime(issued.expiresAt) ?? issued.expiresAt })}
+        </DialogDescription>
+      </DialogHeader>
+      <CopyField id="session-file-command" label={t('connections.command')} value={command} failedText={t('connections.copyFailed')} copyLabel={t('connections.copyCommand')} />
+      <DialogFooter>
+        <Button type="button" onClick={onClose}>
+          {t('connections.close')}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
 /** The confirmation of a log out. It names the connection. */
 function LogOutDialog({ name, pending, onConfirm, onClose }: { name: string; pending: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
@@ -310,6 +349,7 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
     refetchInterval: LIST_REFRESH_MS,
   });
   const [shown, setShown] = useState<ShownCode | null>(null);
+  const [fileKey, setFileKey] = useState<IssuedSessionFileKey | null>(null);
   const [confirmLogOut, setConfirmLogOut] = useState(false);
   const [notice, setNotice] = useState<MessageKey | null>(loginDone ? 'connections.loginDone' : null);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -356,6 +396,36 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
     setShown(null);
     createCode.reset();
   };
+  const createFileKey = useMutation({
+    mutationFn: () => api.request<IssuedSessionFileKey>(browserConnectionsPath(name, 'session-file-keys'), { method: 'POST', body: {} }),
+    onSuccess: (result) => {
+      setActionError(null);
+      setFileKey(result);
+    },
+    onError: failed,
+  });
+  // The page reads the file only in memory, and keeps no copy after the request.
+  const uploadFile = useMutation({
+    mutationFn: (file: unknown) => api.request<BrowserConnection>(browserConnectionsPath(name, 'session-file'), { method: 'PUT', body: file }),
+    gcTime: 0,
+    onSuccess: () => changed('connections.fileUploaded'),
+    onError: failed,
+  });
+  const chooseFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file === undefined) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch {
+      setActionError(null);
+      setNotice('connections.fileNotJson');
+      return;
+    }
+    uploadFile.mutate(parsed);
+  };
 
   if (connection.isPending) return <Loading />;
   if (connection.data === undefined) {
@@ -372,7 +442,7 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
   const checkStopped = view.check !== null && (view.owner === null || owner?.status === 'suspended');
   // A reactivation of the owner does not turn on the check record that the suspension paused (#607).
   const checkPaused = !checkStopped && view.check?.paused === true;
-  const pending = save.isPending || logOut.isPending || createCode.isPending;
+  const pending = save.isPending || logOut.isPending || createCode.isPending || createFileKey.isPending || uploadFile.isPending;
   return (
     <>
       <PageTitle>{view.name}</PageTitle>
@@ -454,9 +524,20 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
             </Button>
           )}
         </div>
+        <p className="mt-4 mb-2 text-sm text-muted-foreground">{t('connections.fileHelp')}</p>
+        <div className="flex flex-wrap items-end gap-4">
+          <Button type="button" variant="outline" disabled={pending} onClick={() => createFileKey.mutate()}>
+            {t('connections.fileLogin')}
+          </Button>
+          <div className="grid gap-1">
+            <Label htmlFor="session-file-upload">{t('connections.fileUpload')}</Label>
+            <Input id="session-file-upload" type="file" accept=".json,application/json" disabled={pending} onChange={(event) => void chooseFile(event)} />
+          </div>
+        </div>
       </section>
       {admin && <AdminForms key={`${view.owner}:${view.check?.cron}:${view.check?.timezone}`} connection={view} people={people} pending={pending} onSave={(changes) => save.mutate(changes)} />}
       {shown !== null && <UploadCodeDialog shown={shown} onClose={closeCode} />}
+      {fileKey !== null && <SessionFileDialog connection={view} issued={fileKey} onClose={() => setFileKey(null)} />}
       {confirmLogOut && <LogOutDialog name={view.name} pending={logOut.isPending} onConfirm={() => logOut.mutate()} onClose={() => setConfirmLogOut(false)} />}
     </>
   );

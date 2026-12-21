@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 
+import { sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
 import { chromium } from 'playwright';
 import { ulid } from 'ulid';
 import type { Browser, BrowserContext, Page } from 'playwright';
@@ -3274,6 +3275,39 @@ describe('console in the browser: browser connections', () => {
     await page.locator('[data-browser-status="needs-login"]').waitFor();
     expect(await instance.browser.connections.get(alice, 'portal')).toMatchObject({ status: 'needs-login', session: null });
     expect(tab.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('an administrator gets the command line of a session file, and uploads the file; the page keeps no copy (#887)', async () => {
+    await expire('portal');
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/connections/portal');
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+    await page.getByRole('button', { name: 'Log in with a session file' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Session file for portal' });
+    await dialog.waitFor();
+    const command = await dialog.getByLabel('Command', { exact: true }).inputValue();
+    const publicKey = /--public-key (\S+)/.exec(command)?.[1];
+    expect(command).toBe(
+      `zelkova-browser login portal --url ${instance.url} --session-file portal-session.json --public-key ${publicKey} ` +
+        '--login-url https://portal.example.test/login --origin https://portal.example.test',
+    );
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    // A file that is not JSON sends nothing.
+    const upload = page.getByLabel('Upload a session file');
+    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from('not json') });
+    await page.locator('[data-connection-notice]').getByText('The file is not a session file.', { exact: false }).waitFor();
+
+    const file = sealSessionFile(SESSION, publicKey!, 'portal');
+    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    await page.locator('[data-connection-notice]').getByText('Delete the file from your computer now.', { exact: false }).waitFor();
+    await page.locator('[data-browser-status="active"]').waitFor();
+    expect(await page.content()).not.toContain(file.ciphertext);
+
+    // The second upload of the same file fails.
+    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    await page.getByText('The session file does not match a valid key of this connection.', { exact: false }).waitFor();
+    expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
   it('the starter of a run with a re-login wait sees the question and a "Log in" link, and no answer form', async () => {

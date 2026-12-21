@@ -7,7 +7,9 @@ sources:
   - packages/core/src/access/current.ts  # the caller of the current operation
   - packages/core/src/server/api.ts  # the routes of /v1/browser-connections and the upload code header
   - packages/core/src/application.ts  # the checks at step 2, the bind at step 6 and the start at step 7
+  - packages/adapter-kit/src/session-file.ts  # the encryption of a session file
   - docs/decisions/0008-browser-worker-and-login-view.md
+  - docs/decisions/0012-session-file.md
 ---
 
 # Browser connections
@@ -21,6 +23,7 @@ flowchart LR
         sync["Start: sync the rows"]
         api["Connection records: list, read, change, log out"]
         codes["Upload codes: hash only, 10 minutes, one use"]
+        files["Session file keys: X25519, 30 minutes, one use"]
         check["Upload check: lease, then session check"]
         port["Port: lease, read, write, mark"]
         leases["Context leases: limit and queue"]
@@ -142,6 +145,32 @@ A lease waits up to the queue timeout. While a login view of the connection is o
 ### The upload code
 
 The owner or an administrator creates an upload code in a session. The reply shows the code once, and the store keeps only its hash. The code works for one save, for one connection, for 10 minutes. The command line sends it in its own header, with no other credential. A read of its own connection does not use it up.
+
+### The session file
+
+The command line can also write the session to an encrypted file (#887). The owner or an administrator then uploads the file in the console, in a session. [Decision 0012](../../../docs/decisions/0012-session-file.md) states the design.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant C as Console
+    participant I as Instance
+    participant K as Command
+    C->>I: POST .../session-file-keys
+    I->>I: an X25519 key pair, the private key encrypted in browser_upload_keys
+    I-->>C: the public key
+    P->>K: the command line with the public key
+    K->>K: log in, keep the allowed origins, encrypt, write the file with 0600
+    P->>C: choose the file
+    C->>I: PUT .../session-file
+    I->>I: mark the code used, decrypt, then the check of an upload
+    I->>I: delete the private key
+```
+
+- The code row of a file has the SHA-256 of its public key as `code_hash`. The private key lives in `browser_upload_keys`, bound to that row.
+- The key works for one upload of one connection, for `SESSION_FILE_TTL_MS`: 30 minutes. A wrong connection does not use the key. A changed file uses it.
+- After the upload, the module deletes the private key. With no lease or no worker, the key and the code stay valid. The retention job deletes a key at its next run after the expiry.
+- The encryption is X25519, HKDF-SHA256 and AES-256-GCM of `node:crypto`. The associated data holds the connection name.
 
 ### The check of an upload
 

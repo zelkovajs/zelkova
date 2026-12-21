@@ -30,6 +30,12 @@ export interface IssuedUploadCode {
   expiresAt: Timestamp;
 }
 
+/** The one-time public key of a session file (#887): X25519, SPKI DER as base64url. */
+export interface IssuedSessionFileKey {
+  publicKey: string;
+  expiresAt: Timestamp;
+}
+
 /** The prefix of the name of a re-login wait. `ctx.waitForInput` refuses a name with it. */
 export const RELOGIN_PREFIX = 'relogin:';
 

@@ -1,4 +1,4 @@
-import type { AccountId, BrowserConnection, Caller, IssuedUploadCode } from '../contracts/index.js';
+import type { AccountId, BrowserConnection, Caller, IssuedSessionFileKey, IssuedUploadCode } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 import type { BrowserSessions, StorageState } from '@zelkovajs/adapter-kit/contracts';
 
@@ -31,6 +31,17 @@ export interface BrowserConnections {
   createUploadCode(caller: Caller, name: string): Promise<IssuedUploadCode>;
   /** The CLI login: checks the state on the worker, then saves it. A failed check is `invalid_input`, and nothing changes. */
   upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
+  /**
+   * The owner or zelkova:adapters, in a session. Creates a one-time X25519 key pair for a
+   * session file (#887), and keeps the private key encrypted. The key lives `SESSION_FILE_TTL_MS`.
+   */
+  createSessionFileKey(caller: Caller, name: string): Promise<IssuedSessionFileKey>;
+  /**
+   * The owner or zelkova:adapters, in a session. Uses the key of the file once, decrypts
+   * the file, checks the state on the worker, then saves it. A file that does not match a
+   * valid key, or that does not decrypt, is `invalid_input` with `details.reason = 'session_file'`.
+   */
+  uploadSessionFile(caller: Caller, name: string, file: unknown): Promise<BrowserConnection>;
   /**
    * The login view (#417): the owner or zelkova:adapters, in a session. The viewport is at
    * most 1280 x 720. An abort of the signal stops the wait for a context. The view calls
