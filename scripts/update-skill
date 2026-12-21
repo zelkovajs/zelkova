@@ -7,8 +7,8 @@ set -e
 [ $# -eq 2 ] || { sed -n '3p' "$0" >&2; exit 2; }
 tag=$2
 case "$1" in
-  cluedoc) repo=KeunwooPark/cluedoc skills=cluedoc dirs=.claude/skills ;;
-  ponytail) repo=DietrichGebert/ponytail skills="ponytail ponytail-review" dirs=".claude/skills .agents/skills" ;;
+  cluedoc) repo=KeunwooPark/cluedoc skills=cluedoc ;;
+  ponytail) repo=DietrichGebert/ponytail skills="ponytail ponytail-review" ;;
   *) echo "update-skill: unknown skill '$1'. Use cluedoc or ponytail." >&2; exit 2 ;;
 esac
 cd "$(git rev-parse --show-toplevel)"
@@ -38,11 +38,10 @@ for s in $skills; do
     fetch LICENSE "$tmp/$s/LICENSE"
   fi
 done
-for dir in $dirs; do
-  for s in $skills; do
-    mkdir -p "$dir/$s"
-    cp "$tmp/$s/"* "$dir/$s/"
-  done
+# .agents/skills/ holds the only copy. .claude/skills/ holds a symlink to it.
+for s in $skills; do
+  mkdir -p ".agents/skills/$s"
+  cp "$tmp/$s/"* ".agents/skills/$s/"
 done
 for s in $skills; do
   # A temp file, not sed -i, so that BSD sed works too.

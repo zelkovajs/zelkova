@@ -42,6 +42,12 @@ $repo published the release $latest. \`AGENTS.md\` pins $pinned.
 - Read each new \`SKILL.md\` before you commit it.
 
 \`scripts/check-skill-updates\` opened this issue.
+
+## Tests
+
+- Unit: None. The change copies upstream skill files. \`.githooks/check-skills\` checks the links.
+- Integration: None. The change copies upstream skill files.
+- E2E: None. The change copies upstream skill files.
 EOF
 )
     if ! gh issue create --title "$title" --body "$body"; then

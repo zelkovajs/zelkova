@@ -89,6 +89,8 @@ class Repo(unittest.TestCase):
             self.git(cmd, check=True)
 
     def answer(self, answers):
+        # scripts/claim-issue needs a test plan in the issue body.
+        answers = {"--json body": "## Tests\n\n- Unit: x", **answers}
         self.answers.write_text(json.dumps(answers))
 
     def git(self, cmd, cwd=None, **kw):
@@ -183,14 +185,36 @@ class CheckPr(unittest.TestCase):
 
 
 class CheckSkills(Repo):
-    def test_identical_copies_pass_and_a_difference_fails(self):
-        for top in (".claude", ".agents"):
-            path = self.work / top / "skills" / "s"
-            path.mkdir(parents=True)
-            (path / "SKILL.md").write_text("same\n")
-        self.assertEqual(self.git("sh .githooks/check-skills").returncode, 0)
-        (self.work / ".agents/skills/s/SKILL.md").write_text("edited\n")
-        self.assertNotEqual(self.git("sh .githooks/check-skills").returncode, 0)
+    def setUp(self):
+        super().setUp()
+        (self.work / ".agents/skills/s").mkdir(parents=True)
+        (self.work / ".agents/skills/s/SKILL.md").write_text("text\n")
+        (self.work / ".claude/skills").mkdir(parents=True)
+
+    def check(self):
+        return self.git("sh .githooks/check-skills").returncode
+
+    def test_a_correct_symlink_passes(self):
+        (self.work / ".claude/skills/s").symlink_to("../../.agents/skills/s")
+        self.assertEqual(self.check(), 0)
+
+    def test_a_missing_symlink_fails(self):
+        self.assertNotEqual(self.check(), 0)
+
+    def test_a_copy_in_place_of_a_symlink_fails(self):
+        (self.work / ".claude/skills/s").mkdir()
+        (self.work / ".claude/skills/s/SKILL.md").write_text("text\n")
+        self.assertNotEqual(self.check(), 0)
+
+    def test_a_symlink_to_a_different_target_fails(self):
+        (self.work / ".claude/skills/s").symlink_to("../../.agents/skills/s")
+        (self.work / ".claude/skills/t").symlink_to("../../.agents/skills/s")
+        self.assertNotEqual(self.check(), 0)
+
+    def test_a_skill_only_in_the_claude_dir_fails(self):
+        (self.work / ".claude/skills/s").symlink_to("../../.agents/skills/s")
+        (self.work / ".claude/skills/u").mkdir()
+        self.assertNotEqual(self.check(), 0)
 
 
 class LintProse(Repo):
@@ -278,9 +302,9 @@ class LintProse(Repo):
 
 
 class UpdateSkill(Repo):
-    TABLE = ("| `cluedoc` | x | tag `v1.0.0` | `.claude/skills/` |\n"
-             "| `ponytail` | x | tag `v1.0.0` | both |\n"
-             "| `ponytail-review` | x | tag `v1.0.0` | both |\n")
+    TABLE = ("| `cluedoc` | x | tag `v1.0.0` |\n"
+             "| `ponytail` | x | tag `v1.0.0` |\n"
+             "| `ponytail-review` | x | tag `v1.0.0` |\n")
 
     def setUp(self):
         super().setUp()
@@ -291,27 +315,26 @@ class UpdateSkill(Repo):
         import base64
         return base64.b64encode(text.encode()).decode()
 
-    def test_ponytail_updates_both_skills_both_dirs_and_the_table(self):
+    def test_ponytail_updates_both_skills_in_the_agents_dir_and_the_table(self):
         self.answer({"git/ref/tags/v2.0.0": "refs/tags/v2.0.0",
                      "skills/ponytail/SKILL.md": self.b64("new ponytail\n"),
                      "skills/ponytail-review/SKILL.md": self.b64("new review\n"),
                      "LICENSE": self.b64("MIT\n")})
         result = self.git("sh scripts/update-skill ponytail v2.0.0")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for top in (".claude", ".agents"):
-            self.assertEqual((self.work / top / "skills/ponytail/SKILL.md").read_text(), "new ponytail\n")
-            self.assertEqual((self.work / top / "skills/ponytail-review/LICENSE").read_text(), "MIT\n")
+        self.assertEqual((self.work / ".agents/skills/ponytail/SKILL.md").read_text(), "new ponytail\n")
+        self.assertEqual((self.work / ".agents/skills/ponytail-review/LICENSE").read_text(), "MIT\n")
+        self.assertFalse((self.work / ".claude/skills").exists())
         table = (self.work / "AGENTS.md").read_text()
         self.assertIn("| `ponytail` | x | tag `v2.0.0` |", table)
         self.assertIn("| `ponytail-review` | x | tag `v2.0.0` |", table)
         self.assertIn("| `cluedoc` | x | tag `v1.0.0` |", table)
-        self.assertEqual(self.git("sh .githooks/check-skills").returncode, 0)
 
-    def test_cluedoc_updates_only_the_claude_dir(self):
+    def test_cluedoc_updates_the_agents_dir(self):
         self.answer({"git/ref/tags/v2.0.0": "refs/tags/v2.0.0", "SKILL.md": self.b64("new cluedoc\n")})
         self.git("sh scripts/update-skill cluedoc v2.0.0", check=True)
-        self.assertEqual((self.work / ".claude/skills/cluedoc/SKILL.md").read_text(), "new cluedoc\n")
-        self.assertFalse((self.work / ".agents/skills/cluedoc").exists())
+        self.assertEqual((self.work / ".agents/skills/cluedoc/SKILL.md").read_text(), "new cluedoc\n")
+        self.assertFalse((self.work / ".claude/skills").exists())
         self.assertIn("| `cluedoc` | x | tag `v2.0.0` |", (self.work / "AGENTS.md").read_text())
 
     def test_missing_tag_or_empty_file_changes_nothing(self):
@@ -320,14 +343,14 @@ class UpdateSkill(Repo):
             result = self.git("sh scripts/update-skill ponytail v2.0.0")
             self.assertNotEqual(result.returncode, 0, answers)
             self.assertIn("Nothing changed", result.stderr)
-            self.assertFalse((self.work / ".claude/skills/ponytail").exists())
+            self.assertFalse((self.work / ".agents/skills/ponytail").exists())
             self.assertEqual((self.work / "AGENTS.md").read_text(), self.TABLE)
 
 
 class CheckSkillUpdates(Repo):
-    TABLE = ("| `a` | [x/a](https://github.com/x/a) | tag `v1.0.0` | both |\n"
-             "| `b` | [x/b](https://github.com/x/b) | tag `v1.0.0` | both |\n"
-             "| `b-review` | [x/b](https://github.com/x/b) | tag `v1.0.0` | both |\n")
+    TABLE = ("| `a` | [x/a](https://github.com/x/a) | tag `v1.0.0` |\n"
+             "| `b` | [x/b](https://github.com/x/b) | tag `v1.0.0` |\n"
+             "| `b-review` | [x/b](https://github.com/x/b) | tag `v1.0.0` |\n")
 
     def setUp(self):
         super().setUp()
@@ -344,6 +367,7 @@ class CheckSkillUpdates(Repo):
         self.assertEqual(len(creates), 1, creates)
         self.assertIn("--title Update the b skill to v2.0.0", creates[0])
         self.assertIn("scripts/update-skill b v2.0.0", self.gh_calls())
+        self.assertIn("## Tests", self.gh_calls())
 
     def test_existing_issue_on_a_later_page_stops_a_duplicate(self):
         title = "Update the b skill to v2.0.0"
@@ -472,6 +496,37 @@ class ClaimIssue(Repo):
             self.assertNotEqual(self.git("sh scripts/claim-issue 7 fix a").returncode, 0, answers)
         self.assertNotIn("refs/claims", self.git("git ls-remote origin", check=True).stdout)
 
+    def test_missing_or_empty_test_plan_keeps_the_claim_and_exits_3(self):
+        for issue, body in ((7, "No plan."), (8, "## Tests\n\n## Next\n\n- a"), (9, "## Testing\n\n- a")):
+            self.answer({"--json body": body})
+            result = self.git(f"sh scripts/claim-issue {issue} fix a")
+            self.assertEqual(result.returncode, 3, body)
+            self.assertIn("no '## Tests' part", result.stderr)
+            self.assertIn(f"refs/claims/{issue}", self.git("git ls-remote origin", check=True).stdout)
+            self.assertTrue((self.work / f".worktrees/{issue}-a").is_dir())
+            self.assertTrue(result.stdout.strip().endswith(f".worktrees/{issue}-a"))
+        self.assertIn("issue edit 9 --add-label in-progress", self.gh_calls())
+
+    def test_plan_check_runs_after_the_owner_checks(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        self.answer({"--json body": "No plan."})
+        result = self.git("sh scripts/claim-issue 7 fix b")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Tests", result.stderr)
+
+    def test_unreadable_issue_body_keeps_the_claim_and_exits_3(self):
+        hook = self.tmp / "bin/gh"
+        hook.write_text(GH_STUB.replace("args = ", "args = sys.exit(1) if 'json body' in ' '.join(sys.argv) else None\nargs = "))
+        result = self.git("sh scripts/claim-issue 7 fix a")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("cannot read the issue", result.stderr)
+        self.assertIn("refs/claims/7", self.git("git ls-remote origin", check=True).stdout)
+
+    def test_test_plan_with_crlf_line_ends_passes(self):
+        self.answer({"--json body": "Text.\r\n\r\n## Tests\r\n\r\n- Unit: x\r\n"})
+        result = self.git("sh scripts/claim-issue 7 fix a")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_failed_push_is_not_a_lost_race(self):
         hook = self.tmp / "origin.git/hooks/pre-receive"
         hook.write_text("#!/bin/sh\n! grep -q refs/claims/\n")
@@ -516,6 +571,49 @@ class ClaimIssue(Repo):
         result = self.git("sh scripts/claim-issue 7 fix a")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("you hold the claim on #7", result.stderr)
+
+
+class AbandonIssue(Repo):
+    def refs(self):
+        return self.git("git ls-remote origin", check=True).stdout
+
+    def test_abandon_frees_the_issue_for_a_new_claim(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        result = self.git("sh scripts/abandon-issue 7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        refs = self.refs()
+        for gone in ("refs/claims/7", "fix/7-a", "refs/abandoned/"):
+            self.assertNotIn(gone, refs)
+        self.assertFalse((self.work / ".worktrees/7-a").exists())
+        self.assertNotIn("fix/7-a", self.git("git branch", check=True).stdout)
+        self.assertIn("--remove-label in-progress", self.gh_calls())
+        result = self.git("sh scripts/claim-issue 7 fix b")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_new_commits_are_saved_and_named_in_a_comment(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        tree = self.work / ".worktrees/7-a"
+        self.git("git commit -q --no-verify --allow-empty -m work", cwd=tree, check=True)
+        sha = self.git("git rev-parse HEAD", cwd=tree, check=True).stdout.strip()
+        result = self.git("sh scripts/abandon-issue 7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        refs = self.refs()
+        self.assertIn(f"{sha}\trefs/abandoned/7/{sha}", refs)
+        self.assertNotIn("fix/7-a", refs)
+        self.assertIn(f"refs/abandoned/7/{sha}", self.gh_calls())
+
+    def test_dirty_worktree_stops_and_changes_nothing(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        (self.work / ".worktrees/7-a/new.txt").write_text("x")
+        self.log.write_text("")
+        result = self.git("sh scripts/abandon-issue 7")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Nothing changed", result.stderr)
+        refs = self.refs()
+        self.assertIn("refs/claims/7", refs)
+        self.assertIn("refs/heads/fix/7-a", refs)
+        self.assertTrue((self.work / ".worktrees/7-a").is_dir())
+        self.assertEqual(self.gh_calls(), "")
 
 
 class FinishPr(Repo):
