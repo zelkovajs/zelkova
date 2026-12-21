@@ -1060,9 +1060,19 @@ with an empty browser, and never sees the account of a different person.
 The view shows the size of the screen, at most 1280 × 720. The site can open only the
 allowed origins of the connection. A link to a different origin shows an error page.
 
-Some sites open the login form in a popup window. The view then shows the popup. When
-the popup closes, the view shows the page of the site again. A popup can also open only
-the allowed origins.
+Above the screen, the view has a **Back** button, a **Forward** button and a URL bar.
+The URL bar shows the URL of the page on the screen, so you can check the site before
+you type a password. You cannot edit the URL bar. **Back** and **Forward** move the page
+in its own history. The view turns off each button when the page has no history in that
+direction. **Back** and **Forward** also open only the allowed origins.
+
+When the page is longer or wider than the screen, the view shows a scrollbar. The
+scrollbar shows the position of the screen on the page. Drag the scrollbar, or use the
+mouse wheel on the screen, to scroll the page.
+
+Some sites open the login form in a popup window. The view then shows the popup and its
+URL. When the popup closes, the view shows the page of the site again. A popup can also
+open only the allowed origins.
 
 One person at a time can have the view of a connection open. A second person sees the
 name of the first person. If you open the view again in a new tab, the new view

@@ -900,6 +900,9 @@ export const en = {
   'loginView.again': 'Open the login view again',
   'loginView.cancel': 'Cancel',
   'loginView.back': 'Back to the connection',
+  'loginView.backPage': 'Back',
+  'loginView.forwardPage': 'Forward',
+  'loginView.url': 'The URL of the page',
 
   'relogin.logIn': 'Log in',
   'relogin.logInTo': 'Log in to {name}',

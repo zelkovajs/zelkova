@@ -115,7 +115,7 @@ The driver gives the core one page of the login view. The core sends each CDP ca
        └──────── the popup closes ──────┘  the screencast moves back
 ```
 
-The driver keeps the parameters of the last `Page.startScreencast`. At each move, it stops the screencast of the old page and starts it on the new page. A late frame of the old page does not go to the core. A navigation of each open page starts the session check. A popup is a page of the same context, so the filter proxy of the allowed origins applies to it too.
+The driver keeps the parameters of the last `Page.startScreencast`. At each move, it stops the screencast of the old page and starts it on the new page. A late frame of the old page does not go to the core. A navigation of each open page starts the session check. A move to a new page also counts as a navigation, so the core reads the URL of the new page (#885). A popup is a page of the same context, so the filter proxy of the allowed origins applies to it too.
 
 ### Errors
 

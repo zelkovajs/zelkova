@@ -557,7 +557,13 @@ async function relayPages(context: BrowserContext, first: Page, viewport: { widt
   /** The screencast moves from page to page one change after the other. */
   let moves: Promise<void> = Promise.resolve();
 
+  const navigated = (): void => {
+    for (const listener of navigateListeners) listener();
+  };
+
   const show = (from: Relayed | undefined, to: Relayed | undefined): void => {
+    // A new relayed page counts as a navigation, so the core reads its URL (#885).
+    if (from !== to && to !== undefined) navigated();
     if (screencast === null || from === to) return;
     const params = screencast;
     moves = moves.then(async () => {
@@ -577,7 +583,7 @@ async function relayPages(context: BrowserContext, first: Page, viewport: { widt
       for (const listener of frameListeners) listener({ data: frame.data, sessionId: frame.sessionId });
     });
     page.on('framenavigated', (frame) => {
-      if (frame === page.mainFrame()) for (const listener of navigateListeners) listener();
+      if (frame === page.mainFrame()) navigated();
     });
     page.on('popup', (popup) => void add(popup).catch(() => {}));
     page.once('close', () => {

@@ -675,7 +675,9 @@ sequenceDiagram
 
 - The page draws each frame on a canvas with `createImageBitmap`. A change of the canvas size clears it, so the page sets the size once, at `ready`.
 - A hidden `textarea` takes the keys, because an input method composes text only in an editable element. During a composition, the page sends no key. At `compositionend` and at a paste, it sends the text.
-- The page needs no change of the content security policy: it uses no `style` attribute and no `blob:` image.
+- The page needs no change of the content security policy: it uses no `style` attribute and no `blob:` image. React sets the position of a scrollbar thumb through the CSSOM, and the policy allows that.
+- Above the canvas, Back, Forward and a read-only URL bar follow the `page` message (#885). Back and Forward send `back` and `forward`. The page sends no URL.
+- A scrollbar shows when the `scroll` message gives a page that is larger than the viewport. A drag of its thumb sends `scroll` with the new position.
 - The viewport is the width of the page, at most 1280, with the shape 16:9.
 - `busy` shows the name of the person who has the view open. A closed view shows its reason and a button that opens the view again.
 - The cleanup of the effect closes the WebSocket, so a person who leaves the page closes the view.

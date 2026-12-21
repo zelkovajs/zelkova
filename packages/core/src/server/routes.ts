@@ -196,6 +196,8 @@ export const loginViewInput = z.discriminatedUnion('type', [
     clickCount: z.number().int().min(0).max(10),
   }),
   z.object({ type: z.literal('wheel'), ...point, deltaX: z.number().finite(), deltaY: z.number().finite() }),
+  z.object({ type: z.enum(['back', 'forward']) }),
+  z.object({ type: z.literal('scroll'), x: z.number().finite().min(0), y: z.number().finite().min(0) }),
 ]);
 /** The code declares the origins, so a body with `origins` is `invalid_input`. */
 export const patchBrowserConnectionBody = z

@@ -3339,9 +3339,14 @@ describe('console in the browser: the login view', () => {
       async openLoginView(_state, viewport) {
         const context = await browser.newContext({ viewport });
         contexts.push(context);
-        // The site of the connection: a form with two fields.
+        // The site of the connection: a form with two fields, and at /long a page that is longer than the view.
         await context.route('**/*', (route) =>
-          route.fulfill({ contentType: 'text/html', body: '<form><input id="user" autocomplete="off"><input id="note" autocomplete="off"></form>' }),
+          route.fulfill({
+            contentType: 'text/html',
+            body: route.request().url().endsWith('/long')
+              ? '<div style="height: 3000px">Long</div>'
+              : '<form><input id="user" autocomplete="off"><input id="note" autocomplete="off"></form>',
+          }),
         );
         const page = await context.newPage();
         sites.push(page);
@@ -3397,6 +3402,58 @@ describe('console in the browser: the login view', () => {
     expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ status: 'active', session: { updatedBy: instance.bob.id } });
     expect(site.isClosed()).toBe(true);
     // The console draws on a canvas and keeps the keys in a textarea, so the Content-Security-Policy reports nothing.
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('the URL bar, Back and Forward follow the page, and a drag of the scrollbar scrolls the page (#885)', async () => {
+    await instance.browser.connections.logOut(alice, 'crm-web');
+    const { page, problems } = await signedIn(instance.bob);
+    /** Each change goes from the site through the core to the console, so a busy machine needs time. */
+    const slow = { timeout: 10_000 };
+    await page.goto('/connections/crm-web/login');
+    await page.locator('[data-login-view-size]').waitFor();
+    const url = page.getByRole('textbox', { name: 'The URL of the page' });
+    const back = page.getByRole('button', { name: 'Back', exact: true });
+    const forward = page.getByRole('button', { name: 'Forward', exact: true });
+    await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/');
+    expect(await url.getAttribute('readonly')).not.toBeNull();
+    expect(await back.isDisabled()).toBe(true);
+    expect(await forward.isDisabled()).toBe(true);
+    // The form fits the view, so the view shows no scrollbar.
+    expect(await page.locator('[data-login-view-scrollbar]').count()).toBe(0);
+
+    const site = sites.at(-1)!;
+    await site.goto('https://crm.example.test/long');
+    await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/long');
+    await expect.poll(() => back.isDisabled(), slow).toBe(false);
+    expect(await forward.isDisabled()).toBe(true);
+
+    // The page is longer than the view, so the view shows a vertical scrollbar.
+    const thumb = page.locator('[data-login-view-scrollbar="y"] > div');
+    await thumb.waitFor();
+    expect(await page.locator('[data-login-view-scrollbar="x"]').count()).toBe(0);
+    expect(await thumb.getAttribute('style')).toContain('top: 0%');
+    const box = (await thumb.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 100, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => site.evaluate('window.scrollY'), slow).toBeGreaterThan(0);
+    // The thumb follows the scroll position of the page.
+    await expect.poll(() => thumb.getAttribute('style'), slow).not.toContain('top: 0%');
+
+    await back.click();
+    await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/');
+    await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/');
+    await expect.poll(() => forward.isDisabled(), slow).toBe(false);
+    expect(await back.isDisabled()).toBe(true);
+    await expect.poll(() => page.locator('[data-login-view-scrollbar]').count(), slow).toBe(0);
+    await forward.click();
+    await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/long');
+    await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/long');
+
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => site.isClosed(), slow).toBe(true);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
