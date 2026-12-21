@@ -42,6 +42,7 @@ const MIN_THUMB = 0.05;
 /**
  * A scrollbar of the screen (#885). The thumb shows the scroll position of the page, and
  * a drag of the thumb scrolls the page. The bar is absent when the page fits the view.
+ * Only the thumb takes the pointer, so a click or a wheel beside it still reaches the page.
  */
 function ScrollBar(props: { axis: 'x' | 'y'; position: number; size: number; view: number; onScroll: (position: number) => void }) {
   const { axis, position, size, view, onScroll } = props;
@@ -55,9 +56,9 @@ function ScrollBar(props: { axis: 'x' | 'y'; position: number; size: number; vie
   const offset = (Math.min(range, Math.max(0, position)) / range) * (1 - thumb);
   const pointerOf = (event: PointerEvent): number => (vertical ? event.clientY : event.clientX);
   return (
-    <div ref={track} data-login-view-scrollbar={axis} className={vertical ? 'absolute top-0 right-0 bottom-2 w-2' : 'absolute right-2 bottom-0 left-0 h-2'}>
+    <div ref={track} data-login-view-scrollbar={axis} className={vertical ? 'pointer-events-none absolute top-0 right-0 bottom-2 w-2' : 'pointer-events-none absolute right-2 bottom-0 left-0 h-2'}>
       <div
-        className="absolute touch-none rounded-full bg-foreground/40 hover:bg-foreground/60"
+        className="pointer-events-auto absolute touch-none rounded-full bg-foreground/40 hover:bg-foreground/60"
         style={vertical ? { left: 0, right: 0, top: `${offset * 100}%`, height: `${thumb * 100}%` } : { top: 0, bottom: 0, left: `${offset * 100}%`, width: `${thumb * 100}%` }}
         onPointerDown={(event) => {
           event.preventDefault();
