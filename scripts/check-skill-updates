@@ -1,0 +1,50 @@
+#!/bin/sh
+# Open an issue for each upstream skill release that AGENTS.md does not pin.
+# Usage: scripts/check-skill-updates
+# The skill-updates workflow runs it. It opens one issue for each repository
+# and tag, and never a second one, even after someone closes the first.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+# Each Skills table row gives "owner/repo tag". Two skills can share a row.
+pins=$(sed -n 's/^| `[^`]*` | \[\([^]]*\)\](.*) | tag `\([^`]*\)` |.*/\1 \2/p' AGENTS.md | sort -u)
+[ -n "$pins" ] || { echo "check-skill-updates: no pinned skill in AGENTS.md." >&2; exit 1; }
+status=0
+echo "$pins" | {
+  while read -r repo pinned; do
+    # On an error, gh writes the error body to stdout. So test the exit status.
+    if ! latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null) || [ -z "$latest" ]; then
+      echo "check-skill-updates: cannot read the latest release of $repo." >&2
+      status=1
+      continue
+    fi
+    [ "$latest" = "$pinned" ] && { echo "$repo: $pinned is the latest release."; continue; }
+    name=${repo##*/}
+    title="Update the $name skill to $latest"
+    # A plain list, not --search: the search index shows a new issue only
+    # after a delay, and the next run then opens a duplicate.
+    if ! found=$(gh issue list --state all --limit 1000 --json title --jq '.[].title'); then
+      echo "check-skill-updates: cannot list the issues for $repo." >&2
+      status=1
+      continue
+    fi
+    if printf '%s\n' "$found" | grep -Fqx "$title"; then
+      echo "$repo: an issue for $latest exists."
+      continue
+    fi
+    body=$(cat <<EOF
+$repo published the release $latest. \`AGENTS.md\` pins $pinned.
+
+- Read the release notes: https://github.com/$repo/releases/tag/$latest
+- Run \`scripts/update-skill $name $latest\`.
+- Read each new \`SKILL.md\` before you commit it.
+
+\`scripts/check-skill-updates\` opened this issue.
+EOF
+)
+    if ! gh issue create --title "$title" --body "$body"; then
+      echo "check-skill-updates: cannot open the issue for $repo." >&2
+      status=1
+    fi
+  done
+  exit $status
+}
