@@ -1,0 +1,66 @@
+#!/bin/sh
+# Abandon an issue that you claimed, so that a different agent can claim it.
+# Usage: scripts/abandon-issue <issue>
+# Write a comment on the issue first. State what you found and why you stopped.
+# The script saves each commit that the base branch does not have under
+# refs/abandoned/<issue>/<sha> on origin, and names the ref in a comment. Then
+# it removes the worktree, deletes the branch on origin and in the local
+# checkout and releases the claim. It stops if the worktree has changes.
+set -e
+[ $# -eq 1 ] || { sed -n '3p' "$0" >&2; exit 2; }
+issue=$1
+top=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
+cd "$top"
+. .githooks/branch-name
+git fetch -q origin
+
+branches=$({
+  git for-each-ref --format='%(refname:short)' "refs/heads/*/$issue-*"
+  git ls-remote --heads origin "*/$issue-*" | sed 's|.*refs/heads/||'
+} | sort -u)
+if [ "$(printf '%s\n' "$branches" | grep -c .)" -gt 1 ]; then
+  echo "abandon-issue: #$issue has more than one branch:" $branches. "Nothing changed." >&2
+  exit 1
+fi
+branch=$branches
+if [ -n "$branch" ] && ! valid_branch "$branch"; then
+  echo "abandon-issue: '$branch' is not a task branch. Nothing changed." >&2
+  exit 1
+fi
+
+dir=
+if [ -n "$branch" ]; then
+  dir=$(git worktree list --porcelain |
+    awk -v b="refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0=="branch "b{print w}')
+  if [ -n "$dir" ] && [ -n "$(git -C "$dir" status --porcelain)" ]; then
+    echo "abandon-issue: $dir has changes. Commit or remove them. Nothing changed." >&2
+    exit 1
+  fi
+  base=staging
+  case "$branch" in hotfix/*) base=main ;; esac
+  # Save each head, local or on origin, that holds commits the base lacks.
+  git fetch -q origin "$branch" 2>/dev/null || true
+  heads=$({
+    git rev-parse --verify --quiet "refs/heads/$branch" || true
+    git ls-remote --heads origin "$branch" | cut -f1
+  } | sort -u)
+  saved=
+  for sha in $heads; do
+    [ -n "$(git rev-list -n 1 "$sha" --not "origin/$base")" ] || continue
+    ref="refs/abandoned/$issue/$sha"
+    git push -q origin "$sha:$ref"
+    saved="$saved $ref"
+  done
+  if [ -n "$saved" ]; then
+    gh issue comment "$issue" --body "Abandoned. The work of \`$branch\` is saved at:$saved. Fetch it with \`git fetch origin <ref>\`." >/dev/null
+  fi
+
+  [ -z "$dir" ] || git worktree remove "$dir"
+  git worktree prune
+  if [ -n "$(git ls-remote --heads origin "$branch")" ]; then
+    git push -q origin --delete "$branch"
+  fi
+  git branch -D "$branch" >/dev/null 2>&1 || true
+fi
+sh scripts/release-claim "$issue"
+echo "abandon-issue: #$issue is free.${saved:+ Saved:$saved}"

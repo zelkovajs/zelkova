@@ -1,13 +1,24 @@
 #!/bin/sh
-# Check that each skill in both .claude/skills/ and .agents/skills/ has the same
-# files in both directories. Each one is an exact upstream copy.
+# Check that each skill in .agents/skills/ has a symlink in .claude/skills/ and
+# that each entry in .claude/skills/ is such a symlink. .agents/skills/ holds the
+# only copy of each skill. Claude Code reads .claude/skills/ only.
 status=0
 cd "$(git rev-parse --show-toplevel)" || exit 1
-for dir in .claude/skills/*/; do
+for dir in .agents/skills/*/; do
+  [ -d "$dir" ] || continue
   name=$(basename "$dir")
-  [ -d ".agents/skills/$name" ] || continue
-  if ! diff -r ".claude/skills/$name" ".agents/skills/$name" >/dev/null; then
-    echo "check-skills: .claude/skills/$name and .agents/skills/$name differ." >&2
+  link=.claude/skills/$name
+  if [ ! -L "$link" ]; then
+    echo "check-skills: $link is not a symlink to ../../.agents/skills/$name." >&2
+    status=1
+  fi
+done
+for link in .claude/skills/*; do
+  [ -e "$link" ] || [ -L "$link" ] || continue
+  name=$(basename "$link")
+  if [ ! -L "$link" ] || [ "$(readlink "$link")" != "../../.agents/skills/$name" ] ||
+    [ ! -d ".agents/skills/$name" ]; then
+    echo "check-skills: $link must be a symlink to ../../.agents/skills/$name." >&2
     status=1
   fi
 done
