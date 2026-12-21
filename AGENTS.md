@@ -175,6 +175,12 @@ example, use the `prepare` script in `package.json`.
   push sends a commit that `origin` does not have, it then runs `CHECK_CMD`.
 - `check-hooks` runs first in each hook. It checks that git can run both hooks.
 
+`pre-commit` runs `TEST_CMD` under a lock, `.git/test.lock` in the primary checkout.
+All the worktrees of a clone use that one lock. So only one test suite runs at a time.
+If a different worktree holds the lock, the hook prints one line and waits. If
+the machine has no `flock`, the hook prints a warning and runs the tests without the
+lock. macOS does not include `flock`.
+
 If `LINT_CMD`, `TEST_CMD` or `CHECK_CMD` is empty, the hook prints a warning. Tell the
 user when you see that warning.
 
