@@ -358,8 +358,9 @@ the Code review section states.
 
 Before you open the pull request, check the title and the body with
 `.githooks/check-pr`. The script checks the branch name, the base branch, the title,
-`Closes #<issue>`, the `Review` part and its test list. If it reports a defect, fix the defect. Set
-`PR_BASE` to the base branch of the pull request: `staging`, or `main` for a hotfix.
+`Closes #<issue>`, the `Review` part and its test list. If it reports a defect, fix
+the defect. Set `PR_BASE` to the base branch of the pull request: `staging`, or `main`
+for a hotfix.
 
     PR_TITLE="<title>" PR_BODY="$(cat <body-file>)" PR_BASE=<base> \
       PR_HEAD=<branch> sh .githooks/check-pr

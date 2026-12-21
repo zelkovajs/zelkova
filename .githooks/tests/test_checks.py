@@ -221,6 +221,10 @@ class CheckPr(unittest.TestCase):
         body = "## Review\n\nOne round.\n\nNo behaviour change: docs only.\n\nCloses #42\n"
         self.assertEqual(self.check("docs: d (#42)", "docs/42-x", body=body).returncode, 0)
 
+    def test_issue_reference_in_review_passes(self):
+        body = "## Review\n#901 was a dependency.\nTests:\n- a: b\nCloses #42\n"
+        self.assertEqual(self.check("fix: h (#42)", "fix/42-x", body=body).returncode, 0)
+
     def test_valid_release_and_hotfix_merge_pass(self):
         self.assertEqual(self.check("Release v1.2.3", "staging", "main", "").returncode, 0)
         self.assertEqual(self.check("Merge hotfix v1.2.4 into staging", "main", "staging", "").returncode, 0)
@@ -237,6 +241,14 @@ class CheckPr(unittest.TestCase):
             "no review": ("fix: h (#42)", "fix/42-x", "staging", "Closes #42\n"),
             "no test list": ("fix: h (#42)", "fix/42-x", "staging", "## Review\nOne round.\nCloses #42\n"),
             "empty test list": ("fix: h (#42)", "fix/42-x", "staging", "## Review\nTests:\nCloses #42\n"),
+            "items after other text": (
+                "fix: h (#42)", "fix/42-x", "staging",
+                "## Review\nTests:\nnone yet\nFindings:\n- bug: fixed\nCloses #42\n",
+            ),
+            "no behaviour change outside review": (
+                "fix: h (#42)", "fix/42-x", "staging",
+                "## What changed\nNo behaviour change\n## Review\nOne round.\nCloses #42\n",
+            ),
             "test list outside review": (
                 "fix: h (#42)", "fix/42-x", "staging",
                 "## Review\nOne round.\n## Notes\nTests:\n- a: b\nCloses #42\n",
