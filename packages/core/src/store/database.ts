@@ -1,7 +1,5 @@
 import type { ColumnType, Transaction as KyselyTransaction } from 'kysely';
 
-import type { SecretKind } from './types.js';
-
 /** A column that PostgreSQL fills with a default on insert, and that no update changes. */
 type CreatedAt = ColumnType<Date, Date | undefined, never>;
 
@@ -30,16 +28,20 @@ export interface DataKeysTable {
  */
 export interface SecretsTable {
   name: string;
-  kind: SecretKind | 'internal';
+  /**
+   * `internal` marks an internal key of v0.8.0. A user row of v0.8.0 to v0.12 holds its
+   * old kind, such as `model`, and a newer user row holds `null`. No code reads a user kind (#883).
+   */
+  kind: ColumnType<string | null, 'internal' | null | undefined, never>;
   value_enc: Buffer;
   created_at: CreatedAt;
   updated_at: ColumnType<Date, Date, Date>;
   updated_by: string;
 }
 
+// The column `kind` stays in the table until a later release (#883), and no code reads it.
 export interface SecretRefsTable {
   name: string;
-  kind: SecretKind;
   /** The reference in the secret store, never a value. */
   ref: string;
   created_at: CreatedAt;

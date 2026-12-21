@@ -766,7 +766,7 @@ describe('the secrets endpoints', () => {
     const put = await send(h, '/v1/admin/secrets/connection.crm-db', {
       method: 'PUT',
       cookie,
-      body: { kind: 'connection', ref: 'vault/crm' },
+      body: { ref: 'vault/crm' },
     });
     expect(put.statusCode).toBe(204);
     expect(await h.store.secrets.use('connection.crm-db')).toBe('postgres-password-123');
@@ -775,13 +775,14 @@ describe('the secrets endpoints', () => {
     expect(list.statusCode).toBe(200);
     expect(list.body).not.toContain('postgres-password-123');
     const body = list.json<{ items: { name: string }[]; store: unknown }>();
-    expect(body.items.find((item) => item.name === 'connection.crm-db')).toMatchObject({
-      kind: 'connection',
+    const item = body.items.find((secret) => secret.name === 'connection.crm-db');
+    expect(item).toMatchObject({
       ref: 'vault/crm',
       updatedBy: h.alice.id,
       hasValue: true,
       lastRead: { code: null },
     });
+    expect(item).not.toHaveProperty('kind');
     expect(body.store).toMatchObject({ id: 'fake', state: 'ok', code: null });
 
     h.secretStore.set('vault/crm', 'postgres-password-456');
@@ -801,7 +802,7 @@ describe('the secrets endpoints', () => {
     const response = await send(h, '/v1/admin/secrets/connection.crm-db', {
       method: 'PUT',
       cookie: h.alice.cookie,
-      body: { kind: 'connection', value: 'postgres-password-123' },
+      body: { value: 'postgres-password-123' },
     });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: 'invalid_input', message: expect.stringContaining('secret store') } });
@@ -809,9 +810,22 @@ describe('the secrets endpoints', () => {
     expect((await h.store.secrets.list()).map((secret) => secret.name)).not.toContain('connection.crm-db');
   });
 
+  it('#883: refuses a body with the old field kind, and stores nothing', async () => {
+    const h = await open();
+    h.secretStore.set('vault/crm', 'postgres-password-123');
+    const response = await send(h, '/v1/admin/secrets/connection.crm-db', {
+      method: 'PUT',
+      cookie: h.alice.cookie,
+      body: { kind: 'connection', ref: 'vault/crm' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
+    expect((await h.store.secrets.list()).map((secret) => secret.name)).not.toContain('connection.crm-db');
+  });
+
   it('refuses a body with both a ref and a value, or with neither', async () => {
     const h = await open();
-    for (const body of [{ kind: 'connection', ref: 'vault/crm', value: 'postgres-password-123' }, { kind: 'connection' }]) {
+    for (const body of [{ ref: 'vault/crm', value: 'postgres-password-123' }, {}]) {
       const response = await send(h, '/v1/admin/secrets/connection.crm-db', { method: 'PUT', cookie: h.alice.cookie, body });
       expect(response.statusCode).toBe(400);
       expect(response.json()).toMatchObject({ error: { code: 'invalid_input' } });
@@ -827,12 +841,12 @@ describe('the secrets endpoints', () => {
     store.attachLogger(h.logger);
     const server = h.serverWith({ store });
     try {
-      const refused = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'PUT', server, cookie, body: { kind: 'connection', ref: 'vault/api' } });
+      const refused = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'PUT', server, cookie, body: { ref: 'vault/api' } });
       expect(refused.statusCode).toBe(400);
       expect(refused.json()).toMatchObject({ error: { code: 'invalid_input', message: expect.stringContaining('keeps the value') } });
       expect((await store.secrets.list()).map((secret) => secret.name)).not.toContain('connection.api-db');
 
-      const put = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'PUT', server, cookie, body: { kind: 'connection', value: marker } });
+      const put = await send(h, '/v1/admin/secrets/connection.api-db', { method: 'PUT', server, cookie, body: { value: marker } });
       expect(put.statusCode).toBe(204);
       expect(put.body).not.toContain(marker);
       expect(await store.secrets.use('connection.api-db')).toBe(marker);
@@ -861,7 +875,7 @@ describe('the secrets endpoints', () => {
     const h = await open();
     const cookie = h.alice.cookie;
     h.secretStore.set('vault/billing', 'billing-password');
-    const put = await send(h, '/v1/admin/secrets/connection.billing-db', { method: 'PUT', cookie, body: { kind: 'connection', ref: 'vault/billing' } });
+    const put = await send(h, '/v1/admin/secrets/connection.billing-db', { method: 'PUT', cookie, body: { ref: 'vault/billing' } });
     expect(put.statusCode).toBe(204);
     h.secretStore.reachable = false;
     try {

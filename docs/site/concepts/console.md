@@ -669,7 +669,6 @@ The table **Secrets** shows each secret with these columns:
 | Column | What it shows |
 | --- | --- |
 | Name | The name of the secret, for example `connection.crm-db` |
-| Kind | **Connection**, **Model** or **Adapter** |
 | Reference | The reference in the secret store. A reference is not a secret. With the `database` store, the reference is the name of the secret |
 | Used by | The parts that use the secret, for example `adapter:crm-db` |
 | Last change | The ID of the account that changed the secret last, and the time |
@@ -680,29 +679,27 @@ The table **Secrets** shows each secret with these columns:
 With the `database` store, do these steps:
 
 1. In the section **Set a secret**, type the name of the secret.
-2. Choose the kind.
-3. Type the value in the **Value** field. If the value has more than one line, first
+2. Type the value in the **Value** field. If the value has more than one line, first
    select **The value has more than one line**.
-4. Click **Save**.
+3. Click **Save**.
 
 The text area shows the value while you type it, so make sure that nobody else can
 see your screen. The page sends each line break of the text area as it is. After the
 response, the page clears the text area, as it does for the password field.
 
 To replace the value of a secret, select **Change** in its [row menu](#the-row-menu). The form then holds the
-name and the kind. Type the new value, and click **Save**. After the response, the page
+name. Type the new value, and click **Save**. After the response, the page
 clears the **Value** field. If the save fails, type the value again.
 
 With each other store, do these steps:
 
 1. Put the value in the secret store.
 2. In the section **Set a secret**, type the name of the secret.
-3. Choose the kind.
-4. Type the reference of the value in the secret store.
-5. Click **Save**.
+3. Type the reference of the value in the secret store.
+4. Click **Save**.
 
 To change the reference of a secret, select **Change** in its row menu. The form then holds
-the name, the kind and the reference. Type the new reference, and click **Save**.
+the name and the reference. Type the new reference, and click **Save**.
 
 With each store, each instance reads the new value or the new reference at once. A
 part that uses the secret then opens with the new value, with no restart.

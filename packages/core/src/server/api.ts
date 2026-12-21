@@ -540,7 +540,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     }
     // The store refuses a `value` for a store outside Zelkova, and a `ref` for the `database` store.
     const source = body.value !== undefined ? { value: body.value } : { ref: body.ref as string };
-    await store.secrets.put(name, body.kind, source, caller.accountId);
+    await store.secrets.put(name, source, caller.accountId);
     reply.code(204);
     return null;
   });

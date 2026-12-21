@@ -59,14 +59,13 @@ describe('the database secret store', () => {
 
   it('stores the value encrypted, lists the name as the reference, and refuses a ref', async () => {
     const marker = 'MARKER-database-store-value';
-    await store.secrets.put(CRM, 'connection', { value: marker }, admin);
+    await store.secrets.put(CRM, { value: marker }, admin);
 
     expect(await store.secrets.use(CRM)).toBe(marker);
     const list = await store.secrets.list();
     expect(list).toEqual([
       {
         name: CRM,
-        kind: 'connection',
         ref: CRM,
         usedBy: [],
         updatedAt: expect.any(String),
@@ -87,13 +86,13 @@ describe('the database secret store', () => {
     expect(JSON.stringify(await store.health())).not.toContain(marker);
     expect(harness.lines.join('\n')).not.toContain(marker);
     expect(await readFakeLogs(store)).toEqual([
-      { kind: 'admin', accountId: admin, outcome: 'ok', meta: { action: 'secret.put', secret: CRM, secretKind: 'connection', ref: CRM } },
+      { kind: 'admin', accountId: admin, outcome: 'ok', meta: { action: 'secret.put', secret: CRM, ref: CRM } },
     ]);
 
     // A ref, a ref with a value, and an empty value write nothing.
     const entries = (await readFakeLogs(store)).length;
     for (const source of [{ ref: 'vault/crm' }, { ref: 'vault/crm', value: 'x' }, { value: '' }]) {
-      await expect(store.secrets.put('connection.other-db', 'connection', source as never, admin)).rejects.toMatchObject({ code: 'invalid_input' });
+      await expect(store.secrets.put('connection.other-db', source as never, admin)).rejects.toMatchObject({ code: 'invalid_input' });
     }
     expect((await store.secrets.list()).map((secret) => secret.name)).toEqual([CRM]);
     expect(await readFakeLogs(store)).toHaveLength(entries);
@@ -103,7 +102,7 @@ describe('the database secret store', () => {
     const internal = await store.crypto.encrypt('internal-value', { table: 'secrets', column: 'value_enc', rowId: 'identity.auth-secret' });
     await sql`insert into secrets (name, kind, value_enc, updated_by) values ('identity.auth-secret', 'internal', ${internal}, ${MIGRATE_ACTOR})`.execute(store.db);
 
-    await expect(store.secrets.put('identity.auth-secret', 'connection', { value: 'new' }, admin)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(store.secrets.put('identity.auth-secret', { value: 'new' }, admin)).rejects.toMatchObject({ code: 'conflict' });
 
     expect(await store.secrets.list()).toEqual([]);
     expect(await readFakeLogs(store)).toEqual([]);
@@ -113,8 +112,8 @@ describe('the database secret store', () => {
   });
 
   it('replaces a value, and the delete removes the row of secrets too', async () => {
-    await store.secrets.put(CRM, 'connection', { value: 'first' }, admin);
-    await store.secrets.put(CRM, 'connection', { value: 'second' }, admin);
+    await store.secrets.put(CRM, { value: 'first' }, admin);
+    await store.secrets.put(CRM, { value: 'second' }, admin);
     expect(await store.secrets.use(CRM)).toBe('second');
 
     await store.secrets.delete(CRM, admin);
@@ -123,7 +122,7 @@ describe('the database secret store', () => {
   });
 
   it('a value that one instance puts reaches a second instance at its next check, without a notification', async () => {
-    await store.secrets.put(CRM, 'connection', { value: 'old' }, admin);
+    await store.secrets.put(CRM, { value: 'old' }, admin);
     const clock = manualClock(new Date());
     // B gets no notification: its listener drops each one.
     const deaf: StoreOptions['connection'] = {
@@ -136,7 +135,7 @@ describe('the database secret store', () => {
       const seen: string[] = [];
       other.secrets.onChange((name) => seen.push(name));
 
-      await store.secrets.put(CRM, 'connection', { value: 'new' }, admin);
+      await store.secrets.put(CRM, { value: 'new' }, admin);
       await settle();
       expect(await other.secrets.use(CRM)).toBe('old');
 
@@ -157,7 +156,7 @@ describe('the database secret store', () => {
   it('a value that one instance puts reaches a second instance at once through the notification', async () => {
     const other = await openSystemStore(options);
     try {
-      await store.secrets.put(CRM, 'connection', { value: 'now' }, admin);
+      await store.secrets.put(CRM, { value: 'now' }, admin);
       await settle();
       expect(await other.secrets.use(CRM)).toBe('now');
     } finally {
@@ -166,7 +165,7 @@ describe('the database secret store', () => {
   });
 
   it('a value survives zelkova keys rewrap, and no row of secrets changes', async () => {
-    await store.secrets.put(CRM, 'connection', { value: 'kept-value' }, admin);
+    await store.secrets.put(CRM, { value: 'kept-value' }, admin);
     const before = await secretRows(store);
     await store.close();
 
@@ -212,8 +211,8 @@ describe('the upgrade from v0.8.0 with the database store', () => {
   it('zelkova migrate adds the reference, the instance reads the value, and purge refuses', async () => {
     const store = await openSystemStore({ ...harness.options, secretStore: 'database' });
     try {
-      expect(await store.db.selectFrom('secret_refs').select(['name', 'kind', 'ref', 'updated_by']).execute()).toEqual([
-        { name: CRM, kind: 'connection', ref: CRM, updated_by: MIGRATE_ACTOR },
+      expect(await store.db.selectFrom('secret_refs').select(['name', 'ref', 'updated_by']).execute()).toEqual([
+        { name: CRM, ref: CRM, updated_by: MIGRATE_ACTOR },
       ]);
       expect(await store.secrets.use(CRM)).toBe(V080_VALUE);
     } finally {

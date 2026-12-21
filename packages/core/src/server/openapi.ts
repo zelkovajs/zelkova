@@ -289,10 +289,9 @@ const SCHEMAS: Json = {
         type: 'array',
         items: {
           type: 'object',
-          required: ['name', 'kind', 'ref', 'usedBy', 'updatedAt', 'updatedBy', 'hasValue', 'lastRead'],
+          required: ['name', 'ref', 'usedBy', 'updatedAt', 'updatedBy', 'hasValue', 'lastRead'],
           properties: {
             name: { type: 'string' },
-            kind: { type: 'string' },
             ref: { type: 'string', description: 'The reference in the secret store. It is not a secret. For the database store, it is the name.' },
             usedBy: { type: 'array', items: { type: 'string' } },
             updatedAt: timestamp,

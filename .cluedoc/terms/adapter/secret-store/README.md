@@ -11,7 +11,7 @@ sources:
 
 ```mermaid
 flowchart LR
-    store["System store: name, kind and reference of each secret"] -->|"read references"| ss["Secret store"]
+    store["System store: name and reference of each secret"] -->|"read references"| ss["Secret store"]
     ss --> db["Database secret store: encrypted in the database (default)"]
     ss --> op["1Password secret store: a vault"]
 ```
@@ -22,7 +22,7 @@ A secret store is an adapter that reads the value of each secret from its refere
 
 ## Introduction
 
-Connection credentials and model keys must not live in the code. The system store keeps the name, the kind and the reference of each secret, and the secret store holds the values.
+Connection credentials and model keys must not live in the code. The system store keeps the name and the reference of each secret, and the secret store holds the values.
 
 ## Related Work
 
@@ -47,7 +47,6 @@ The feature papers that use the term:
 ### Properties
 
 - An environment variable selects the secret store of an instance. Without it, the instance uses the database secret store.
-- A secret has one of three kinds: connection, model and adapter.
 - A secret store only reads. The database secret store is the one exception: it also writes the value that an administrator gives.
 - A periodic check finds a new revision, and each changed value reaches its adapter with no restart.
 

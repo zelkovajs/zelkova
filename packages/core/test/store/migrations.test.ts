@@ -27,6 +27,8 @@ async function appliedIds(harness: Harness): Promise<string[]> {
 const SECRET_REFS = '202612100000_store_secret-refs';
 /** The third migration of the store (#655). */
 const LOST_KEYS = '202612110000_store_lost-data-keys';
+/** The fourth migration of the store (#883). */
+const NO_SECRET_KIND = '202612210000_store_no-secret-kind';
 describe('migrations', () => {
   let harness: Harness;
   const first = table('202611260200_demo_first', 'demo_first');
@@ -44,7 +46,7 @@ describe('migrations', () => {
     const demo: StoreContribution = { module: 'demo', migrations: [second, first] };
     const result = await migrate({ ...harness.options, contributions: [demo] });
 
-    expect(result.applied).toEqual(['202611260000_store_init', '202611260200_demo_first', '202611260300_demo_second', SECRET_REFS, LOST_KEYS]);
+    expect(result.applied).toEqual(['202611260000_store_init', '202611260200_demo_first', '202611260300_demo_second', SECRET_REFS, LOST_KEYS, NO_SECRET_KIND]);
     const rows = await harness.pg.query<{ id: string; module: string; checksum: string }>(
       'select id, module, checksum from schema_migrations order by id',
       [],
@@ -70,7 +72,7 @@ describe('migrations', () => {
 
   it('an instance on an empty database names each missing migration', async () => {
     const failure = await openSystemStore(harness.options).catch((error: unknown) => error);
-    expect((failure as ZelkovaError).details).toMatchObject({ missing: ['202611260000_store_init', SECRET_REFS, LOST_KEYS] });
+    expect((failure as ZelkovaError).details).toMatchObject({ missing: ['202611260000_store_init', SECRET_REFS, LOST_KEYS, NO_SECRET_KIND] });
   });
 
   it('an older instance starts on a database with a migration from a newer version', async () => {
@@ -96,7 +98,7 @@ describe('migrations', () => {
     expect(failure).toBeInstanceOf(ZelkovaError);
     expect((failure as ZelkovaError).details).toMatchObject({ reason: 'checksum_changed', changed: [first.id] });
     expect(await tableExists(harness, 'demo_second')).toBe(false);
-    expect(await appliedIds(harness)).toEqual(['202611260000_store_init', first.id, SECRET_REFS, LOST_KEYS]);
+    expect(await appliedIds(harness)).toEqual(['202611260000_store_init', first.id, SECRET_REFS, LOST_KEYS, NO_SECRET_KIND]);
   });
 
   it('rolls back a failed migration, keeps the earlier ones, and continues on the next run', async () => {
@@ -119,7 +121,7 @@ describe('migrations', () => {
     // The source stays the same. Only the condition outside it changes.
     fail = false;
     const result = await migrate({ ...harness.options, contributions });
-    expect(result.applied).toEqual([broken.id, SECRET_REFS, LOST_KEYS]);
+    expect(result.applied).toEqual([broken.id, SECRET_REFS, LOST_KEYS, NO_SECRET_KIND]);
   });
 
   it('runs the upgrade hooks after all migrations, in the order of the contributions', async () => {
@@ -163,7 +165,7 @@ describe('migrations', () => {
       });
       expect(sleeps).toBe(3);
       expect(waits).toBe(1);
-      expect(result.applied).toEqual(['202611260000_store_init', SECRET_REFS, LOST_KEYS]);
+      expect(result.applied).toEqual(['202611260000_store_init', SECRET_REFS, LOST_KEYS, NO_SECRET_KIND]);
       // The command released the lock, so a different session can take it.
       const next = await tryHoldAdvisoryLock(other, MIGRATE_LOCK);
       expect(next).not.toBeNull();

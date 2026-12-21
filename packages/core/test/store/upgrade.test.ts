@@ -109,7 +109,7 @@ describe('the upgrade from v0.8.0', () => {
     expect(exported).toEqual({ names: ['connection.crm-db'], skipped: [] });
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     const lines = (await readFile(file, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as unknown);
-    expect(lines).toEqual([{ name: 'connection.crm-db', kind: 'connection', value: CRM_VALUE }]);
+    expect(lines).toEqual([{ name: 'connection.crm-db', value: CRM_VALUE }]);
     expect(harness.lines.join('\n')).not.toContain('MARKER-crm-password');
 
     const store = await openSystemStore({ ...harness.options, contributions: v080(), secretStore: undefined });
@@ -173,7 +173,7 @@ describe('the upgrade from v0.8.0', () => {
     const store = await openSystemStore({ ...harness.options, contributions: current() });
     store.attachLogger(fakeLogger);
     try {
-      await store.secrets.put('connection.crm-db', 'connection', { ref: 'vault/crm' }, admin);
+      await store.secrets.put('connection.crm-db', { ref: 'vault/crm' }, admin);
     } finally {
       await store.close();
     }
@@ -185,5 +185,100 @@ describe('the upgrade from v0.8.0', () => {
     await harness.pg.query(`delete from secret_refs`);
     expect(await purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger, force: true })).toEqual(['connection.crm-db']);
     expect(await secretRows()).toHaveLength(2);
+  });
+});
+
+/**
+ * The contributions of v0.12: the store without the migration of #883, and no upgrade
+ * hook. The hooks of the current code write rows that the schema of v0.12 refuses.
+ */
+const v012 = (): StoreContribution[] => [
+  { ...storeContribution, migrations: storeContribution.migrations.filter((m) => m.id !== '202612210000_store_no-secret-kind'), upgrade: undefined },
+  ...current().map((contribution) => ({ ...contribution, upgrade: undefined })),
+];
+
+describe('#883: the upgrade from v0.12, with a row of each kind', () => {
+  let harness: Harness;
+  const USER = ['adapter.pem', 'connection.crm-db', 'model.openai'];
+
+  beforeEach(async () => {
+    harness = await newHarness();
+    await migrate({ ...harness.options, contributions: v012() });
+    const writer = await openSystemStore({ ...harness.options, contributions: v012(), secretStore: undefined });
+    try {
+      // v0.12 wrote each user row of both tables with its kind.
+      const rows = [[AUTH, 'internal'], ['adapter.pem', 'adapter'], ['connection.crm-db', 'connection'], ['model.openai', 'model']] as const;
+      for (const [name, kind] of rows) {
+        const valueEnc = await writer.crypto.encrypt(`value-of-${name}`, { table: 'secrets', column: 'value_enc', rowId: name });
+        await sql`insert into secrets (name, kind, value_enc, updated_by) values (${name}, ${kind}, ${valueEnc}, ${MIGRATE_ACTOR})`.execute(writer.db);
+        if (kind !== 'internal') {
+          await sql`insert into secret_refs (name, kind, ref, updated_by) values (${name}, ${kind}, ${name}, ${MIGRATE_ACTOR})`.execute(writer.db);
+        }
+      }
+    } finally {
+      await writer.close();
+    }
+    await migrate({ ...harness.options, contributions: current() });
+  });
+
+  afterEach(async () => {
+    await harness.pg.close();
+  });
+
+  const secretRows = async (): Promise<{ name: string; kind: string | null }[]> =>
+    (await harness.pg.query<{ name: string; kind: string | null }>('select name, kind from secrets order by name')).rows;
+
+  it('reads each old user row, writes a new user row with no kind, and keeps each internal row', async () => {
+    const store = await openSystemStore({ ...harness.options, contributions: current(), secretStore: 'database' });
+    store.attachLogger(fakeLogger);
+    try {
+      for (const name of USER) expect(await store.secrets.use(name)).toBe(`value-of-${name}`);
+      expect((await store.secrets.list()).map((secret) => secret.name)).toEqual(USER);
+      for (const secret of await store.secrets.list()) expect(secret).not.toHaveProperty('kind');
+
+      // A put and a delete never change an internal row.
+      await expect(store.secrets.put(AUTH, { value: 'new' }, admin)).rejects.toMatchObject({ code: 'conflict' });
+      await expect(store.secrets.delete(AUTH, admin)).rejects.toMatchObject({ code: 'not_found' });
+      await expect(store.secrets.use(AUTH)).rejects.toMatchObject({ code: 'not_found' });
+
+      await store.secrets.put('model.anthropic', { value: 'new-value' }, admin);
+      await store.secrets.put('model.openai', { value: 'replaced' }, admin);
+      expect(await store.secrets.use('model.openai')).toBe('replaced');
+      await store.secrets.delete('adapter.pem', admin);
+      expect(await readFakeLogs(store)).toEqual([
+        { kind: 'admin', accountId: admin, outcome: 'ok', meta: { action: 'secret.put', secret: 'model.anthropic', ref: 'model.anthropic' } },
+        { kind: 'admin', accountId: admin, outcome: 'ok', meta: { action: 'secret.put', secret: 'model.openai', ref: 'model.openai' } },
+        { kind: 'admin', accountId: admin, outcome: 'ok', meta: { action: 'secret.delete', secret: 'adapter.pem', ref: 'adapter.pem' } },
+      ]);
+    } finally {
+      await store.close();
+    }
+    expect(await secretRows()).toEqual([
+      { name: 'connection.crm-db', kind: 'connection' },
+      { name: AUTH, kind: 'internal' },
+      { name: 'model.anthropic', kind: null },
+      { name: 'model.openai', kind: 'model' },
+    ]);
+    expect((await harness.pg.query<{ kind: string | null }>(`select kind from secret_refs where name = 'model.anthropic'`)).rows).toEqual([{ kind: null }]);
+
+    // Export and purge take each user row, also the row with no kind, and keep the internal row.
+    const dir = await mkdtemp(join(tmpdir(), 'zelkova-upgrade-'));
+    try {
+      const file = join(dir, 'secrets.jsonl');
+      const exported = await exportStoredSecrets({ ...harness.options, contributions: current(), logger: fakeLogger, file });
+      expect(exported.names).toEqual(['connection.crm-db', 'model.anthropic', 'model.openai']);
+      expect((await readFile(file, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as unknown)).toContainEqual({
+        name: 'model.anthropic',
+        value: 'new-value',
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    expect(await purgeStoredSecrets({ connection: harness.options.connection, logger: fakeLogger, force: true })).toEqual([
+      'connection.crm-db',
+      'model.anthropic',
+      'model.openai',
+    ]);
+    expect(await secretRows()).toEqual([{ name: AUTH, kind: 'internal' }]);
   });
 });

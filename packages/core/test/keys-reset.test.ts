@@ -271,7 +271,7 @@ describe('zelkova keys reset', () => {
       `insert into accounts (id, kind, display_name, email, status, system_role) values ($1, 'person', 'Alice', 'alice@example.com', 'active', 'owner')`,
       [alice],
     );
-    await first.modules()!.store.secrets.put('connection.crm-db', 'connection', { value: 'old-password' }, alice);
+    await first.modules()!.store.secrets.put('connection.crm-db', { value: 'old-password' }, alice);
     await stop(first);
 
     // The master key is lost.
@@ -304,7 +304,7 @@ describe('zelkova keys reset', () => {
       await rm(dir, { recursive: true, force: true });
     }
 
-    await store.secrets.put('connection.crm-db', 'connection', { value: 'new-password' }, alice);
+    await store.secrets.put('connection.crm-db', { value: 'new-password' }, alice);
     expect(await store.secrets.use('connection.crm-db')).toBe('new-password');
   });
 

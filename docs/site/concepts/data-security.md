@@ -43,7 +43,7 @@ queued runs and to delete expired rows. Some examples:
 | `runs` | `workflow`, `status`, `trigger`, `caller_account_id`, `error_code`, `error_step`, `created_at`, `started_at`, `finished_at` |
 | `logs` | `kind`, `name`, `run_id`, `account_id`, `outcome`, `error_code`, `duration_ms`, `usage`, `meta`, `at` |
 | `accounts` | `display_name`, `email`, `system_role`, `status` |
-| `secret_refs` | `name`, `kind`, `ref`, `updated_by`, `updated_at` |
+| `secret_refs` | `name`, `ref`, `updated_by`, `updated_at` |
 | `schedules` | `name`, `workflow`, `cron`, `run_as` |
 | `model_calls` | `model`, `account_id`, `workflow`, `input_tokens`, `output_tokens`, `cost_usd` |
 
@@ -145,7 +145,7 @@ A person with a copy of the database or of a backup sees these values:
 
 - each plain column, for example the names and the emails of the accounts;
 - the names of the workflows, and the status and the times of each run;
-- the names, the kinds and the references of the secrets;
+- the names and the references of the secrets;
 - the model use and the cost of each account and each workflow;
 - the wrapped data keys.
 

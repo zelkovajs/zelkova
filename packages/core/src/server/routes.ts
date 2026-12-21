@@ -63,7 +63,7 @@ export const secretParams = z.object({ name: z.string().min(1).max(256) });
 // Milestone 7: the body holds the reference in the secret store. #712: with the `database`
 // store, it holds the value in place of the reference. The handler refuses a body with both or neither.
 export const secretBody = z
-  .object({ kind: z.enum(['connection', 'model', 'adapter']), ref: z.string().min(1).max(1024).optional(), value: z.string().min(1).optional() })
+  .object({ ref: z.string().min(1).max(1024).optional(), value: z.string().min(1).optional() })
   .strict();
 // The admin methods of identity check each value again. The schemas only give the form.
 export const accountParams = z.object({ id: z.string().min(1).max(128) });

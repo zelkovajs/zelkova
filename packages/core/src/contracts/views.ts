@@ -244,7 +244,6 @@ export interface LinkCode {
  */
 export interface SecretView {
   name: string;
-  kind: 'connection' | 'model' | 'adapter';
   /** The reference in the secret store. For the `database` store, it is the name of the secret. */
   ref: string;
   /** The modules that use the secret, for example `adapter:crm-db`. */
