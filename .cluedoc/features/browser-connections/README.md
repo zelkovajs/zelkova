@@ -214,6 +214,7 @@ sequenceDiagram
 - The lease allows one view for each connection. A different person gets `busy` with the display name of the holder. A new view of the same person on this instance replaces the old one, for example after a reload of the page.
 - The view ends at a saved session, a cancel, a closed WebSocket, `browser.loginViewTimeout` or an error. At each end, it closes the context, writes the end entry with the result and releases the lease.
 - A new frame listener gets the last frame at once, because a still page sends no new frame.
+- A popup of the site becomes the page of the view until it closes. The [browser adapter](browser-adapter/README.md#the-page-of-the-login-view) moves the screencast and the input (#884).
 - `close` of the module closes each open view before it releases the leases.
 - No entry holds a frame, a key or the session.
 
