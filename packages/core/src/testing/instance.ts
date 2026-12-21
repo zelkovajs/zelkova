@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
 
+import type { PGlite } from '@electric-sql/pglite';
+
 import { StartupError, migrateApplication, moduleContributions, moduleOptionsOf } from '../index.js';
 import { appContributions } from '../app-migrations.js';
 import type { ExecutorDeps, StartedApplication } from '../index.js';
@@ -85,12 +87,18 @@ export interface TestInstance {
  */
 export async function startTestInstance(appModule: object, options: TestInstanceOptions = {}): Promise<TestInstance> {
   // A different process can take the free port before the instance listens on it. Then
-  // the instance starts again on a new free port.
+  // the instance starts again on a new free port. The new start uses the same database
+  // and master key, because a new PGlite takes several seconds on a busy machine (#888).
+  const pg = await newPglite();
+  const masterKeyProvider = options.masterKeyProvider ?? envMasterKeyProvider(randomBytes(32));
   for (let attempt = 1; ; attempt++) {
     try {
-      return await startOnFreePort(appModule, options);
+      return await startOnFreePort(appModule, options, pg, masterKeyProvider);
     } catch (error) {
-      if (attempt >= PORT_ATTEMPTS || !addressInUse(error)) throw error;
+      if (attempt >= PORT_ATTEMPTS || !addressInUse(error)) {
+        await pg.close();
+        throw error;
+      }
     }
   }
 }
@@ -103,7 +111,12 @@ function addressInUse(error: unknown): boolean {
   return error instanceof StartupError && (error.cause as NodeJS.ErrnoException | undefined)?.code === 'EADDRINUSE';
 }
 
-async function startOnFreePort(appModule: object, options: TestInstanceOptions): Promise<TestInstance> {
+async function startOnFreePort(
+  appModule: object,
+  options: TestInstanceOptions,
+  pg: PGlite,
+  masterKeyProvider: MasterKeyProvider,
+): Promise<TestInstance> {
   // The test never fetches a Client ID Metadata Document from the network.
   const clientMetadataFetch = testClientMetadataTransport([TEST_CLIENT_DOCUMENT, ...(options.clientMetadataDocuments ?? [])]);
   const port = await freePort();
@@ -115,9 +128,7 @@ async function startOnFreePort(appModule: object, options: TestInstanceOptions):
     ZELKOVA__SERVER__PUBLIC_URL: url,
     ZELKOVA__SERVER__PORT: String(port),
   };
-  const pg = await newPglite();
   const connection = pgliteConnection(pg);
-  const masterKeyProvider = options.masterKeyProvider ?? envMasterKeyProvider(randomBytes(32));
   let app: StartedApplication | undefined;
   try {
     app = await createApp(appModule, {
@@ -147,7 +158,6 @@ async function startOnFreePort(appModule: object, options: TestInstanceOptions):
     await app.start();
   } catch (error) {
     await app?.stop();
-    await pg.close();
     throw error;
   }
   const started = app;
