@@ -105,6 +105,18 @@ With `browser.workerMaxAge`, a new call after that age gets a new connection. Ea
 
 A platform can end the WebSocket without a close. Playwright sends no keepalive, so it then sees no disconnect, and `newContext` waits forever. So the worker must answer `newContext` within `browser.workerConnectTimeout`. At that limit, the call closes the browser, and the call connects again once. If the new browser does not answer either, the call fails with `connection_failed`. An abort ends the wait at once, and a context that comes later closes (#870).
 
+### The page of the login view
+
+The driver gives the core one page of the login view. The core sends each CDP call to that page, for example the screencast and the input. Some sites open the login form in a popup window. So the driver relays the last open page of the view (#884):
+
+```
+ the login page ── window.open ──→ the popup: the screencast and the input move to it
+       ↑                                │
+       └──────── the popup closes ──────┘  the screencast moves back
+```
+
+The driver keeps the parameters of the last `Page.startScreencast`. At each move, it stops the screencast of the old page and starts it on the new page. A late frame of the old page does not go to the core. A navigation of each open page starts the session check. A popup is a page of the same context, so the filter proxy of the allowed origins applies to it too.
+
 ### Errors
 
 A failed session check marks the connection expired and gives `credential_rejected`, with the version that the adapter read. After a script error, a second check on a new page tells an ended session from the other errors. The class can give `signInUrls`, the sign-in pages of its site. An error of `isLoggedIn` or of the script on such a page is also a failed check. So the result is "logged out", not an outage (#835). A page matches when its origin is the same and its path starts with the path of the sign-in URL. The query does not count, so a crafted query cannot fake a match. A network error or a lost browser is `connection_failed`, so a [step](../../../terms/step/README.md) retries. No error holds the text of a Playwright error, because that text can quote the page.

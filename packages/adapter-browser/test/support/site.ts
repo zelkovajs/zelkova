@@ -113,6 +113,16 @@ export async function startSite(other = 'http://127.0.0.1:9'): Promise<FakeSite>
       res.writeHead(302, { location: url.searchParams.get('to') ?? `${other}/landing` }).end();
       return;
     }
+    // A button that opens a popup window, as the login button of some sites does (#884).
+    if (url.pathname === '/opener') {
+      const to = JSON.stringify(url.searchParams.get('to') ?? '/popup');
+      res.writeHead(200, headers).end(page(`<button id="open" onclick='window.open(${to}, "login", "width=400,height=300")'>Log in</button>`));
+      return;
+    }
+    if (url.pathname === '/popup') {
+      res.writeHead(200, headers).end(page('<p id="popup">The login form</p>'));
+      return;
+    }
     if (url.pathname === '/mixed') {
       const ws = other.replace(/^http/, 'ws');
       res.writeHead(200, headers).end(page(`<img src="${other}/image.png"><script>try { new WebSocket('${ws}/socket'); } catch (e) {}</script>`));

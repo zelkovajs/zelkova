@@ -43,6 +43,7 @@ export interface BrowserDriver {
   /** Opens a context with the state at the loginUrl, for the login view (#417). */
   openLoginView(state: StorageState | null, viewport: { width: number; height: number }): Promise<LoginViewPage>;
 }
+/** The page that the view relays: the login page, or the last open popup of the site (#884). */
 export interface LoginViewPage {
   /** One CDP call on the page, e.g. Page.startScreencast or Input.insertText. */
   send(method: string, params?: Record<string, unknown>): Promise<unknown>;
