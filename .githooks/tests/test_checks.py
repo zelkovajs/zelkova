@@ -316,6 +316,55 @@ class UpdateSkill(Repo):
             self.assertEqual((self.work / "AGENTS.md").read_text(), self.TABLE)
 
 
+class CheckSkillUpdates(Repo):
+    TABLE = ("| `a` | [x/a](https://github.com/x/a) | tag `v1.0.0` | both |\n"
+             "| `b` | [x/b](https://github.com/x/b) | tag `v1.0.0` | both |\n"
+             "| `b-review` | [x/b](https://github.com/x/b) | tag `v1.0.0` | both |\n")
+
+    def setUp(self):
+        super().setUp()
+        (self.work / "AGENTS.md").write_text(self.TABLE)
+
+    def creates(self):
+        return [line for line in self.gh_calls().splitlines() if line.startswith("issue create")]
+
+    def test_new_release_opens_one_issue_for_each_repository(self):
+        self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0"})
+        result = self.git("sh scripts/check-skill-updates")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        creates = self.creates()
+        self.assertEqual(len(creates), 1, creates)
+        self.assertIn("--title Update the b skill to v2.0.0", creates[0])
+        self.assertIn("scripts/update-skill b v2.0.0", self.gh_calls())
+
+    def test_existing_issue_stops_a_duplicate(self):
+        self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
+                     "issue list": "Update the b skill to v2.0.0"})
+        self.git("sh scripts/check-skill-updates", check=True)
+        self.assertEqual(self.creates(), [])
+
+    def test_similar_issue_title_does_not_stop_the_issue(self):
+        self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
+                     "issue list": "Update the b skill to v2.0.0-rc1"})
+        self.git("sh scripts/check-skill-updates", check=True)
+        self.assertEqual(len(self.creates()), 1)
+
+    def test_failed_release_read_fails_and_still_checks_the_others(self):
+        self.answer({"repos/x/b/releases/latest": "v2.0.0"})
+        result = self.git("sh scripts/check-skill-updates")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("x/a", result.stderr)
+        self.assertEqual(len(self.creates()), 1)
+
+    def test_failed_issue_create_fails_and_still_checks_the_others(self):
+        self.env["GH_STRICT"] = "1"
+        self.answer({"repos/x/a/releases/latest": "v2.0.0", "repos/x/b/releases/latest": "v2.0.0",
+                     "issue list": ""})
+        result = self.git("sh scripts/check-skill-updates")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.creates()), 2)
+
+
 class Gitignore(unittest.TestCase):
     def test_gitignore_holds_the_worktrees(self):
         lines = (ROOT / ".gitignore").read_text().split()
