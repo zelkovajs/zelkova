@@ -30,6 +30,8 @@ interface FakePage extends LoginViewPage {
   closed: boolean;
   /** The state that the next session check gives. */
   state: StorageState | null;
+  /** The answer of each CDP method. Each other method answers `{}`. */
+  answers: Record<string, unknown>;
   frame(data: string): void;
   navigate(): void;
 }
@@ -48,10 +50,11 @@ function fakePage(): FakePage {
     calls: [],
     closed: false,
     state: null,
+    answers: {},
     async send(method, params) {
       if (page.closed) throw new Error('Target page, context or browser has been closed');
       page.calls.push([method, params]);
-      return {};
+      return page.answers[method] ?? {};
     },
     onFrame: (listener) => {
       onFrame = listener;
@@ -225,6 +228,61 @@ describe('the login view WebSocket', () => {
       ['Input.dispatchMouseEvent', { type: 'mouseMoved', x: 11, y: 21, modifiers: 0, button: 'left', buttons: 1, clickCount: 0 }],
       ['Input.dispatchMouseEvent', { type: 'mouseWheel', x: 11, y: 21, deltaX: 0, deltaY: 120, modifiers: 0 }],
     ]);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it('sends the URL, the history and the scroll position of the page, and moves the page only in its own history (#885)', async () => {
+    const client = await open(h.alice.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    const page = pages[0]!;
+    const send = (event: unknown) => client.ws.send(JSON.stringify(event));
+    const history = (currentIndex: number) => ({
+      currentIndex,
+      entries: [
+        { id: 11, url: 'https://portal.example.test/login' },
+        { id: 12, url: 'https://portal.example.test/login/code' },
+      ],
+    });
+
+    // The first page has no history, so the view sends nothing for Back.
+    send({ type: 'back' });
+    await expect.poll(() => page.calls.filter(([method]) => method === 'Page.getNavigationHistory').length).toBeGreaterThan(1);
+    page.answers['Page.getNavigationHistory'] = history(1);
+    page.navigate();
+    await expect
+      .poll(() => client.messages.filter((message) => message.type === 'page').at(-1))
+      .toEqual({ type: 'page', url: 'https://portal.example.test/login/code', back: true, forward: false });
+
+    page.answers['Page.getLayoutMetrics'] = { cssContentSize: { width: 800, height: 2400.4 }, cssVisualViewport: { pageX: 0, pageY: 300.2 } };
+    page.frame(Buffer.from('jpeg-1').toString('base64'));
+    await expect.poll(() => client.messages.filter((message) => message.type === 'scroll')).toEqual([{ type: 'scroll', x: 0, y: 300, width: 800, height: 2400 }]);
+    // A frame with the same position sends no second message.
+    page.frame(Buffer.from('jpeg-2').toString('base64'));
+    await expect.poll(() => client.frames.length).toBe(2);
+
+    const moves = () => page.calls.filter(([method]) => method === 'Page.navigateToHistoryEntry' || method === 'Runtime.evaluate');
+    send({ type: 'back' });
+    await expect.poll(() => moves().length).toBe(1);
+    // The last entry has nothing after it, so Forward does nothing. The scroll after it shows that the core read it.
+    send({ type: 'forward' });
+    send({ type: 'scroll', x: 0, y: 1200 });
+    await expect.poll(() => moves().length).toBe(2);
+    page.answers['Page.getNavigationHistory'] = history(0);
+    send({ type: 'forward' });
+    // A URL, a negative position and a script are not input events.
+    send({ type: 'navigate', url: 'https://evil.example/' });
+    send({ type: 'scroll', x: -1, y: 0 });
+    send({ type: 'scroll', x: 0, y: '0); alert(1' });
+    send({ type: 'scroll', x: 5, y: 0 });
+    await expect.poll(() => moves().length).toBe(4);
+    expect(moves()).toEqual([
+      ['Page.navigateToHistoryEntry', { entryId: 11 }],
+      ['Runtime.evaluate', { expression: 'window.scrollTo(0, 1200)' }],
+      ['Page.navigateToHistoryEntry', { entryId: 12 }],
+      ['Runtime.evaluate', { expression: 'window.scrollTo(5, 0)' }],
+    ]);
+    expect(client.messages.filter((message) => message.type === 'scroll')).toHaveLength(1);
     client.ws.close();
     await client.closed;
   });

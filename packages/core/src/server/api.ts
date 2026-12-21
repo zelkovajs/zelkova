@@ -1025,6 +1025,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
         // A slow connection skips frames. The next frame shows the newest screen.
         if (socket.readyState === socket.OPEN && socket.bufferedAmount < LOGIN_VIEW_BUFFER_BYTES) socket.send(jpeg, { binary: true });
       });
+      // The URL bar, the Back and Forward buttons and the scrollbars of the console (#885).
+      view.onUpdate(send);
       view.onState((state) => {
         send(state.kind === 'saved' ? { type: 'saved' } : { type: 'closed', reason: state.reason });
         socket.close();

@@ -51,7 +51,11 @@ export type LoginViewInput =
   | { type: 'key'; key: string; code: string; keyCode: number; text: string; modifiers: number }
   | { type: 'text'; text: string }
   | { type: 'mousedown' | 'mouseup' | 'mousemove'; x: number; y: number; button: number; buttons: number; clickCount: number; modifiers: number }
-  | { type: 'wheel'; x: number; y: number; deltaX: number; deltaY: number; modifiers: number };
+  | { type: 'wheel'; x: number; y: number; deltaX: number; deltaY: number; modifiers: number }
+  /** A move of the relayed page in its history (#885). The console gives no URL. */
+  | { type: 'back' | 'forward' }
+  /** A drag of a scrollbar: the new scroll position of the page, in CSS pixels (#885). */
+  | { type: 'scroll'; x: number; y: number };
 
 /**
  * One text message of the login view WebSocket, from the core to the console. Each
@@ -61,4 +65,8 @@ export type LoginViewMessage =
   | { type: 'ready'; width: number; height: number }
   | { type: 'busy'; by: string }
   | { type: 'saved' }
-  | { type: 'closed'; reason: 'cancelled' | 'timeout' | 'error' };
+  | { type: 'closed'; reason: 'cancelled' | 'timeout' | 'error' }
+  /** The URL of the relayed page, and its history in each direction (#885). */
+  | { type: 'page'; url: string; back: boolean; forward: boolean }
+  /** The scroll position and the size of the relayed page, in CSS pixels (#885). */
+  | { type: 'scroll'; x: number; y: number; width: number; height: number };

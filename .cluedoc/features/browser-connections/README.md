@@ -215,6 +215,9 @@ sequenceDiagram
 - The view ends at a saved session, a cancel, a closed WebSocket, `browser.loginViewTimeout` or an error. At each end, it closes the context, writes the end entry with the result and releases the lease.
 - A new frame listener gets the last frame at once, because a still page sends no new frame.
 - A popup of the site becomes the page of the view until it closes. The [browser adapter](browser-adapter/README.md#the-page-of-the-login-view) moves the screencast and the input (#884).
+- After each navigation, the view reads `Page.getNavigationHistory` and sends `page` with the URL and the history in each direction. After each frame, it reads `Page.getLayoutMetrics` and sends `scroll` with the scroll position and the size of the page. It sends only a change, and a new listener gets the last ones at once (#885).
+- `back` and `forward` move the page to the next entry of its own history with `Page.navigateToHistoryEntry`. The console gives no URL, and the filter proxy still refuses each origin that the connection does not allow. The history leaves out the `about:blank` entries before the first page of the site.
+- `scroll` from the console runs `window.scrollTo(x, y)`. The core makes the script from two numbers that the input schema checks.
 - `close` of the module closes each open view before it releases the leases.
 - No entry holds a frame, a key or the session.
 

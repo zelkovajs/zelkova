@@ -545,6 +545,14 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
 
     it('relays the popup that the page opens, and the page again when the popup closes', async () => {
       const { view, run, last } = await openView('/popup');
+      /** The URL that the core reads at each navigation, as the URL bar of the console (#885). */
+      const urls: string[] = [];
+      view.onNavigate(() => {
+        void view.send('Page.getNavigationHistory').then((answer) => {
+          const { currentIndex, entries } = answer as { currentIndex: number; entries: Array<{ url: string }> };
+          urls.push(new URL(entries[currentIndex]!.url).pathname);
+        });
+      });
       try {
         const opener = last();
         await run(`document.getElementById('open').click()`);
@@ -553,9 +561,12 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
         await expect.poll(last).not.toBe(opener);
         const popup = last();
         expect(await run('[innerWidth, innerHeight]')).toEqual([640, 480]);
+        await expect.poll(() => urls.at(-1)).toBe('/popup');
         await run('window.close()');
         await expect.poll(() => run('location.pathname')).toBe('/opener');
         await expect.poll(last).not.toBe(popup);
+        // The opener does not navigate, so only the change of the relayed page gives its URL again.
+        await expect.poll(() => urls.at(-1)).toBe('/opener');
       } finally {
         await view.close();
       }
