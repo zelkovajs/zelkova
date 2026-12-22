@@ -248,6 +248,45 @@ describe.skipIf(!hasChromium())('the login view on the test worker and the fake 
     expect(run.result).toEqual({ rows: 2 });
   }, 120_000);
 
+  it('a text event fills the focused field, and a copy gives the selected text but no text of a password field (#910)', async () => {
+    const view = await openView('links');
+    const page = await viewPage();
+    await page.locator('#username').waitFor({ timeout: 10_000 });
+    const copy = async (): Promise<unknown> => {
+      const before = view.messages.filter((message) => message.type === 'copied').length;
+      view.ws.send(JSON.stringify({ type: 'copy' }));
+      await expect.poll(() => view.messages.filter((message) => message.type === 'copied').length, { timeout: 10_000 }).toBe(before + 1);
+      return view.messages.filter((message) => message.type === 'copied').at(-1);
+    };
+
+    view.key('Tab', 9);
+    view.ws.send(JSON.stringify({ type: 'text', text: 'ada' }));
+    await expect.poll(() => page.inputValue('#username'), { timeout: 10_000 }).toBe('ada');
+    view.key('Tab', 9);
+    view.ws.send(JSON.stringify({ type: 'text', text: 'correct horse' }));
+    await expect.poll(() => page.inputValue('#password'), { timeout: 10_000 }).toBe('correct horse');
+
+    // The selected text of the page.
+    // The text node "User name " of the first label. The test has no DOM types, so the script is a string.
+    await page.evaluate(`
+      document.activeElement?.blur();
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('label').firstChild);
+      document.getSelection().removeAllRanges();
+      document.getSelection().addRange(range);
+    `);
+    expect(await copy()).toEqual({ type: 'copied', text: 'User name ' });
+    // The selected part of the value of a focused input.
+    await page.evaluate("document.querySelector('#username').focus(); document.querySelector('#username').setSelectionRange(0, 2)");
+    expect(await copy()).toEqual({ type: 'copied', text: 'ad' });
+    // A password field gives no text.
+    await page.evaluate("document.querySelector('#password').focus(); document.querySelector('#password').select()");
+    expect(await copy()).toEqual({ type: 'copied', text: '' });
+
+    view.ws.close();
+    await expect.poll(openContexts, { timeout: 10_000 }).toBe(0);
+  }, 120_000);
+
   it('a link to a different origin does not load in the view, Back and Forward do not load it either, and a cancel saves nothing and leaves no context', async () => {
     const before = await connectionOf('links');
     const view = await openView('links');

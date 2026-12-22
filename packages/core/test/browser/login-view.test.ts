@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller, LoginViewMessage } from '../../src/contracts/index.js';
 import { browserMigrations, createBrowser } from '../../src/browser/index.js';
-import { LOGIN_VIEW_CHECK_MS } from '../../src/browser/login-view.js';
+import { LOGIN_VIEW_CHECK_MS, LOGIN_VIEW_MAX_TEXT } from '../../src/browser/login-view.js';
 import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import type { SqlMigration } from '../../src/store/index.js';
@@ -228,6 +228,43 @@ describe('the login view WebSocket', () => {
       ['Input.dispatchMouseEvent', { type: 'mouseMoved', x: 11, y: 21, modifiers: 0, button: 'left', buttons: 1, clickCount: 0 }],
       ['Input.dispatchMouseEvent', { type: 'mouseWheel', x: 11, y: 21, deltaX: 0, deltaY: 120, modifiers: 0 }],
     ]);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it('answers each copy with one read of the selection and one copied message, cut to the limit (#910)', async () => {
+    const client = await open(h.alice.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    const page = pages[0]!;
+    const send = (event: unknown) => client.ws.send(JSON.stringify(event));
+    const reads = () => page.calls.filter(([method, params]) => method === 'Runtime.evaluate' && params?.['returnByValue'] === true);
+    const copied = () => client.messages.filter((message) => message.type === 'copied');
+
+    // No read of the selection before a copy of the person.
+    expect(reads()).toHaveLength(0);
+    page.answers['Runtime.evaluate'] = { result: { type: 'string', value: 'ID A-7' } };
+    send({ type: 'copy' });
+    await expect.poll(copied).toEqual([{ type: 'copied', text: 'ID A-7' }]);
+    expect(reads()).toHaveLength(1);
+
+    // No selection gives an empty text.
+    page.answers['Runtime.evaluate'] = { result: { type: 'string', value: '' } };
+    send({ type: 'copy' });
+    await expect.poll(() => copied().length).toBe(2);
+    expect(copied()[1]).toEqual({ type: 'copied', text: '' });
+
+    // A long selection is cut to LOGIN_VIEW_MAX_TEXT.
+    page.answers['Runtime.evaluate'] = { result: { type: 'string', value: 'x'.repeat(LOGIN_VIEW_MAX_TEXT + 5) } };
+    send({ type: 'copy' });
+    await expect.poll(() => copied().length).toBe(3);
+    expect(copied()[2]).toEqual({ type: 'copied', text: 'x'.repeat(LOGIN_VIEW_MAX_TEXT) });
+
+    // A copied message from the console is not an input event. The scroll after it shows that the core read it.
+    send({ type: 'copied', text: 'from the console' });
+    send({ type: 'scroll', x: 0, y: 0 });
+    await expect.poll(() => page.calls.some(([, params]) => params?.['expression'] === 'window.scrollTo(0, 0)')).toBe(true);
+    expect(reads()).toHaveLength(3);
+    expect(copied()).toHaveLength(3);
     client.ws.close();
     await client.closed;
   });
@@ -567,7 +604,7 @@ describe('the login view WebSocket', () => {
     expect(await liveLeases()).toBe(0);
   });
 
-  it('no log entry, output line or reply holds a frame, a key or the session', async () => {
+  it('no log entry, output line or reply holds a frame, a key, a copied text or the session', async () => {
     await setOwner(h.bob.id);
     const client = await open(h.bob.cookie);
     await expect.poll(() => client.messages[0]?.type).toBe('ready');
@@ -575,10 +612,14 @@ describe('the login view WebSocket', () => {
     page.frame(Buffer.from(`frame-${MARKER}`).toString('base64'));
     client.ws.send(JSON.stringify({ type: 'text', text: `key-${MARKER}` }));
     await expect.poll(() => page.calls.some(([method]) => method === 'Input.insertText')).toBe(true);
+    // A copied text goes only to the person (#910).
+    page.answers['Runtime.evaluate'] = { result: { type: 'string', value: `copy-${MARKER}` } };
+    client.ws.send(JSON.stringify({ type: 'copy' }));
+    await expect.poll(() => client.messages.some((message) => message.type === 'copied')).toBe(true);
     page.state = sessionWith(MARKER);
     page.navigate();
     await client.closed;
-    expect(JSON.stringify(client.messages)).not.toContain(MARKER);
+    expect(JSON.stringify(client.messages.filter((message) => message.type !== 'copied'))).not.toContain(MARKER);
     await h.logger.flush();
     const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
     expect(JSON.stringify(logs.items)).not.toContain(MARKER);

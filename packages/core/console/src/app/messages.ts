@@ -907,6 +907,12 @@ export const en = {
   'loginView.backPage': 'Back',
   'loginView.forwardPage': 'Forward',
   'loginView.url': 'The URL of the page',
+  'loginView.copy': 'Copy',
+  'loginView.paste': 'Paste',
+  'loginView.copyDone': 'Zelkova copied the selected text of the page.',
+  'loginView.copyEmpty': 'The page gave no text. Select the text on the screen first. A password field gives no text.',
+  'loginView.copyFailed': 'The browser did not let Zelkova write to the clipboard.',
+  'loginView.pasteRefused': 'The browser did not let Zelkova read the clipboard. Click the screen, then use Ctrl+V or Cmd+V.',
 
   'relogin.logIn': 'Log in',
   'relogin.logInTo': 'Log in to {name}',

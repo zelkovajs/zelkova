@@ -247,8 +247,9 @@ sequenceDiagram
 - After each navigation, the view reads `Page.getNavigationHistory` and sends `page` with the URL and the history in each direction. After each frame, it reads `Page.getLayoutMetrics` and sends `scroll` with the scroll position and the size of the page. It sends only a change, and a new listener gets the last ones at once (#885). Chromium can send the navigation event before its history shows the new entry, or refuse the read for a moment. So the view reads the history again every 50 ms until it changes, for at most 2 seconds (#906).
 - `back` and `forward` move the page to the next entry of its own history with `Page.navigateToHistoryEntry`. The console gives no URL, and the filter proxy still refuses each origin that the connection does not allow. The history leaves out the `about:blank` entries before the first page of the site.
 - `scroll` from the console runs `window.scrollTo(x, y)`. The core makes the script from two numbers that the input schema checks.
+- `copy` from the console reads the selected text of the page with one fixed `Runtime.evaluate` script, in the order of the input events (#910). The view answers with `copied`. A focused `input` or `textarea` gives the selected part of its value, and a password field gives no text. The view cuts the text to `LOGIN_VIEW_MAX_TEXT`. It reads the selection only after a `copy`. The input schema refuses a `copied` message from the console.
 - `close` of the module closes each open view before it releases the leases.
-- No entry holds a frame, a key or the session.
+- No entry holds a frame, a key, a pasted or copied text or the session.
 
 ### The session check on a schedule
 

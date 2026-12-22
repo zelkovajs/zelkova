@@ -61,7 +61,9 @@ export type LoginViewInput =
   /** A move of the relayed page in its history (#885). The console gives no URL. */
   | { type: 'back' | 'forward' }
   /** A drag of a scrollbar: the new scroll position of the page, in CSS pixels (#885). */
-  | { type: 'scroll'; x: number; y: number };
+  | { type: 'scroll'; x: number; y: number }
+  /** A copy of the person: the core answers with `copied` (#910). */
+  | { type: 'copy' };
 
 /**
  * One text message of the login view WebSocket, from the core to the console. Each
@@ -75,4 +77,9 @@ export type LoginViewMessage =
   /** The URL of the relayed page, and its history in each direction (#885). */
   | { type: 'page'; url: string; back: boolean; forward: boolean }
   /** The scroll position and the size of the relayed page, in CSS pixels (#885). */
-  | { type: 'scroll'; x: number; y: number; width: number; height: number };
+  | { type: 'scroll'; x: number; y: number; width: number; height: number }
+  /**
+   * The answer to a `copy` event: the selected text of the page (#910). The text is empty
+   * if nothing is selected or if the focused field is a password field.
+   */
+  | { type: 'copied'; text: string };
