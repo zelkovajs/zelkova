@@ -3557,6 +3557,11 @@ describe('console in the browser: the login view', () => {
     await page.locator('[data-login-view-clip]').getByText('The page gave no text.', { exact: false }).waitFor(slow);
     expect(await page.evaluate('navigator.clipboard.readText()')).toBe('Code 4411');
 
+    // Without the permission, the browser refuses the read of the clipboard, and the view says so.
+    await page.context().clearPermissions();
+    await page.getByRole('button', { name: 'Paste' }).click();
+    await page.locator('[data-login-view-clip]').getByText('use Ctrl+V or Cmd+V', { exact: false }).waitFor(slow);
+
     await page.getByRole('button', { name: 'Cancel' }).click();
     await expect.poll(() => site.isClosed(), slow).toBe(true);
     expect(problems).toEqual([]);

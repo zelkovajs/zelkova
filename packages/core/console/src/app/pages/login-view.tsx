@@ -102,6 +102,8 @@ export function LoginViewPage({ name }: { name: string }) {
   const [scroll, setScroll] = useState<ScrollState | null>(null);
   /** The result of the last copy or paste, for the person. */
   const [clip, setClip] = useState<MessageKey | null>(null);
+  /** Gives the text of the next `copied` answer to the copy in progress. */
+  const copied = useRef<((text: string) => void) | null>(null);
 
   useEffect(() => {
     const width = Math.min(MAX.width, Math.max(MIN.width, Math.floor(stage.current?.clientWidth ?? MAX.width)));
@@ -147,12 +149,8 @@ export function LoginViewPage({ name }: { name: string }) {
       } else if (event.type === 'scroll') {
         setScroll(event);
       } else if (event.type === 'copied') {
-        if (event.text === '') setClip('loginView.copyEmpty');
-        else
-          navigator.clipboard.writeText(event.text).then(
-            () => setClip('loginView.copyDone'),
-            () => setClip('loginView.copyFailed'),
-          );
+        copied.current?.(event.text);
+        copied.current = null;
       } else if (event.type === 'busy') {
         end({ kind: 'busy', by: event.by });
       } else {
@@ -160,6 +158,9 @@ export function LoginViewPage({ name }: { name: string }) {
       }
     };
     ws.onclose = () => {
+      // A copy in progress gets no answer, so it ends with no text.
+      copied.current?.('');
+      copied.current = null;
       if (!ended) end({ kind: 'closed', reason: 'error' });
     };
     // The wheel listener is not passive, so the page itself does not scroll.
@@ -196,11 +197,27 @@ export function LoginViewPage({ name }: { name: string }) {
     keys.current?.focus();
   };
 
-  /** Asks the core for the selected text of the page. The `copied` answer goes to the clipboard. */
+  /**
+   * Asks the core for the selected text of the page. The `copied` answer goes to the
+   * clipboard. The write starts here, in the click or the key of the person, because
+   * Safari allows a write of the clipboard only during that event.
+   */
   const copy = (): void => {
     setClip(null);
+    copied.current?.('');
+    const text = new Promise<string>((resolve) => {
+      copied.current = resolve;
+    });
     send({ type: 'copy' });
     keys.current?.focus();
+    const blob = text.then((value) => {
+      if (value === '') throw new Error('The page gave no text.');
+      return new Blob([value], { type: 'text/plain' });
+    });
+    navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]).then(
+      () => setClip('loginView.copyDone'),
+      () => void text.then((value) => setClip(value === '' ? 'loginView.copyEmpty' : 'loginView.copyFailed')),
+    );
   };
 
   /** The Paste button. If the browser refuses the read of the clipboard, the person uses the keys. */
