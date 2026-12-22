@@ -245,9 +245,11 @@ describe('the login view WebSocket', () => {
       ],
     });
 
-    // The first page has no history, so the view sends nothing for Back.
+    const moves = () => page.calls.filter(([method]) => method === 'Page.navigateToHistoryEntry' || method === 'Runtime.evaluate');
+    // The first page has no history, so the view sends nothing for Back. The scroll after it shows that the core read it.
     send({ type: 'back' });
-    await expect.poll(() => page.calls.filter(([method]) => method === 'Page.getNavigationHistory').length).toBeGreaterThan(1);
+    send({ type: 'scroll', x: 0, y: 0 });
+    await expect.poll(() => moves().length).toBe(1);
     page.answers['Page.getNavigationHistory'] = history(1);
     page.navigate();
     await expect
@@ -261,13 +263,12 @@ describe('the login view WebSocket', () => {
     page.frame(Buffer.from('jpeg-2').toString('base64'));
     await expect.poll(() => client.frames.length).toBe(2);
 
-    const moves = () => page.calls.filter(([method]) => method === 'Page.navigateToHistoryEntry' || method === 'Runtime.evaluate');
     send({ type: 'back' });
-    await expect.poll(() => moves().length).toBe(1);
+    await expect.poll(() => moves().length).toBe(2);
     // The last entry has nothing after it, so Forward does nothing. The scroll after it shows that the core read it.
     send({ type: 'forward' });
     send({ type: 'scroll', x: 0, y: 1200 });
-    await expect.poll(() => moves().length).toBe(2);
+    await expect.poll(() => moves().length).toBe(3);
     page.answers['Page.getNavigationHistory'] = history(0);
     send({ type: 'forward' });
     // A URL, a negative position and a script are not input events.
@@ -275,14 +276,51 @@ describe('the login view WebSocket', () => {
     send({ type: 'scroll', x: -1, y: 0 });
     send({ type: 'scroll', x: 0, y: '0); alert(1' });
     send({ type: 'scroll', x: 5, y: 0 });
-    await expect.poll(() => moves().length).toBe(4);
+    await expect.poll(() => moves().length).toBe(5);
     expect(moves()).toEqual([
+      ['Runtime.evaluate', { expression: 'window.scrollTo(0, 0)' }],
       ['Page.navigateToHistoryEntry', { entryId: 11 }],
       ['Runtime.evaluate', { expression: 'window.scrollTo(0, 1200)' }],
       ['Page.navigateToHistoryEntry', { entryId: 12 }],
       ['Runtime.evaluate', { expression: 'window.scrollTo(5, 0)' }],
     ]);
     expect(client.messages.filter((message) => message.type === 'scroll')).toHaveLength(1);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it('reads the history again when Chromium refuses it or still shows the old entry after a navigation (#906)', async () => {
+    const client = await open(h.alice.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    const page = pages[0]!;
+    const history = (currentIndex: number) => ({
+      currentIndex,
+      entries: [
+        { id: 11, url: 'https://portal.example.test/login' },
+        { id: 12, url: 'https://portal.example.test/login/code' },
+      ],
+    });
+    const lastPage = () => client.messages.filter((message) => message.type === 'page').at(-1);
+    page.answers['Page.getNavigationHistory'] = history(0);
+    await expect.poll(lastPage).toEqual({ type: 'page', url: 'https://portal.example.test/login', back: false, forward: true });
+
+    // After the navigation event, the first read fails and the second read gives the old entry.
+    const send = page.send.bind(page);
+    let reads = 0;
+    page.send = async (method, params) => {
+      if (method !== 'Page.getNavigationHistory') return send(method, params);
+      reads += 1;
+      if (reads === 1) throw new Error('Not attached to an active page');
+      return reads === 2 ? history(0) : history(1);
+    };
+    page.navigate();
+    await expect.poll(lastPage).toEqual({ type: 'page', url: 'https://portal.example.test/login/code', back: true, forward: false });
+    expect(reads).toBe(3);
+
+    // A navigation that keeps the same history stops after 40 reads in about 2 seconds.
+    page.navigate();
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(reads).toBe(43);
     client.ws.close();
     await client.closed;
   });

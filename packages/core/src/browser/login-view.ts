@@ -16,6 +16,9 @@ export const LOGIN_VIEW_MAX = { width: 1280, height: 720 } as const;
 export const LOGIN_VIEW_MIN = { width: 320, height: 240 } as const;
 /** The longest text of one `Input.insertText` call. */
 export const LOGIN_VIEW_MAX_TEXT = 10_000;
+/** The most reads of the history after one navigation, and the time between two reads (#906). */
+const PAGE_READS = 40;
+const PAGE_READ_MS = 50;
 
 export type LoginViewResult = 'saved' | 'cancelled' | 'timeout' | 'error';
 export type LoginViewState = { kind: 'saved' } | { kind: 'closed'; reason: Exclude<LoginViewResult, 'saved'> };
@@ -262,10 +265,27 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
     return { index: (answer.currentIndex ?? -1) - start, entries: entries.slice(start) };
   };
 
-  const readPage = coalesce(async () => {
+  /** The URL and the history of the relayed page, or null before the first page of the site. */
+  const pageUpdate = async (): Promise<LoginViewUpdate | null> => {
     const { index, entries } = await history();
     const entry = entries[index];
-    if (entry !== undefined) publish({ type: 'page', url: entry.url, back: index > 0, forward: index < entries.length - 1 });
+    return entry === undefined ? null : { type: 'page', url: entry.url, back: index > 0, forward: index < entries.length - 1 };
+  };
+
+  /**
+   * Chromium can send the navigation event before its history shows the new entry. It can
+   * also refuse the history for a moment with "Not attached to an active page" (#906). So
+   * the view reads the history again until it changes, for at most `PAGE_READS` reads.
+   */
+  const readPage = coalesce(async () => {
+    for (let read = 1; read <= PAGE_READS && ending === null; read++) {
+      if (read > 1) await clock.sleep(PAGE_READ_MS);
+      const update = await pageUpdate().catch(() => null);
+      if (update !== null && JSON.stringify(update) !== JSON.stringify(updates.get('page'))) {
+        publish(update);
+        return;
+      }
+    }
   });
 
   const readScroll = coalesce(async () => {
