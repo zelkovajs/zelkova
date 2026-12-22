@@ -394,8 +394,8 @@ that holds #415:
 
 ### The removal of the secret kind (#883)
 
-A secret has no kind. The release that holds #883 increases `MAJOR`. Put these items
-under "Breaking changes" in its notes:
+A secret has no kind. Before 1.0, a minor version holds this change, so the release
+that holds #883 is `0.13.0`. Put these items under "Breaking changes" in its notes:
 
 - `PUT /v1/admin/secrets/{name}`: the body is `{ "value" }` or `{ "ref" }`. A body
   with `kind` gets `400 invalid_input`, so a client removes the field.
