@@ -24,6 +24,8 @@ export type LoginViewResult = 'saved' | 'cancelled' | 'timeout' | 'error';
 export type LoginViewState = { kind: 'saved' } | { kind: 'closed'; reason: Exclude<LoginViewResult, 'saved'> };
 /** The URL and the history of the relayed page, or its scroll position (#885). */
 export type LoginViewUpdate = Extract<LoginViewMessage, { type: 'page' | 'scroll' }>;
+/** The answer to a `copy` event (#910). */
+export type LoginViewCopied = Extract<LoginViewMessage, { type: 'copied' }>;
 
 export interface LoginView {
   /** Each JPEG frame of the screen. A new listener gets the last frame at once, because a still page sends no new frame. */
@@ -32,8 +34,8 @@ export interface LoginView {
   onState(listener: (state: LoginViewState) => void): void;
   /** Each change of the URL, the history or the scroll position of the relayed page. A new listener gets the last ones at once. */
   onUpdate(listener: (update: LoginViewUpdate) => void): void;
-  /** Sends one input event to the page. After the end, it does nothing. */
-  input(event: LoginViewInput): Promise<void>;
+  /** Sends one input event to the page. A `copy` event gives the selected text. After the end, it does nothing. */
+  input(event: LoginViewInput): Promise<LoginViewCopied | undefined>;
   /** Closes the view and saves nothing. */
   close(): Promise<void>;
 }
@@ -83,6 +85,7 @@ function cdpCalls(event: LoginViewInput): Array<[string, Record<string, unknown>
       return [['Runtime.evaluate', { expression: `window.scrollTo(${event.x}, ${event.y})` }]];
     case 'back':
     case 'forward':
+    case 'copy':
       return [];
     default: {
       const move = event.type === 'mousemove';
@@ -103,6 +106,26 @@ function cdpCalls(event: LoginViewInput): Array<[string, Record<string, unknown>
     }
   }
 }
+
+/**
+ * The script that reads the selected text of the page (#910). It follows the focus into
+ * an open shadow root and a same-origin frame. A focused `input` or `textarea` gives the
+ * selected part of its value. A password field gives no text, as in a normal browser.
+ */
+const READ_SELECTION = `(() => {
+  let doc = document;
+  let el = doc.activeElement;
+  for (;;) {
+    if (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    else if (el && el.tagName === 'IFRAME' && el.contentDocument) { doc = el.contentDocument; el = doc.activeElement; }
+    else break;
+  }
+  if (el && el.tagName === 'INPUT' && String(el.type).toLowerCase() === 'password') return '';
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && typeof el.selectionStart === 'number') {
+    return String(el.value).slice(el.selectionStart, el.selectionEnd).slice(0, ${LOGIN_VIEW_MAX_TEXT});
+  }
+  return String(doc.getSelection() ?? '').slice(0, ${LOGIN_VIEW_MAX_TEXT});
+})()`;
 
 /** The part of the answer of `Page.getNavigationHistory` that the view reads. */
 interface NavigationHistory {
@@ -335,21 +358,34 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
       for (const update of updates.values()) listener(update);
     },
     input(event) {
-      const sent = inputs.then(async () => {
+      const sent = inputs.then(async (): Promise<LoginViewCopied | undefined> => {
+        if (event.type === 'copy') {
+          // The core reads the selection only here, after a copy of the person. A failed read gives no text.
+          if (ending !== null) return undefined;
+          const answer = (await page.send('Runtime.evaluate', { expression: READ_SELECTION, returnByValue: true }).catch(() => null)) as {
+            result?: { value?: unknown };
+          } | null;
+          const value = answer?.result?.value;
+          return { type: 'copied', text: typeof value === 'string' ? value.slice(0, LOGIN_VIEW_MAX_TEXT) : '' };
+        }
         if (event.type === 'back' || event.type === 'forward') {
           // The page moves only to an entry of its own history. The filter proxy still refuses each origin that the connection does not allow.
           const { index, entries } = await history();
           const entry = entries[index + (event.type === 'back' ? -1 : 1)];
           if (entry !== undefined && ending === null) await page.send('Page.navigateToHistoryEntry', { entryId: entry.id });
-          return;
+          return undefined;
         }
         for (const [method, params] of cdpCalls(event)) {
-          if (ending !== null) return;
+          if (ending !== null) return undefined;
           await page.send(method, params);
         }
+        return undefined;
       });
       // A failed event does not stop the events after it.
-      inputs = sent.catch(() => {});
+      inputs = sent.then(
+        () => {},
+        () => {},
+      );
       return sent;
     },
     async close() {

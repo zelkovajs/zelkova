@@ -3373,13 +3373,13 @@ describe('console in the browser: the login view', () => {
       async openLoginView(_state, viewport) {
         const context = await browser.newContext({ viewport });
         contexts.push(context);
-        // The site of the connection: a form with two fields, and at /long a page that is longer than the view.
+        // The site of the connection: a form with two fields, a password field and a text, and at /long a page that is longer than the view.
         await context.route('**/*', (route) =>
           route.fulfill({
             contentType: 'text/html',
             body: route.request().url().endsWith('/long')
               ? '<div style="height: 3000px">Long</div>'
-              : '<form><input id="user" autocomplete="off"><input id="note" autocomplete="off"></form>',
+              : '<p id="hint">ID A-7</p><p id="other">Code 4411</p><form><input id="user" autocomplete="off"><input id="note" autocomplete="off"><input id="pass" type="password" autocomplete="off"></form>',
           }),
         );
         const page = await context.newPage();
@@ -3485,6 +3485,77 @@ describe('console in the browser: the login view', () => {
     await forward.click();
     await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/long');
     await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/long');
+
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => site.isClosed(), slow).toBe(true);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('Ctrl+V and the Paste button fill the fields of the site, also after a click on Back; Ctrl+C and the Copy button copy the selected text (#910)', async () => {
+    await instance.browser.connections.logOut(alice, 'crm-web');
+    const { page, problems } = await signedIn(instance.bob);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const slow = { timeout: 10_000 };
+    await page.goto('/connections/crm-web/login');
+    await page.locator('[data-login-view-size]').waitFor();
+    const site = sites.at(-1)!;
+    const clipboard = (text: string) => page.evaluate((value) => navigator.clipboard.writeText(value), text);
+
+    // Ctrl+V or Cmd+V in the view.
+    await clickField(page, site, '#user');
+    await expect.poll(() => site.evaluate('document.activeElement?.id'), slow).toBe('user');
+    await clipboard('ada-7');
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect.poll(() => site.inputValue('#user'), slow).toBe('ada-7');
+    // The Paste button.
+    await clickField(page, site, '#pass');
+    await expect.poll(() => site.evaluate('document.activeElement?.id'), slow).toBe('pass');
+    await clipboard('pw 안녕');
+    await page.getByRole('button', { name: 'Paste' }).click();
+    await expect.poll(() => site.inputValue('#pass'), slow).toBe('pw 안녕');
+
+    // After a click on Back, Ctrl+V still goes to the focused field of the site.
+    await site.goto('https://crm.example.test/long');
+    const back = page.getByRole('button', { name: 'Back', exact: true });
+    await expect.poll(() => back.isDisabled(), slow).toBe(false);
+    await back.click();
+    await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/');
+    await site.locator('#user').waitFor();
+    await site.focus('#user');
+    await clipboard('after-back');
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect.poll(() => site.inputValue('#user'), slow).toBe('after-back');
+    // Also after a click on the URL bar.
+    await page.getByRole('textbox', { name: 'The URL of the page' }).click();
+    await site.focus('#pass');
+    await clipboard('after-url');
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect.poll(() => site.inputValue('#pass'), slow).toBe('after-url');
+
+    // Ctrl+C or Cmd+C copies the selected text of the page.
+    const select = (id: string) =>
+      site.evaluate((target) => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        document.getSelection()!.selectAllChildren(document.getElementById(target)!);
+      }, id);
+    await select('hint');
+    await page.getByRole('textbox', { name: 'The keys for crm-web' }).focus();
+    await page.keyboard.press('ControlOrMeta+C');
+    await expect.poll(() => page.evaluate('navigator.clipboard.readText()'), slow).toBe('ID A-7');
+    // The Copy button.
+    await select('other');
+    await page.getByRole('button', { name: 'Copy' }).click();
+    await expect.poll(() => page.evaluate('navigator.clipboard.readText()'), slow).toBe('Code 4411');
+    // A password field gives no text, and the view says so.
+    await site.evaluate(() => {
+      const field = document.querySelector<HTMLInputElement>('#pass')!;
+      field.focus();
+      field.select();
+    });
+    expect(await site.evaluate('document.activeElement?.id')).toBe('pass');
+    await page.getByRole('button', { name: 'Copy' }).click();
+    await page.locator('[data-login-view-clip]').getByText('The page gave no text.', { exact: false }).waitFor(slow);
+    expect(await page.evaluate('navigator.clipboard.readText()')).toBe('Code 4411');
 
     await page.getByRole('button', { name: 'Cancel' }).click();
     await expect.poll(() => site.isClosed(), slow).toBe(true);

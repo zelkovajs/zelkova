@@ -1,5 +1,5 @@
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
+import { ArrowLeftIcon, ArrowRightIcon, ClipboardPasteIcon, CopyIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
@@ -16,7 +16,9 @@ import { Button } from '../ui/button.js';
 // because an input method composes text only in an editable element. Neither part
 // needs a change of the Content-Security-Policy of the console. The core sends the URL, the
 // history and the scroll position of the page, so the page shows a URL bar, Back, Forward
-// and scrollbars (#885). The console sends no URL to the core.
+// and scrollbars (#885). The console sends no URL to the core. A paste sends the text of
+// the clipboard, and a copy asks the core for the selected text of the page (#910). The
+// view keeps neither text.
 
 type Phase =
   | { kind: 'connecting' }
@@ -98,6 +100,8 @@ export function LoginViewPage({ name }: { name: string }) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<PageState | null>(null);
   const [scroll, setScroll] = useState<ScrollState | null>(null);
+  /** The result of the last copy or paste, for the person. */
+  const [clip, setClip] = useState<MessageKey | null>(null);
 
   useEffect(() => {
     const width = Math.min(MAX.width, Math.max(MIN.width, Math.floor(stage.current?.clientWidth ?? MAX.width)));
@@ -142,6 +146,13 @@ export function LoginViewPage({ name }: { name: string }) {
         setPage(event);
       } else if (event.type === 'scroll') {
         setScroll(event);
+      } else if (event.type === 'copied') {
+        if (event.text === '') setClip('loginView.copyEmpty');
+        else
+          navigator.clipboard.writeText(event.text).then(
+            () => setClip('loginView.copyDone'),
+            () => setClip('loginView.copyFailed'),
+          );
       } else if (event.type === 'busy') {
         end({ kind: 'busy', by: event.by });
       } else {
@@ -158,10 +169,17 @@ export function LoginViewPage({ name }: { name: string }) {
       send({ type: 'wheel', ...at(event), deltaX: event.deltaX, deltaY: event.deltaY, modifiers: modifiers(event) });
     };
     canvas?.addEventListener('wheel', onWheel, { passive: false });
+    // Ctrl+V or Cmd+V goes to the site also when the focus is on the URL bar or a button of the view.
+    const onPaste = (event: ClipboardEvent): void => {
+      event.preventDefault();
+      paste(event.clipboardData?.getData('text/plain') ?? '');
+    };
+    document.addEventListener('paste', onPaste);
     return () => {
       // A person who leaves the page closes the view. The core then saves nothing.
       ended = true;
       canvas?.removeEventListener('wheel', onWheel);
+      document.removeEventListener('paste', onPaste);
       ws.close();
       socket.current = null;
     };
@@ -170,6 +188,28 @@ export function LoginViewPage({ name }: { name: string }) {
   const send = (event: LoginViewInput): void => {
     const ws = socket.current;
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event));
+  };
+
+  /** Sends the text to the focused field of the site. The keys then go to the page again. */
+  const paste = (text: string): void => {
+    if (text !== '') send({ type: 'text', text });
+    keys.current?.focus();
+  };
+
+  /** Asks the core for the selected text of the page. The `copied` answer goes to the clipboard. */
+  const copy = (): void => {
+    setClip(null);
+    send({ type: 'copy' });
+    keys.current?.focus();
+  };
+
+  /** The Paste button. If the browser refuses the read of the clipboard, the person uses the keys. */
+  const pasteButton = (): void => {
+    setClip(null);
+    navigator.clipboard.readText().then(paste, () => {
+      setClip('loginView.pasteRefused');
+      keys.current?.focus();
+    });
   };
 
   /** The point of a mouse event in the pixels of the viewport. */
@@ -197,6 +237,11 @@ export function LoginViewPage({ name }: { name: string }) {
     // Ctrl+V or Cmd+V: the paste handler sends the text of the clipboard.
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') return;
     event.preventDefault();
+    // Ctrl+C or Cmd+C copies the selected text of the page, not the text of the textarea.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'c') {
+      copy();
+      return;
+    }
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
     const text = event.key === 'Enter' ? '\r' : plain && event.key.length === 1 ? event.key : '';
     send({ type: 'key', key: event.key, code: event.code, keyCode: event.keyCode, text, modifiers: modifiers(event) });
@@ -253,7 +298,20 @@ export function LoginViewPage({ name }: { name: string }) {
             value={page?.url ?? ''}
             className="h-8 min-w-0 flex-1 rounded-md border bg-muted px-2 font-mono text-sm text-muted-foreground"
           />
+          <Button type="button" variant="outline" size="sm" onClick={copy}>
+            <CopyIcon />
+            {t('loginView.copy')}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={pasteButton}>
+            <ClipboardPasteIcon />
+            {t('loginView.paste')}
+          </Button>
         </div>
+      )}
+      {phase.kind === 'open' && clip !== null && (
+        <p className="mb-2 text-sm text-muted-foreground" role="status" data-login-view-clip>
+          {t(clip)}
+        </p>
       )}
       <div ref={stage} className="relative mb-4 w-full max-w-[1280px]">
         <div className="relative w-fit max-w-full">
@@ -290,11 +348,6 @@ export function LoginViewPage({ name }: { name: string }) {
             composing.current = false;
             event.currentTarget.value = '';
             if (event.data !== '') send({ type: 'text', text: event.data });
-          }}
-          onPaste={(event) => {
-            event.preventDefault();
-            const text = event.clipboardData.getData('text/plain');
-            if (text !== '') send({ type: 'text', text });
           }}
         />
       </div>

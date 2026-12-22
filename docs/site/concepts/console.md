@@ -1058,7 +1058,7 @@ person with `zelkova:adapters` can open it:
 3. Click the screen, then log in to the site. Type the user name, the password and the
    one-time code, as on the site itself.
 
-Each click, each key and each paste goes to the site. Text from an input method, for
+Each click and each key goes to the site. Text from an input method, for
 example Korean, goes to the site when you complete each word. The view checks the
 login after each new page, and at most once every 5 seconds. When the check passes,
 Zelkova saves the session. Each run that waits for the login then continues. The
@@ -1077,6 +1077,17 @@ The URL bar shows the URL of the page on the screen, so you can check the site b
 you type a password. You cannot edit the URL bar. **Back** and **Forward** move the page
 in its own history. The view turns off each button when the page has no history in that
 direction. **Back** and **Forward** also open only the allowed origins.
+
+To paste text, for example from a password manager, click the field on the screen.
+Then press Ctrl+V or Cmd+V, or click **Paste**. The paste goes to the focused field of
+the site, also after a click on the URL bar or on a button of the view. If the browser
+does not let the console read the clipboard, **Paste** shows a message. Then use Ctrl+V or
+Cmd+V.
+
+To copy text from the site, select the text on the screen. Then press Ctrl+C or Cmd+C,
+or click **Copy**. The view copies the selected text of the page, or the selected part
+of a focused field. A password field gives no text, as in a normal browser. The view
+then says that the page gave no text. Zelkova writes no copied or pasted text to a log.
 
 When the page is longer or wider than the screen, the view shows a scrollbar. The
 scrollbar shows the position of the screen on the page. Drag the scrollbar, or use the

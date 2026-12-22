@@ -675,7 +675,9 @@ sequenceDiagram
 ```
 
 - The page draws each frame on a canvas with `createImageBitmap`. A change of the canvas size clears it, so the page sets the size once, at `ready`.
-- A hidden `textarea` takes the keys, because an input method composes text only in an editable element. During a composition, the page sends no key. At `compositionend` and at a paste, it sends the text.
+- A hidden `textarea` takes the keys, because an input method composes text only in an editable element. During a composition, the page sends no key. At `compositionend`, it sends the text.
+- A `paste` listener on the document sends the text of the clipboard. So Ctrl+V or Cmd+V works also when the URL bar has the focus. The **Paste** button reads the clipboard with `navigator.clipboard.readText()`. If the browser refuses, the page says to use the keys (#910).
+- Ctrl+C or Cmd+C in the textarea and the **Copy** button send `copy`. The page writes the text of the `copied` answer with `navigator.clipboard.writeText()`. An empty text shows a message: the page gave no text.
 - The page needs no change of the content security policy: it uses no `style` attribute and no `blob:` image. React sets the position of a scrollbar thumb through the CSSOM, and the policy allows that.
 - Above the canvas, Back, Forward and a read-only URL bar follow the `page` message (#885). Back and Forward send `back` and `forward`. The page sends no URL.
 - A scrollbar shows when the `scroll` message gives a page that is larger than the viewport. A drag of its thumb sends `scroll` with the new position.

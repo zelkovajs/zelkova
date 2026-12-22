@@ -1061,7 +1061,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
         }
         const parsed = loginViewInput.safeParse(event);
         // A page that closed during an input ends the view through its own state.
-        if (parsed.success) view.input(parsed.data).catch(() => {});
+        // A copy gets the `copied` answer. No log holds its text (#910).
+        if (parsed.success)
+          view
+            .input(parsed.data)
+            .then((reply) => reply !== undefined && send(reply))
+            .catch(() => {});
       });
     },
   });
