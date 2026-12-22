@@ -21,7 +21,7 @@ export interface LoginStreams {
   /** The standard error: the prompts and the errors. */
   err: (text: string) => void;
   /** The standard input: each press of Enter. */
-  in: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
+  in: NodeJS.ReadableStream;
 }
 
 export interface LoginOptions {
