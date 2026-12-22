@@ -316,6 +316,11 @@ describe('the login view WebSocket', () => {
     page.navigate();
     await expect.poll(lastPage).toEqual({ type: 'page', url: 'https://portal.example.test/login/code', back: true, forward: false });
     expect(reads).toBe(3);
+
+    // A navigation that keeps the same history stops after 40 reads in about 2 seconds.
+    page.navigate();
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(reads).toBe(43);
     client.ws.close();
     await client.closed;
   });
