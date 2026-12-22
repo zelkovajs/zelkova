@@ -3,7 +3,7 @@ import type { BrowserStatus } from '@zelkovajs/adapter-kit/contracts';
 import type { AccountId, Timestamp } from './ids.js';
 
 // The types of browser connections that the console reads, so the core contracts hold
-// them. `BrowserConnectionList` and `IssuedUploadCode` are the bodies of
+// them. `BrowserConnectionList` and `IssuedSessionFileKey` are the bodies of
 // `/v1/browser-connections`.
 
 export type { BrowserStatus };
@@ -22,12 +22,6 @@ export interface BrowserConnection {
 
 export interface BrowserConnectionList {
   items: BrowserConnection[];
-}
-
-/** The body of `POST /v1/browser-connections/{name}/upload-codes`. No later reply holds the code. */
-export interface IssuedUploadCode {
-  code: string;
-  expiresAt: Timestamp;
 }
 
 /** The one-time public key of a session file (#887): X25519, SPKI DER as base64url. */

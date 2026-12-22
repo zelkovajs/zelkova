@@ -7,7 +7,7 @@ sources:
   - packages/adapter-browser/src/login.ts  # the command zelkova-browser login
   - packages/adapter-browser/src/install-chromium.ts  # the install commands of the Chromium build
   - packages/adapter-browser/test/adapter.test.ts  # the conformance suite, the allowed origins, the session, the downloads and the errors of a call
-  - packages/adapter-browser/test/login.test.ts  # a scripted login, and a session that fails the check
+  - packages/adapter-browser/test/login.test.ts  # the arguments, a scripted login to a session file, and --cdp-url
   - packages/adapter-browser/test/worker-idle.test.ts  # the idle close and the maximum age of the worker connection (#806, #807)
   - packages/adapter-browser/test/worker-reconnect.test.ts  # the one reconnect at newContext (#807)
   - packages/adapter-browser/test/worker-unanswered.test.ts  # the limit on the wait for newContext (#870)
@@ -141,39 +141,28 @@ After the cancel, Chromium closes its connection to the filter proxy. The proxy 
 
 ### The command line login
 
-The command `zelkova-browser login` runs on the computer of the person. It uses the one-time upload code, not a session cookie.
+The command `zelkova-browser login` runs on the computer of the person. It sends no request to the instance (#887). The console command line gives it the login address, the origins and a one-time public key. #912 removed the upload code mode and `--identity-proxy`, so the command needs each session file flag.
 
 ```mermaid
 sequenceDiagram
     participant U as Person
+    participant P as Console
     participant C as Command
     participant B as Local Chromium
-    participant I as Instance
-    U->>C: the upload code, with hidden input
-    opt --identity-proxy
-        C->>B: open the instance URL in a separate context
-        U->>B: sign in to the identity proxy
-        U->>C: press Enter
-    end
-    C->>I: read the connection with the code
-    I-->>C: the login address and the allowed origins
+    U->>P: Log in on your computer
+    P-->>U: the command line with a one-time public key
+    U->>C: run the command line
+    C->>C: check the key, the origins and the path
     C->>B: open a headed window at the login address
     U->>B: log in, with 2FA if the site asks
     U->>C: press Enter
     C->>B: read the session
-    C->>I: send the session of the allowed origins
-    alt 503
-        I-->>C: no free context or no worker
-        U->>C: press Enter to send again
-    else other reply
-        I-->>C: the new status, or the error
-        C->>B: close the window
-    end
+    C->>C: keep the allowed origins, encrypt, write the file with 0600
+    C->>B: close the window
+    U->>P: upload the file
 ```
 
-With `--session-file` (#887), the command reads no code and sends no request. The console command line gives it the login address, the origins and a one-time public key. The command encrypts the session of the allowed origins to that key, and writes the file with the mode `0600`. It refuses a path that exists. The person then uploads the file in the console. Without `--session-file`, the command keeps no copy of the session in a file. It prints only its own messages and the messages of the [instance](../../../terms/instance/README.md), so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
-
-An identity proxy, for example Google Cloud IAP, can protect the instance. With `--identity-proxy` (#813), the command first opens the instance URL in a separate browser context, and the person signs in to the proxy there. Each request to the instance then carries the cookies of that context for the request URL. The separate context keeps the proxy cookies out of the session of the site. The command follows no redirect, so the code and the proxy cookies go only to the instance URL.
+The command refuses a path that exists. It keeps no plain copy of the session in a file, and no output holds a cookie. It keeps `--url`, because its output names the console where the person uploads the file. It refuses plain HTTP to a different computer.
 
 The flags of the person choose the login browser (#805). `--channel` or `--executable-path` chooses an installed browser, for example Google Chrome, and each `--browser-arg` adds one launch argument. `--no-device-bound-sessions` turns off the Chrome features of device-bound session credentials (DBSC) in the constant `DEVICE_BOUND_SESSION_FEATURES`. A bound session needs a key on the login computer, so the session copy on the worker expires. No value from the instance chooses the browser or an argument. Chromium uses only the last `--disable-features` switch and the last `--enable-features` switch. So `launchOptions` merges the lists of each name with the list of `playwright-core` into one switch. The login view of the console does not use these options, because it runs in the browser of the worker.
 
@@ -181,7 +170,7 @@ With `--cdp-url`, the command starts no browser (#896). It connects to a Chrome 
 
 The login browser can open any page, so `launchOptions` sets `chromiumSandbox: true` for each browser (#830). Without it, `playwright-core` adds `--no-sandbox`. The command refuses a `--browser-arg` that holds the text `sandbox` or `single-process`. If the launch error holds the sandbox text of `playwright-core` or of Chromium, the command gives a sandbox error. It does not try again without the sandbox. On Ubuntu 23.10 and later, AppArmor blocks the sandbox of the Chromium of `playwright-core`. Google Chrome with `--channel chrome` has its own AppArmor profile and works.
 
-An API reply of 401 means that the code is not valid, because the API takes no other credential. A redirect, 401 or 403 with no API error comes from a server in front of the instance, and its error names `--identity-proxy`. With the flag, the error asks for a new sign-in to the proxy. For a 401 reply, the command prints its own message, and the message asks for a new code one time (#709). If Chromium does not start, the command and `startTestWorker` give the same install commands. Each command names the exact version of `playwright-core`, one for npm and one for pnpm.
+If Chromium does not start, the command and `startTestWorker` give the same install commands. Each command names the exact version of `playwright-core`, one for npm and one for pnpm.
 
 ## Conclusion
 

@@ -1,8 +1,6 @@
 export {
   BROWSER_MODULE,
   CONNECTION_NAME_PATTERN,
-  UPLOAD_CODE_PREFIX,
-  UPLOAD_CODE_TTL_MS,
   SESSION_FILE_TTL_MS,
   browserContribution,
   browserOriginWarnings,

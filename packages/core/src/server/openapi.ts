@@ -700,11 +700,6 @@ const SCHEMAS: Json = {
     },
   },
   BrowserConnectionList: list('BrowserConnection'),
-  UploadCode: {
-    type: 'object',
-    required: ['code', 'expiresAt'],
-    properties: { code: { type: 'string', description: 'The code. No later reply holds it.' }, expiresAt: timestamp },
-  },
   SessionFileKey: {
     type: 'object',
     required: ['publicKey', 'expiresAt'],

@@ -101,6 +101,20 @@ so the person can sign in on one computer and upload on a different one. That mo
 a file can take more than 10 minutes. The key of a session file lives 30 minutes. A
 copy of the file that stays on a disk is useless after that time.
 
+## Later: the session file replaces the upload code (#912)
+
+The session file mode covers each case of the upload code mode. It also works when the
+command cannot reach the instance, for example behind GCP IAP. The upload code mode
+saved only the upload of the file. It also sent a full session with only the upload
+code as its protection. The command encrypts a session file, and the file is useless after one upload
+or after its expiry.
+
+So #912 removed the upload code mode: the route `POST .../upload-codes`, the
+`Zelkova-Upload-Code` header, the prompt for the code and `--identity-proxy`. The
+command keeps `--url`, because its output names the console where the person uploads
+the file. The table `browser_upload_codes` stays, because it holds the single-use row of
+each session file key. `UPLOAD_CODE_TTL_MS` is gone.
+
 ## Not checked
 
 - A real site and a real identity proxy. The tests use a fake driver of the instance

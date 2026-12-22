@@ -9,11 +9,10 @@ import type { Browser, BrowserContext, LaunchOptions } from 'playwright-core';
 
 import { INSTALL_CHROMIUM } from './install-chromium.js';
 
-// The command `zelkova-browser login`. The person logs in on their own computer, and the command
-// sends the session to the instance with a one-time upload code. With `--session-file`, the
-// command sends no request: it encrypts the session to a one-time key of the instance and
-// writes it to a file (#887). The command keeps no plain copy of the session in a file. No
-// error and no output line holds a cookie, a storage value or the code.
+// The command `zelkova-browser login`. The person logs in on their own computer. The command
+// sends no request: it encrypts the session to a one-time key of the instance and writes it
+// to a file (#887). The person uploads the file in the console. The command keeps no plain
+// copy of the session in a file. No error and no output line holds a cookie or a storage value.
 
 /** The standard streams of the command. */
 export interface LoginStreams {
@@ -21,7 +20,7 @@ export interface LoginStreams {
   out: (text: string) => void;
   /** The standard error: the prompts and the errors. */
   err: (text: string) => void;
-  /** The standard input: the upload code and each press of Enter. */
+  /** The standard input: each press of Enter. */
   in: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
 }
 
@@ -31,24 +30,13 @@ export interface LoginOptions {
    * `chromium.launch` of playwright-core. A test gives a headless browser.
    */
   launch?: (options: LaunchOptions) => Promise<Browser>;
-  fetch?: typeof fetch;
 }
 
 export const LOGIN_USAGE =
-  'Usage: zelkova-browser login <connection> --url <instance URL> [--identity-proxy]\n' +
+  'Usage: zelkova-browser login <connection> --url <instance URL> --session-file <path> --public-key <key>\n' +
+  '         --login-url <URL> --origin <origin>...\n' +
   '         [--channel <channel> | --executable-path <path>] [--browser-arg <argument>]... [--no-device-bound-sessions]\n' +
-  '         [--cdp-url <address of a browser on this computer>]\n' +
-  '       zelkova-browser login <connection> --url <instance URL> --session-file <path> --public-key <key>\n' +
-  '         --login-url <URL> --origin <origin>... [the browser flags above]\n';
-
-/** The text after an error of a used code. */
-const NEW_CODE = 'Create a new upload code on the Connections page, and run the command again.';
-
-/** The header of the upload code. */
-const CODE_HEADER = 'Zelkova-Upload-Code';
-
-/** The flag for an instance behind an identity proxy. */
-const PROXY_FLAG = '--identity-proxy';
+  '         [--cdp-url <address of a browser on this computer>]\n';
 
 /** The flag that turns off device-bound session credentials (DBSC) in the login browser (#805). */
 const DBSC_FLAG = '--no-device-bound-sessions';
@@ -62,7 +50,7 @@ const CDP_FLAG = '--cdp-url';
 /** The flags that choose the launch. The command starts no browser with `--cdp-url`, so it refuses each one with it. */
 const LAUNCH_FLAGS = ['--channel', '--executable-path', ARG_FLAG, DBSC_FLAG];
 
-/** The flags of the session file mode (#887). The console gives each one in its command line. */
+/** The flags of the session file (#887). The console gives each one in its command line, and the command needs each one. */
 const FILE_FLAGS = ['--session-file', '--public-key', '--login-url', '--origin'];
 
 /** The flags that take a value. Each flag except `--browser-arg` and `--origin` can occur once. */
@@ -147,15 +135,14 @@ class LoginError extends Error {}
 export interface LoginArgs {
   connection: string;
   url: string;
-  proxy: boolean;
   channel?: string;
   executablePath?: string;
   browserArgs: string[];
   deviceBoundSessions: boolean;
   /** The address of the debugging port of a browser that the person started (#896). */
   cdpUrl?: string;
-  /** The session file mode: the path of the new file and the values of the console. */
-  file?: { path: string; publicKey: string; loginUrl: string; origins: string[] };
+  /** The path of the new session file and the values of the console. */
+  file: { path: string; publicKey: string; loginUrl: string; origins: string[] };
 }
 
 function readArgs(args: readonly string[]): LoginArgs | undefined {
@@ -167,7 +154,7 @@ function readArgs(args: readonly string[]): LoginArgs | undefined {
     const value = rest[index + 1];
     let values = flags.get(flag);
     if (values === undefined) flags.set(flag, (values = []));
-    if (flag === PROXY_FLAG || flag === DBSC_FLAG) values.push('');
+    if (flag === DBSC_FLAG) values.push('');
     // Only a launch argument can start with "-", for example `--lang=de`.
     else if (VALUE_FLAGS.includes(flag) && value !== undefined && (flag === ARG_FLAG || !value.startsWith('-'))) {
       values.push(value);
@@ -182,23 +169,17 @@ function readArgs(args: readonly string[]): LoginArgs | undefined {
   if (url === undefined || (channel !== undefined && executablePath !== undefined)) return undefined;
   const cdpUrl = flags.get(CDP_FLAG)?.[0];
   if (cdpUrl !== undefined && LAUNCH_FLAGS.some((flag) => flags.has(flag))) return undefined;
-  // The file mode needs each of its flags. It sends no request, so it has no identity proxy.
-  const given = FILE_FLAGS.filter((flag) => flags.has(flag));
-  if (given.length > 0 && (given.length < FILE_FLAGS.length || flags.has(PROXY_FLAG))) return undefined;
-  const file =
-    given.length > 0
-      ? { path: flags.get('--session-file')![0]!, publicKey: flags.get('--public-key')![0]!, loginUrl: flags.get('--login-url')![0]!, origins: flags.get('--origin')! }
-      : undefined;
+  if (FILE_FLAGS.some((flag) => !flags.has(flag))) return undefined;
+  const file = { path: flags.get('--session-file')![0]!, publicKey: flags.get('--public-key')![0]!, loginUrl: flags.get('--login-url')![0]!, origins: flags.get('--origin')! };
   return {
     connection,
     url,
-    proxy: flags.has(PROXY_FLAG),
     ...(channel !== undefined ? { channel } : {}),
     ...(executablePath !== undefined ? { executablePath } : {}),
     browserArgs: flags.get(ARG_FLAG) ?? [],
     deviceBoundSessions: !flags.has(DBSC_FLAG),
     ...(cdpUrl !== undefined ? { cdpUrl } : {}),
-    ...(file !== undefined ? { file } : {}),
+    file,
   };
 }
 
@@ -225,8 +206,8 @@ export function launchOptions(args: LoginArgs): LaunchOptions {
 }
 
 /**
- * The base URL of the instance, with a `/` at the end. Plain `http` is only for this
- * computer, because the code and the session go over the connection.
+ * The base URL of the instance, with a `/` at the end. The command prints it with the path
+ * of the file. The person uploads the file at this URL, so plain `http` is only for this computer.
  */
 function instanceUrl(value: string): URL {
   let url: URL;
@@ -262,7 +243,7 @@ function debuggingUrl(value: string): string {
   return url.href;
 }
 
-/** Reads the lines of the input. The upload code comes with hidden input on a terminal. */
+/** Reads the lines of the input. */
 function terminal(input: LoginStreams['in']) {
   let lines: Interface | null = null;
   let iterator: AsyncIterator<string> | null = null;
@@ -275,71 +256,8 @@ function terminal(input: LoginStreams['in']) {
   };
   return {
     line,
-    /** One line that the terminal does not show, so the shell history does not keep it. */
-    hidden(): Promise<string> {
-      if (input.isTTY !== true || typeof input.setRawMode !== 'function' || lines !== null) return line();
-      const setRawMode = input.setRawMode.bind(input);
-      return new Promise((resolve, reject) => {
-        let text = '';
-        const end = (): void => {
-          input.off('data', onData);
-          setRawMode(false);
-          input.pause();
-        };
-        const onData = (chunk: Buffer | string): void => {
-          for (const char of chunk.toString()) {
-            if (char === '\r' || char === '\n') {
-              end();
-              resolve(text);
-              return;
-            }
-            if (char === '\u0003' || char === '\u0004') {
-              end();
-              reject(new LoginError('The command stopped.'));
-              return;
-            }
-            if (char === '\u007f' || char === '\b') text = text.slice(0, -1);
-            else text += char;
-          }
-        };
-        setRawMode(true);
-        input.on('data', onData);
-        input.resume();
-      });
-    },
     close: () => lines?.close(),
   };
-}
-
-interface Connection {
-  name: string;
-  status: string;
-  loginUrl: string;
-  origins: string[];
-  inUse: boolean;
-}
-
-/**
- * The message of an API error reply. The API puts no cookie and no code in a message.
- * With `used`, the server used the code, so the message asks for a new one.
- */
-async function apiError(response: Response, used = false, proxy = false): Promise<string> {
-  const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
-  // A reply with no API error comes from a server in front of the instance. A redirect, 401
-  // or 403 is a refusal of an identity proxy, so the instance did not use the code.
-  if (body?.error === undefined) {
-    const status = `The instance answered with the status ${response.status}.`;
-    const refused = response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400);
-    if (!refused) return used ? `${status} ${NEW_CODE}` : status;
-    return proxy
-      ? `${status} The identity proxy refused the request. Sign in to the proxy in the browser window before you press Enter, and run the command again.`
-      : `${status} If an identity proxy protects the instance, run the command with ${PROXY_FLAG}, and sign in to the proxy.`;
-  }
-  // The API takes only the upload code, so its 401 means that the code is not valid. The
-  // message of the server also asks for a new code, so the command uses its own text.
-  if (response.status === 401) return `The upload code is not valid. ${NEW_CODE}`;
-  const message = body.error.message ?? `The instance answered with the status ${response.status}.`;
-  return used ? `${message} ${NEW_CODE}` : message;
 }
 
 /** The text of an http or https origin, or null. */
@@ -353,12 +271,12 @@ function originText(value: string): string | null {
 }
 
 /**
- * The session file mode (#887). The command checks the values of the console and the
+ * The session file (#887). The command checks the values of the console and the
  * path first, so the person does not log in for nothing. It sends no request. It writes
  * the encrypted file with the mode 0600, and it refuses a path that exists.
  */
 async function writeSessionFile(
-  file: NonNullable<LoginArgs['file']>,
+  file: LoginArgs['file'],
   name: string,
   base: URL,
   signIn: (origins: readonly string[]) => Promise<StorageState>,
@@ -387,15 +305,11 @@ async function writeSessionFile(
 }
 
 /**
- * The command `zelkova-browser`. The subcommand `login` asks for the upload code, opens
- * Chromium at the `loginUrl` of the connection, and waits for Enter. It then sends the
- * session of the allowed origins, and prints the new status. With `--identity-proxy`, it
- * first opens the instance URL in a separate context of the same Chromium. The person
- * signs in to the proxy there, and each request to the instance carries the cookies of
- * that context for the instance URL. With `--session-file`, it asks for no code and sends
- * no request: it writes the encrypted session to the file (#887). With `--cdp-url`, it
- * connects to a browser that the person started, and it starts no browser (#896).
- * @returns the exit code: 0 for a saved session or a written file, 1 for an error, 2 for a usage error.
+ * The command `zelkova-browser`. The subcommand `login` opens Chromium at the `--login-url`
+ * and waits for Enter. It then writes the encrypted session of the allowed origins to the
+ * session file (#887). It sends no request. With `--cdp-url`, it connects to a browser that
+ * the person started, and it starts no browser (#896).
+ * @returns the exit code: 0 for a written file, 1 for an error, 2 for a usage error.
  */
 export async function main(args: readonly string[], streams: LoginStreams, options: LoginOptions = {}): Promise<number> {
   const parsed = readArgs(args);
@@ -409,7 +323,6 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     streams.err(`The command does not start the browser with the argument ${unsafe}, because the browser must use the Chromium sandbox.\n`);
     return 2;
   }
-  const request = options.fetch ?? fetch;
   const launch = options.launch ?? ((launchWith: LaunchOptions) => chromium.launch(launchWith));
   const input = terminal(streams.in);
   // `start` sets it in a closure, so the type stays wide.
@@ -471,71 +384,8 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
       }
     };
 
-    if (parsed.file !== undefined) {
-      const file = parsed.file;
-      return await writeSessionFile(file, name, base, async (origins) => readSession(await openLogin(file.loginUrl), origins), streams);
-    }
-
-    const target = new URL(`v1/browser-connections/${encodeURIComponent(name)}`, base);
-    streams.err('Paste the upload code from the Connections page, and press Enter: ');
-    const code = (await input.hidden()).trim();
-    if (streams.in.isTTY === true) streams.err('\n');
-
-    // The proxy sign-in has its own context, so the session of the site never holds the
-    // proxy cookies, and the proxy never gets the cookies of the site.
-    let proxy: BrowserContext | null = null;
-    if (parsed.proxy) {
-      proxy = await (await start()).newContext();
-      const page = await proxy.newPage();
-      await page.goto(base.href).catch(() => {
-        throw new LoginError(`The browser cannot open ${base.href}.`);
-      });
-      streams.err('Sign in to the identity proxy in the browser window. Then press Enter here: ');
-      await input.line();
-      await page.close();
-    }
-
-    const call = async (method: 'GET' | 'PUT', url: URL, body?: unknown): Promise<Response> => {
-      // Only the cookies that the browser itself sends to this URL of the instance.
-      const cookies = proxy === null ? [] : await proxy.cookies(url.href);
-      return request(url, {
-        method,
-        headers: {
-          [CODE_HEADER]: code,
-          ...(cookies.length > 0 ? { cookie: cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ') } : {}),
-          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-        },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        // A redirect can lead to a different origin, and the code and the cookies go only to the instance.
-        redirect: 'manual',
-      }).catch(() => {
-        throw new LoginError(`The command cannot reach the instance at ${base.origin}.`);
-      });
-    };
-
-    const read = await call('GET', target);
-    if (!read.ok) throw new LoginError(await apiError(read, false, parsed.proxy));
-    const connection = (await read.json()) as Connection;
-    // The server refuses such an upload, so the person does not log in for nothing.
-    if (connection.inUse === false) throw new LoginError(`The code of the application no longer declares the connection ${name}.`);
-
-    const context = await openLogin(connection.loginUrl);
-    for (;;) {
-      // An Enter before the login sends no empty session, so the code stays valid.
-      const state = await readSession(context, connection.origins);
-      const sent = await call('PUT', new URL(`${target.pathname}/session`, base), state);
-      // 503: no free browser context or no browser worker. The code stays valid.
-      if (sent.status === 503) {
-        streams.err(`${await apiError(sent, false, parsed.proxy)}\nPress Enter to send the session again: `);
-        await input.line();
-        continue;
-      }
-      // Each other answer of the PUT comes after the server used the code.
-      if (!sent.ok) throw new LoginError(await apiError(sent, true, parsed.proxy));
-      const saved = (await sent.json()) as Connection;
-      streams.out(`The status of ${name} is ${saved.status}.\n`);
-      return 0;
-    }
+    const file = parsed.file;
+    return await writeSessionFile(file, name, base, async (origins) => readSession(await openLogin(file.loginUrl), origins), streams);
   } catch (error) {
     // Only the messages of the command itself. The error of a library can quote a value.
     const message = error instanceof LoginError ? error.message : `The login failed with an unexpected ${error instanceof Error ? error.name : 'error'}.`;

@@ -132,45 +132,19 @@ describe('the routes of /v1/browser-connections', () => {
     expect(saved.json()).toMatchObject({ status: 'active', session: { updatedBy: h.bob.id } });
   });
 
-  it('an upload code works once, for one connection, for 10 minutes, and the table holds only its hash', async () => {
+  it('has no upload code route, and the session route takes no upload code (#912)', async () => {
     await setOwner(h.bob.id);
-    const create = async (name: string): Promise<string> => {
-      const response = await call('POST', `/v1/browser-connections/${name}/upload-codes`, { cookie: h.alice.cookie });
-      expect(response.statusCode, response.body).toBe(201);
-      return (response.json() as { code: string }).code;
-    };
-    const code = await create('portal');
-    expect(code).toMatch(/^zbu_[A-Za-z0-9_-]{43}$/);
-    // GET of its own connection does not use it up.
-    expect((await call('GET', '/v1/browser-connections/portal', { code })).statusCode).toBe(200);
-    const first = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('one') });
-    expect(first.statusCode, first.body).toBe(200);
-    expect(first.json()).toMatchObject({ status: 'active', session: { updatedBy: h.alice.id } });
-    expect((await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('two') })).statusCode).toBe(401);
-
-    const other = await create('portal');
-    expect((await call('PUT', '/v1/browser-connections/crm-web/session', { code: other, body: sessionWith('two') })).statusCode).toBe(401);
-
-    const old = await create('portal');
-    clock.shift(10 * 60_000 + 1);
-    expect((await call('PUT', '/v1/browser-connections/portal/session', { code: old, body: sessionWith('two') })).statusCode).toBe(401);
-
-    // A bad code gets 401 before the server reads the body, so a bad body changes nothing.
-    const early = await call('PUT', '/v1/browser-connections/portal/session', { code: `zbu_${'A'.repeat(43)}`, body: { cookies: 'x', origins: [] } });
-    expect(early.statusCode, early.body).toBe(401);
-
-    // A code with another credential is refused.
-    const mixed = await server.fastify.inject({
-      method: 'GET',
-      url: '/v1/browser-connections/portal',
-      headers: { 'zelkova-upload-code': await create('portal'), authorization: 'Bearer abc' },
-    });
-    expect(mixed.statusCode).toBe(401);
-
-    const { rows } = await h.pg.query<Record<string, unknown>>('select * from browser_upload_codes');
-    expect(rows.length).toBe(4);
-    expect(JSON.stringify(rows)).not.toContain(code.slice(4));
-    expect(rows.every((row) => (row['code_hash'] as Uint8Array).length === 32)).toBe(true);
+    const created = await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie });
+    expect(created.statusCode, created.body).toBe(404);
+    // A text in the old form of a code is no credential, so each route answers 401.
+    const code = `zbu_${'A'.repeat(43)}`;
+    expect((await call('GET', '/v1/browser-connections/portal', { code })).statusCode).toBe(401);
+    const put = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('y') });
+    expect(put.statusCode, put.body).toBe(401);
+    expect((await browser.sessions.read('portal')).state).toBeNull();
+    // A session file key is no credential either.
+    const { publicKey } = (await call('POST', '/v1/browser-connections/portal/session-file-keys', { cookie: h.bob.cookie })).json() as { publicKey: string };
+    expect((await call('PUT', '/v1/browser-connections/portal/session', { code: publicKey, body: sessionWith('y') })).statusCode).toBe(401);
   });
 
   it('deletes the session at a change of the owner to a different value, and only then (#817)', async () => {
@@ -203,23 +177,14 @@ describe('the routes of /v1/browser-connections', () => {
     expect(entries).toContain(false);
   });
 
-  it('a code of a creator that lost the right gets 401', async () => {
+  it('an upload runs the session check under a check lease, and the admin entry names the person', async () => {
     await setOwner(h.bob.id);
-    const response = await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie });
-    const { code } = response.json() as { code: string };
-    await setOwner(null);
-    expect((await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') })).statusCode).toBe(401);
-  });
-
-  it('an upload with a code runs the session check under a check lease, and the admin entry names the creator of the code', async () => {
-    await setOwner(h.bob.id);
-    const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
     const leases: unknown[] = [];
     check = async (state) => {
       leases.push(...(await h.pg.query('select purpose, account_id from browser_leases')).rows);
       return state;
     };
-    const saved = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('good') });
+    const saved = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('good') });
     expect(saved.statusCode, saved.body).toBe(200);
     expect(saved.json()).toMatchObject({ status: 'active', session: { updatedBy: h.bob.id } });
     expect(leases).toEqual([{ purpose: 'check', account_id: h.bob.id }]);
@@ -230,30 +195,22 @@ describe('the routes of /v1/browser-connections', () => {
     expect(entry).toMatchObject({ kind: 'admin', accountId: h.bob.id, meta: { target: 'portal', via: 'cli' } });
   });
 
-  it('a session that fails the check is invalid_input, the stored session and the status stay, and the code is used', async () => {
+  it('a session that fails the check is invalid_input, and the stored session and the status stay', async () => {
     await setOwner(h.bob.id);
     await browser.connections.upload(session(h.bob.id), 'portal', sessionWith('stored'));
     const before = await browser.sessions.read('portal');
-    const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
     check = async () => null;
-    const refused = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('bad') });
+    const refused = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('bad') });
     expect(refused.statusCode, refused.body).toBe(400);
     expect(refused.json()).toMatchObject({ error: { code: 'invalid_input', details: { reason: 'session_check_failed' } } });
     expect(await browser.sessions.read('portal')).toEqual(before);
     expect((await call('GET', '/v1/browser-connections/portal', { cookie: h.bob.cookie })).json()).toMatchObject({ status: 'active' });
-    // A session caller gets the same check.
-    const direct = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('bad') });
-    expect(direct.statusCode).toBe(400);
-    check = async (state) => state;
-    expect((await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('good') })).statusCode).toBe(401);
-    expect(await browser.sessions.read('portal')).toEqual(before);
   });
 
-  it('an upload with no worker or no free context is 503, and the code stays valid', async () => {
+  it('an upload with no worker or no free context is 503, and a later upload works', async () => {
     await setOwner(h.bob.id);
-    const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
     check = () => Promise.reject(new ZelkovaError('source_unavailable', 'The worker is down.', { reason: 'connection_failed' }));
-    const down = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    const down = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
     expect(down.statusCode, down.body).toBe(503);
     expect(down.json()).toMatchObject({ error: { code: 'source_unavailable', details: { reason: 'connection_failed' } } });
 
@@ -261,7 +218,7 @@ describe('the routes of /v1/browser-connections', () => {
     await startBrowser({ queueTimeout: '30s', leaseTtl: '60s' });
     check = async (state) => state;
     const held = await browser.acquire('portal', 'operation', new AbortController().signal);
-    const busy = call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    const busy = call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
     await new Promise((resolve) => setTimeout(resolve, 300));
     clock.shift(30_001);
     const limited = await busy;
@@ -269,14 +226,13 @@ describe('the routes of /v1/browser-connections', () => {
     expect(limited.json()).toMatchObject({ error: { code: 'source_unavailable', details: { reason: 'context_limit' } } });
     await held.release();
 
-    const saved = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    const saved = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
     expect(saved.statusCode, saved.body).toBe(200);
     expect(saved.json()).toMatchObject({ status: 'active' });
   });
 
-  it('an upload while a login view holds the last context is 503 at once, and the code stays valid (#632)', async () => {
+  it('an upload while a login view holds the last context is 503 at once, and a later upload works (#632)', async () => {
     await setOwner(h.bob.id);
-    const { code } = (await call('POST', '/v1/browser-connections/portal/upload-codes', { cookie: h.bob.cookie })).json() as { code: string };
     let checks = 0;
     check = async (state) => {
       checks += 1;
@@ -284,14 +240,14 @@ describe('the routes of /v1/browser-connections', () => {
     };
     const view = await browser.acquire('portal', 'login-view', new AbortController().signal, { accountId: h.alice.id });
     // The clock does not move, so a wait of any length would not end. The reply comes at once.
-    const refused = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    const refused = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
     expect(refused.statusCode, refused.body).toBe(503);
     expect(refused.json()).toMatchObject({ error: { code: 'source_unavailable', details: { reason: 'context_limit', connection: 'portal' } } });
     expect(checks).toBe(0);
     expect((await h.pg.query('select purpose from browser_leases')).rows).toEqual([{ purpose: 'login-view' }]);
     await view.release();
 
-    const saved = await call('PUT', '/v1/browser-connections/portal/session', { code, body: sessionWith('x') });
+    const saved = await call('PUT', '/v1/browser-connections/portal/session', { cookie: h.bob.cookie, body: sessionWith('x') });
     expect(saved.statusCode, saved.body).toBe(200);
     expect(saved.json()).toMatchObject({ status: 'active' });
     expect(checks).toBe(1);
@@ -440,12 +396,6 @@ describe('the session file (#887)', () => {
     check = async (state) => state;
     expect((await upload(h.alice.cookie, file)).statusCode).toBe(200);
     expect(await keys()).toEqual([]);
-  });
-
-  it('a session file key does not work as an upload code of the command', async () => {
-    const publicKey = await newKey(h.alice.cookie);
-    expect((await call('GET', '/v1/browser-connections/portal', { code: publicKey })).statusCode).toBe(401);
-    expect((await call('GET', '/v1/browser-connections/portal', { code: `zbu_${publicKey}` })).statusCode).toBe(401);
   });
 });
 

@@ -163,46 +163,32 @@ through the API:
 | `PATCH /v1/browser-connections/<name>` | Sets the owner and the check setting. It needs `zelkova:adapters` in a session. The code declares the origins, so a body with `origins` gets `400 invalid_input`. |
 | `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The session check of the adapter runs first. The status becomes `active`. |
 | `DELETE /v1/browser-connections/<name>/session` | Logs the connection out. The status becomes `needs-login`. |
-| `POST /v1/browser-connections/<name>/upload-codes` | Creates a one-time upload code for the command line. |
 | `POST /v1/browser-connections/<name>/session-file-keys` | Creates a one-time public key for a session file. |
 | `PUT /v1/browser-connections/<name>/session-file` | Saves a new session from an encrypted session file. The session check of the adapter runs first. |
 | `GET /v1/browser-connections/<name>/login-view` | Opens the WebSocket of the login view in the console. It needs a session and the `Origin` of the console. [Log in in the console](./console.md#log-in-in-the-console) states the view. |
 
-Each request that changes a connection needs a session. `PUT .../session` also takes
-an upload code. A person who is not the owner and has no `zelkova:adapters` gets `403`. An unknown connection gets `404`. No
+Each request that changes a connection needs a session. A person who is not the owner and has no `zelkova:adapters` gets `403`. An unknown connection gets `404`. No
 reply holds the session.
 
-### The upload code
-
-A person logs in to the site on their own computer, so the command line sends the
-session to the instance. An upload code lets the command line do this without a
-session:
-
-- The reply of `POST .../upload-codes` shows the code once. The instance keeps only
-  its hash.
-- The code works for one `PUT .../session` of one connection, for 10 minutes.
-- The command sends it in the header `Zelkova-Upload-Code`, with no other credential.
-- A `GET` of the same connection also takes the code, and it does not use the code up.
-- A used, expired or wrong code gets `401`. A code also stops when the person who made
-  it loses the owner role or `zelkova:adapters`.
+### The session check of an upload
 
 The instance checks each new session before it saves it. It runs the session check
 of the adapter on the browser worker:
 
 - If the check fails, the reply is `400 invalid_input`. The stored session and the
-  status do not change. The instance does not take the code again.
+  status do not change.
 - If no browser context is free, or the worker is down, the reply is
-  `503 source_unavailable`. The code stays valid, so the command can send again.
+  `503 source_unavailable`. Send the session again later.
 - If a person has the login view of the connection open and no other context is
   free, the reply is `503 source_unavailable` at once. Send the session again after
   the login view ends.
-- After a good save, the `browser.session-saved` admin entry names the person who
-  made the code.
+- After a good save, the `browser.session-saved` admin entry names the person.
 
 ### The session file
 
-The command line can also write the session to an encrypted file. The person then
-uploads the file in the console, with a session:
+A person can log in to the site on their own computer. The command line then writes
+the session to an encrypted file. The person uploads the file in the console, with a
+session:
 
 - `POST .../session-file-keys` makes an X25519 key pair. The instance keeps the private
   key encrypted. The reply holds the public key.
@@ -214,7 +200,7 @@ uploads the file in the console, with a session:
   then stays valid.
 - The `browser.session-saved` admin entry has `via: 'session-file'`.
 
-[Automate a website](../guides/browser-adapter.md#log-in-with-the-command-line)
+[Automate a website](../guides/browser-adapter.md#log-in-on-your-computer)
 states the command.
 
 ### A session that expires during a run
@@ -283,7 +269,7 @@ each linked chat service. The Slack adapter sends it as a direct message:
   connection with no owner get no notice either.
 - A connection that never had a session gets no notice.
 - The notice holds no session data. A reply to the notice in the chat does not end
-  the wait. The person logs in through the login view or the command line.
+  the wait. The person logs in through the login view or a session file.
 - If a run started in a chat thread, the thread also gets the question with the link.
   A text in that thread gets a reply that points to the link.
 

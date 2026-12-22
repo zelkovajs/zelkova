@@ -1019,32 +1019,21 @@ also holds the last check and the check setting. The status is **Needs login**,
 **Active** or **Expired**. Click the name of a connection to open its page. The page of
 an expired connection also shows the time of the expiry.
 
-### Log in with the command line
+The page of a connection shows two ways to log in: **Log in here** and **Log in on
+your computer**. The owner and a person with `zelkova:adapters` can use both.
 
-The owner and a person with `zelkova:adapters` can log a connection in again:
-
-1. Open the page of the connection.
-2. Click **Log in with the command line**.
-3. Copy the command and the upload code from the dialog.
-4. Run the command on your computer, and type the code when the command asks.
-
-The dialog shows the code only once. The console does not keep it after the dialog
-closes. The code works for one upload in the next 10 minutes.
-
-### Log in with a session file
-
-If the command cannot reach the instance, for example behind an identity proxy, use a
-session file:
+### Log in on your computer
 
 1. Open the page of the connection.
-2. Click **Log in with a session file**.
+2. Click **Log in on your computer**.
 3. Copy the command from the dialog, and run it on your computer. Log in to the site in
    the browser that it opens.
 4. Choose the file that the command wrote in **Upload a session file**.
 5. Delete the file from your computer.
 
 The command encrypts the file to a one-time key of the instance. The file works for one upload to this
-connection in the next 30 minutes. The console reads the file only in memory.
+connection in the next 30 minutes. The console reads the file only in memory. The
+command sends no request to the instance, so it also works behind an identity proxy.
 
 ### Log in in the console
 
@@ -1053,7 +1042,7 @@ on the browser worker, so you do not need a browser on your computer. The owner 
 person with `zelkova:adapters` can open it:
 
 1. Open the page of the connection.
-2. Click **Log in in the console**. The **Log in** link of the Inbox and of a run page
+2. Click **Log in here**. The **Log in** link of the Inbox and of a run page
    opens the same view.
 3. Click the screen, then log in to the site. Type the user name, the password and the
    one-time code, as on the site itself.
@@ -1136,7 +1125,8 @@ The Adapters page links each browser adapter to the page of its connection.
 
 The page reads `GET /v1/browser-connections` and `GET /v1/browser-connections/<name>`.
 It sends `PATCH /v1/browser-connections/<name>`,
-`POST /v1/browser-connections/<name>/upload-codes` and
+`POST /v1/browser-connections/<name>/session-file-keys`,
+`PUT /v1/browser-connections/<name>/session-file` and
 `DELETE /v1/browser-connections/<name>/session`. The login view opens
 `GET /v1/browser-connections/<name>/login-view`.
 

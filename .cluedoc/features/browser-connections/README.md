@@ -5,7 +5,7 @@ sources:
   - packages/adapter-kit/src/browser.ts  # the port, the driver contract and the session filter
   - packages/core/src/contracts/browser.ts  # the wire types of /v1/browser-connections
   - packages/core/src/access/current.ts  # the caller of the current operation
-  - packages/core/src/server/api.ts  # the routes of /v1/browser-connections and the upload code header
+  - packages/core/src/server/api.ts  # the routes of /v1/browser-connections
   - packages/core/src/application.ts  # the checks at step 2, the bind at step 6 and the start at step 7
   - packages/adapter-kit/src/session-file.ts  # the encryption of a session file
   - docs/decisions/0008-browser-worker-and-login-view.md
@@ -18,11 +18,10 @@ sources:
 flowchart LR
     code["Application module: browser adapters"]
     person["Owner or administrator"]
-    cli["Command line: upload code"]
+    cli["Command line: session file"]
     subgraph module["Browser module"]
         sync["Start: sync the rows"]
         api["Connection records: list, read, change, log out"]
-        codes["Upload codes: hash only, 10 minutes, one use"]
         files["Session file keys: X25519, 30 minutes, one use"]
         check["Upload check: lease, then session check"]
         port["Port: lease, read, write, mark"]
@@ -37,8 +36,8 @@ flowchart LR
 
     code --> sync --> rows
     person -->|"/v1/browser-connections"| api --> rows
-    person --> codes --> codeRows
-    cli -->|"code in its own header"| check --> api
+    person --> files --> codeRows
+    cli -->|"encrypted file, uploaded by the person"| files --> check --> api
     check -->|"driver of the adapter"| adapter
     adapter --> port
     port -->|"permission check"| access
@@ -56,7 +55,7 @@ The browser module keeps the record and the session of each [browser connection]
 
 A website with no API needs a browser and a login session. The session is a credential that changes: a site can refresh its cookie on each page. So the [secret store](../../terms/adapter/secret-store/README.md), which only reads, cannot hold it. The browser module writes the session itself, in the system store, encrypted with a [data key](../../terms/data-key/README.md).
 
-Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all [instances](../../terms/instance/README.md). A person gives a new session through the web API, the command line with a one-time upload code, or the login view. When a session expires during a [run](../../terms/run/README.md), the module gives the runtime the rule of a [re-login wait](../../terms/wait/README.md), and a saved session ends that wait. With the scheduler, the module also runs the session check on a schedule. This paper describes the part of milestone 7 that exists now. The [browser adapter](browser-adapter/README.md) package uses the port.
+Many sites end the other sessions of one account. So the module lets only a set number of browser contexts live for one connection, across all [instances](../../terms/instance/README.md). A person gives a new session through the web API, an encrypted session file of the command line, or the login view. #912 removed the upload code of the command line. When a session expires during a [run](../../terms/run/README.md), the module gives the runtime the rule of a [re-login wait](../../terms/wait/README.md), and a saved session ends that wait. With the scheduler, the module also runs the session check on a schedule. This paper describes the part of milestone 7 that exists now. The [browser adapter](browser-adapter/README.md) package uses the port.
 
 Each adapter gets a port that accepts only the name of its own connection (#824). A call with a different name fails with `internal`, and it reads and writes nothing.
 
@@ -68,7 +67,7 @@ Each adapter gets a port that accepts only the name of its own connection (#824)
 - [System store](../system-store/README.md) — the data keys that encrypt the session, the advisory locks and the retention job.
 - [Tools and data contexts](../tools-and-data-contexts/README.md) — a browser adapter is a [database adapter](../../terms/adapter/database-adapter/README.md) of a [data context](../../terms/data-context/README.md).
 - [Adapter kit](../adapter-kit/README.md) — the shared contracts: the port, the driver and the filter of a session.
-- [Web server](../web-server/README.md) — the routes, and the header of the upload code.
+- [Web server](../web-server/README.md) — the routes.
 - [Logger](../logger/README.md) — the admin entries of each change.
 - [Application](../application/README.md) — the checks at startup and the order of the modules.
 - [Workflow runs](../workflow-runs/README.md) — the re-login wait: the runtime opens it, and a saved session ends it.
@@ -142,13 +141,9 @@ sequenceDiagram
 
 A lease waits up to the queue timeout. While a login view of the connection is open, it waits up to the login view timeout instead. If a login view is open and no context is free, the check lease of an upload fails at once. The holder renews its lease every third of the lease life. A lease of an instance that stopped ends at its expiry time. Only one login view lease can exist for one connection.
 
-### The upload code
-
-The owner or an administrator creates an upload code in a session. The reply shows the code once, and the store keeps only its hash. The code works for one save, for one connection, for 10 minutes. The command line sends it in its own header, with no other credential. A read of its own connection does not use it up.
-
 ### The session file
 
-The command line can also write the session to an encrypted file (#887). The owner or an administrator then uploads the file in the console, in a session. [Decision 0012](../../../docs/decisions/0012-session-file.md) states the design.
+The command line writes the session to an encrypted file (#887). The owner or an administrator then uploads the file in the console, in a session. [Decision 0012](../../../docs/decisions/0012-session-file.md) states the design.
 
 ```mermaid
 sequenceDiagram
@@ -167,26 +162,26 @@ sequenceDiagram
     I->>I: delete the private key
 ```
 
-- The code row of a file has the SHA-256 of its public key as `code_hash`. The private key lives in `browser_upload_keys`, bound to that row.
+- The code row of a file has the SHA-256 of its public key as `code_hash`. The private key lives in `browser_upload_keys`, bound to that row. The table `browser_upload_codes` keeps its name from the upload code mode that #912 removed.
 - The key works for one upload of one connection, for `SESSION_FILE_TTL_MS`: 30 minutes. A wrong connection does not use the key. A changed file uses it.
 - After the upload, the module deletes the private key. With no lease or no worker, the key and the code stay valid. The retention job deletes a key at its next run after the expiry.
 - The encryption is X25519, HKDF-SHA256 and AES-256-GCM of `node:crypto`. The associated data holds the connection name.
 
 ### The check of an upload
 
-The module saves an uploaded session only after the session check of the adapter passes on the browser worker. Each upload goes through the check, with a code or in a session.
+The module saves an uploaded session only after the session check of the adapter passes on the browser worker. Each upload goes through the check: a session file, or a `storageState` in a session.
 
 ```mermaid
 flowchart TD
-    up["An upload arrives"] --> used["Mark the code used"]
+    up["An upload arrives"] --> used["Session file: mark the key used"]
     used --> lease["Take a check lease for the person"]
-    lease -->|"no free context, an open login view or no worker"| back["Make the code valid again: 503"]
+    lease -->|"no free context, an open login view or no worker"| back["Make the key valid again: 503"]
     lease --> run["Session check on the worker"]
     run -->|"fails"| bad["Save nothing: 400 invalid_input"]
     run -->|"passes"| save["Save the filtered state, answer the re-login waits"]
 ```
 
-A failed check keeps the stored session and the status. The code stays used, so the person creates a new code. If the module gets no lease or no worker, the code becomes valid again, and the command sends the session again. An open login view that holds the last free context gives the 503 at once, so the command does not wait for the view. A connection that the code no longer declares has no session check, so its upload is invalid.
+A failed check keeps the stored session and the status. The key of a session file stays used, so the person logs in again with a new command line. If the module gets no lease or no worker, the key becomes valid again, and the person uploads the file again. An open login view that holds the last free context gives the 503 at once, so the upload does not wait for the view. A connection that the code no longer declares has no session check, so its upload is invalid.
 
 ### The re-login wait
 
