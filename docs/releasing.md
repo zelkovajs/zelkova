@@ -441,6 +441,36 @@ that holds #886:
 - Before an upgrade from an earlier version, stop each old instance. Then run
   `zelkova migrate`, and start the new instances.
 
+### The removal of the upload code mode (#912)
+
+The session file mode (#887) replaces the upload code mode of `zelkova-browser login`.
+Before 1.0, a minor version holds this change. Put these items under "Breaking
+changes" in the notes of the release that holds #912:
+
+- `POST /v1/browser-connections/{name}/upload-codes` is gone, and it answers `404`.
+  A client creates a session file key with
+  `POST /v1/browser-connections/{name}/session-file-keys` in its place.
+- `GET /v1/browser-connections/{name}` and `PUT /v1/browser-connections/{name}/session`
+  take no `Zelkova-Upload-Code` header. A request with only that header gets `401`.
+  `PUT .../session` needs a session of the owner or of a person with
+  `zelkova:adapters`.
+- `IssuedUploadCode` of `@zelkovajs/core/contracts` is gone.
+- `zelkova-browser login` needs `--session-file`, `--public-key`, `--login-url` and
+  `--origin`. Without them, it prints the usage and exits with `2`. It asks for no
+  upload code. The flag `--identity-proxy` is gone.
+- The console has no upload code dialog and no button **Log in with the command
+  line**. The page of a connection shows **Log in here** and **Log in on your
+  computer**.
+
+The table `browser_upload_codes` stays. The session file keys use it for their
+single-use row. A later release can rename it.
+
+Put the limit of a rolling restart in the notes too:
+
+- The console of an older instance still shows the upload code dialog. A new instance
+  answers its request with `404`. Use **Log in with a session file** on an older
+  instance until each instance runs the new version.
+
 ## A later release
 
 Before the tag push, add a trusted publisher to each package that a maintainer

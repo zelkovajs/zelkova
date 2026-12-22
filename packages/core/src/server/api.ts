@@ -26,7 +26,6 @@ import type {
   InvitedAccount,
   IssuedServiceCredential,
   IssuedSessionFileKey,
-  IssuedUploadCode,
   LoginViewMessage,
   ServiceCredentialList,
   LinkChallenge,
@@ -69,7 +68,7 @@ import type {
 } from '../contracts/index.js';
 import { descriptionOf, grantsOf } from '../access/index.js';
 import { loginViewport } from '../browser/index.js';
-import type { LoginView, UploadCode } from '../browser/index.js';
+import type { LoginView } from '../browser/index.js';
 import { ADAPTER_CREDENTIAL_PREFIX, ROLES_PERMISSION } from '../identity/index.js';
 import { MODELS_PERMISSION, usageMonth } from '../llm/index.js';
 
@@ -148,10 +147,6 @@ export const OUTBOX_ROUTE_URLS: ReadonlySet<string> = new Set(['/v1/adapter/outb
 export const LOGIN_VIEW_ROUTE = '/browser-connections/:name/login-view';
 /** The most bytes that wait to go to one login view. Above it, the view skips frames. */
 const LOGIN_VIEW_BUFFER_BYTES = 1024 * 1024;
-/** The header of the one-time upload code of a browser connection. */
-export const UPLOAD_CODE_HEADER = 'zelkova-upload-code';
-/** The routes, with the `/v1` prefix, that take an upload code in place of a credential. */
-const UPLOAD_CODE_ROUTES: ReadonlySet<string> = new Set(['GET /v1/browser-connections/:name', 'PUT /v1/browser-connections/:name/session']);
 export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 
 export interface ApiOptions {
@@ -241,7 +236,6 @@ export interface ApiResponses {
   'PATCH /browser-connections/:name': BrowserConnection;
   'PUT /browser-connections/:name/session': BrowserConnection;
   'DELETE /browser-connections/:name/session': null;
-  'POST /browser-connections/:name/upload-codes': IssuedUploadCode;
   'POST /browser-connections/:name/session-file-keys': IssuedSessionFileKey;
   'PUT /browser-connections/:name/session-file': BrowserConnection;
   'POST /threads/:thread/messages': Reply;
@@ -291,8 +285,6 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   const unlinked = new WeakMap<FastifyRequest, { adapterId: AdapterRegistrationId; platformUserId: string }>();
   /** The chat service adapter of an outbox request, by request. */
   const outboxAdapters = new WeakMap<FastifyRequest, AdapterRegistrationId>();
-  /** The upload code of a browser connection request that sent no other credential, by request. */
-  const uploadCodes = new WeakMap<FastifyRequest, string>();
 
   /**
    * Authenticates an outbox request: the adapter credential without a platform user.
@@ -317,18 +309,6 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
   api.addHook('onRequest', async (request, reply) => {
     if (OUTBOX_ROUTE_URLS.has(request.routeOptions.url ?? '')) {
       outboxAdapters.set(request, await authenticateOutbox(request, reply));
-      return;
-    }
-    // An upload code comes with no other credential. The browser module checks the code
-    // here, before the body, and the PUT handler uses it up.
-    const code = request.headers[UPLOAD_CODE_HEADER];
-    if (code !== undefined && UPLOAD_CODE_ROUTES.has(`${request.method} ${request.routeOptions.url ?? ''}`)) {
-      if (typeof code !== 'string' || request.headers.authorization !== undefined) {
-        throw new ZelkovaError('unauthenticated', 'Send the upload code alone, with no other credential.', { reason: 'upload_code' });
-      }
-      const { name } = parse(browserConnectionParams, request.params, 'path');
-      await access.scope(() => browserOf().get({ uploadCode: code }, name));
-      uploadCodes.set(request, code);
       return;
     }
     try {
@@ -921,29 +901,11 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return browser;
   };
 
-  /** A route that takes an upload code in place of a caller. */
-  const codeRoute = <R extends 'GET /browser-connections/:name' | 'PUT /browser-connections/:name/session'>(
-    key: R,
-    handler: (context: { request: FastifyRequest; who: Caller | UploadCode }) => Promise<ApiResponses[R]>,
-  ): void => {
-    const [method, url] = key.split(' ') as [Method, string];
-    api.route({
-      method,
-      url,
-      handler: async (request) => {
-        const code = uploadCodes.get(request);
-        const who = code !== undefined ? { uploadCode: code } : options.callerOf(request);
-        if (who === undefined) throw new ZelkovaError('internal', 'The request has no caller after authentication.');
-        return access.scope(() => handler({ request, who }));
-      },
-    });
-  };
-
   route('GET /browser-connections', async ({ caller }) => ({ items: await browserOf().list(caller) }));
 
-  codeRoute('GET /browser-connections/:name', async ({ request, who }) => {
+  route('GET /browser-connections/:name', async ({ request, caller }) => {
     const { name } = parse(browserConnectionParams, request.params, 'path');
-    return browserOf().get(who, name);
+    return browserOf().get(caller, name);
   });
 
   route('PATCH /browser-connections/:name', async ({ request, caller }) => {
@@ -957,11 +919,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return browserOf().update(caller, name, changes);
   });
 
-  codeRoute('PUT /browser-connections/:name/session', async ({ request, who }) => {
+  route('PUT /browser-connections/:name/session', async ({ request, caller }) => {
+    requireSession(caller);
     const { name } = parse(browserConnectionParams, request.params, 'path');
     // The parse gives only the form. The browser module checks the state again.
     parse(storageStateBody, request.body, 'body');
-    return browserOf().upload(who, name, request.body as Parameters<NonNullable<typeof browser>['upload']>[2]);
+    return browserOf().upload(caller, name, request.body as Parameters<NonNullable<typeof browser>['upload']>[2]);
   });
 
   route('DELETE /browser-connections/:name/session', async ({ request, reply, caller }) => {
@@ -970,14 +933,6 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     await browserOf().logOut(caller, name);
     reply.code(204);
     return null;
-  });
-
-  route('POST /browser-connections/:name/upload-codes', async ({ request, reply, caller }) => {
-    requireSession(caller);
-    const { name } = parse(browserConnectionParams, request.params, 'path');
-    const code = await browserOf().createUploadCode(caller, name);
-    reply.code(201);
-    return code;
   });
 
   route('POST /browser-connections/:name/session-file-keys', async ({ request, reply, caller }) => {

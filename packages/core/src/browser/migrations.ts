@@ -42,6 +42,10 @@ export interface BrowserLeasesTable {
   created_at: ColumnType<Date, Date | undefined, never>;
 }
 
+/**
+ * The single-use row of each session file key (#887). The upload code mode used it too,
+ * until #912 removed that mode. A later release can rename the table.
+ */
 export interface BrowserUploadCodesTable {
   code_hash: Buffer;
   connection: string;

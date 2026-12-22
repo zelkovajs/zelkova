@@ -147,25 +147,19 @@ Chromium once, at the root of the repository:
 
 Do these steps as Alice:
 
-1. Open the page of `supplier-portal`, and click **Log in with the command line**.
-2. Copy the upload code. The dialog shows it only once.
-3. Run the command at the root of the repository:
-
-       node packages/adapter-browser/dist/cli.js login supplier-portal --url http://localhost:8080
-
-4. Paste the code, and press Enter.
-5. In the Chromium window, log in with the user name, the password and the one-time
+1. Open the page of `supplier-portal`, and click **Log in on your computer**.
+2. Copy the command from the dialog. Run it at the root of the repository, with
+   `node packages/adapter-browser/dist/cli.js` in place of `zelkova-browser`.
+3. In the Chromium window, log in with the user name, the password and the one-time
    code of step 2.
-6. Press Enter in the terminal.
+4. Press Enter in the terminal.
+5. On the page of `supplier-portal`, choose the file in **Upload a session file**.
 
-- [ ] The terminal does not show the code.
-- [ ] The command prints `The status of supplier-portal is active.`, and the window
-      closes.
+- [ ] The command prints the path of the file, and the window closes.
 - [ ] The page of the connection shows the status **Active**.
-- [ ] Run the command again, and paste the same code. The command prints an error
-      and opens no window. The code works only once.
-- [ ] **Logs** shows the admin entry `browser.session-saved` with `via: 'cli'` and the
-      account of Alice. No entry holds the code or a cookie.
+- [ ] Upload the same file again. The page shows an error. The file works only once.
+- [ ] **Logs** shows the admin entry `browser.session-saved` with
+      `via: 'session-file'` and the account of Alice. No entry holds a cookie.
 
 ## 8. The nightly report downloads the supplier file
 

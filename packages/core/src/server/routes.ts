@@ -253,7 +253,6 @@ export type ResponseSchema =
   | 'FiringPage'
   | 'BrowserConnection'
   | 'BrowserConnectionList'
-  | 'UploadCode'
   | 'SessionFileKey'
   | 'OpenApiDocument';
 
@@ -666,7 +665,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   },
   'GET /browser-connections/:name': {
     summary:
-      'Read a browser connection, with its allowed origins and its `loginUrl`. The owner, `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header can read it.',
+      'Read a browser connection, with its allowed origins and its `loginUrl`. The owner or `zelkova:adapters` in a session can read it.',
     params: browserConnectionParams,
     status: 200,
     response: 'BrowserConnection',
@@ -682,7 +681,8 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   },
   'PUT /browser-connections/:name/session': {
     summary:
-      'Save a new session of a browser connection: the Playwright `storageState` JSON. The owner or `zelkova:adapters` in a session, or an upload code in the `Zelkova-Upload-Code` header, can save it. The code works for one request. The session check of the adapter runs on the browser worker first. A failed check is 400 `invalid_input`, and nothing changes. With no free context or no worker, the reply is 503 `source_unavailable`, and the code stays valid.',
+      'Save a new session of a browser connection: the Playwright `storageState` JSON. The owner or `zelkova:adapters` in a session can save it. The session check of the adapter runs on the browser worker first. A failed check is 400 `invalid_input`, and nothing changes. With no free context or no worker, the reply is 503 `source_unavailable`.',
+    session: true,
     params: browserConnectionParams,
     body: storageStateBody,
     status: 200,
@@ -694,13 +694,6 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     params: browserConnectionParams,
     status: 204,
     response: null,
-  },
-  'POST /browser-connections/:name/upload-codes': {
-    summary: 'Create a one-time upload code for the command `zelkova-browser login`. The reply shows the code once. The code is valid for 10 minutes, for one upload to this connection.',
-    session: true,
-    params: browserConnectionParams,
-    status: 201,
-    response: 'UploadCode',
   },
   'POST /browser-connections/:name/session-file-keys': {
     summary:

@@ -23,7 +23,6 @@ import type {
   InvitedAccount,
   IssuedServiceCredential,
   IssuedSessionFileKey,
-  IssuedUploadCode,
   ServiceCredentialList,
   LinkBlockPage,
   LinkChallenge,
@@ -142,7 +141,6 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'PATCH /browser-connections/:name': true,
   'PUT /browser-connections/:name/session': true,
   'DELETE /browser-connections/:name/session': true,
-  'POST /browser-connections/:name/upload-codes': true,
   'POST /browser-connections/:name/session-file-keys': true,
   'PUT /browser-connections/:name/session-file': true,
   'POST /threads/:thread/messages': true,
@@ -194,7 +192,6 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /admin/schedules/:id/firings']>().toEqualTypeOf<FiringPage>();
     expectTypeOf<ApiResponses['GET /browser-connections']>().toEqualTypeOf<BrowserConnectionList>();
     expectTypeOf<ApiResponses['GET /browser-connections/:name']>().toEqualTypeOf<BrowserConnection>();
-    expectTypeOf<ApiResponses['POST /browser-connections/:name/upload-codes']>().toEqualTypeOf<IssuedUploadCode>();
     expectTypeOf<ApiResponses['POST /browser-connections/:name/session-file-keys']>().toEqualTypeOf<IssuedSessionFileKey>();
   });
 
@@ -222,7 +219,6 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['create']>>>().toEqualTypeOf<Schedule>();
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['firings']>>>().toEqualTypeOf<FiringPage>();
     expectTypeOf<Awaited<ReturnType<BrowserConnections['get']>>>().toEqualTypeOf<BrowserConnection>();
-    expectTypeOf<Awaited<ReturnType<BrowserConnections['createUploadCode']>>>().toEqualTypeOf<IssuedUploadCode>();
     expectTypeOf<Awaited<ReturnType<BrowserConnections['createSessionFileKey']>>>().toEqualTypeOf<IssuedSessionFileKey>();
     expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['budgets']>>>().toEqualTypeOf<Budget[]>();
     expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['usage']>>>().toEqualTypeOf<UsageRow[]>();

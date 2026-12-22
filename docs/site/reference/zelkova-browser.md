@@ -1,43 +1,36 @@
 # The zelkova-browser command
 
 The package `@zelkovajs/adapter-browser` gives the command `zelkova-browser`. It has
-one subcommand, `login`. [Automate a website](../guides/browser-adapter.md#log-in-with-the-command-line)
-states the steps of a login.
+one subcommand, `login`.
 
 ```sh
-zelkova-browser login <connection> --url <instance URL> [--identity-proxy]
+zelkova-browser login <connection> --url <instance URL> --session-file <path>
+  --public-key <key> --login-url <URL> --origin <origin>...
   [--channel <channel> | --executable-path <path>] [--browser-arg <argument>]...
   [--no-device-bound-sessions] [--cdp-url <address>]
-
-zelkova-browser login <connection> --url <instance URL> --session-file <path>
-  --public-key <key> --login-url <URL> --origin <origin>... [the browser flags above]
 ```
 
-The second form writes an encrypted session file and sends no request to the
-instance. The console gives the full command line. [Log in with a session
-file](../guides/browser-adapter.md#log-in-with-a-session-file) states the steps.
+The command writes an encrypted session file and sends no request to the instance.
+The console gives the full command line. [Log in on your
+computer](../guides/browser-adapter.md#log-in-on-your-computer) states the steps.
 
 | Argument | What it does |
 | --- | --- |
 | `<connection>` | The name of the browser connection, for example `portal` |
-| `--url` | The public URL of the instance. Use `https`. Plain `http` works only for `localhost`, `127.0.0.1` and `[::1]` |
-| `--identity-proxy` | Optional. Opens the instance URL first, for a sign-in to an identity proxy in front of the instance. The command then sends the cookies of that sign-in only to the instance URL |
+| `--url` | The public URL of the instance. The command prints it with the path of the file. Use `https`. Plain `http` works only for `localhost`, `127.0.0.1` and `[::1]` |
 | `--channel` | Optional. Uses an installed browser in place of the Chromium of `playwright-core`, for example `chrome` for Google Chrome. The command gives the value to `playwright-core` |
 | `--executable-path` | Optional. Uses the browser program at this path. Do not use it together with `--channel` |
 | `--browser-arg` | Optional, and you can give it more than once. Adds one launch argument to the browser, for example `--browser-arg --lang=de`. The command refuses an argument that holds the text `sandbox` or `single-process` |
 | `--no-device-bound-sessions` | Optional. Turns off device-bound session credentials (DBSC) in the login browser. [Device-bound sessions](../guides/browser-adapter.md#device-bound-sessions) states when to use it |
 | `--cdp-url` | Optional. Connects to a Chrome that you started, and starts no browser. Give the `http` address of its debugging port on `localhost`, `127.0.0.1` or `[::1]`, for example `http://127.0.0.1:9222`. A `ws` address must be the full `ws://…/devtools/browser/<id>` address that Chrome prints. Do not use it together with `--channel`, `--executable-path`, `--browser-arg` or `--no-device-bound-sessions`. [Use a browser that you started](#use-a-browser-that-you-started) states the steps |
-| `--session-file` | The session file mode. The path of the new file. The command refuses a path that exists |
-| `--public-key` | The session file mode. The one-time public key of the instance, from the console |
-| `--login-url` | The session file mode. The login address of the connection. It must be on one of the origins |
-| `--origin` | The session file mode, one or more times. An allowed origin of the connection. The file holds only the state of these origins |
+| `--session-file` | The path of the new file. The command refuses a path that exists |
+| `--public-key` | The one-time public key of the instance, from the console |
+| `--login-url` | The login address of the connection. It must be on one of the origins |
+| `--origin` | One or more times. An allowed origin of the connection. The file holds only the state of these origins |
 
-The session file mode needs each of its four flags. It does not take `--identity-proxy`.
-
-The command reads no configuration file and no environment variable. Without
-`--session-file`, it asks for the upload code on the standard input. On a terminal, the command does not show the code.
-The command does not follow a redirect of the instance, because the code goes only to
-the instance URL.
+The command needs `--url` and each of the four session file flags. Without one of them,
+it prints the usage and exits with `2`. The command reads no configuration file and no
+environment variable.
 
 Only these flags choose the login browser and its arguments. The instance cannot
 choose them, because the instance is a different computer. The options apply only to
@@ -78,8 +71,7 @@ error of the command states the two install commands.
 
 Some sites, for example Google, refuse a sign-in in a browser that `playwright-core`
 starts. This also applies to `--channel chrome`. For such a site, start Chrome
-yourself, and give its debugging address to the command with `--cdp-url`. The flag
-works in both forms of the command.
+yourself, and give its debugging address to the command with `--cdp-url`.
 
 Any program on your computer can control the browser while its debugging port is open.
 So follow these rules:
@@ -95,10 +87,12 @@ So follow these rules:
    google-chrome --remote-debugging-port=9222 --user-data-dir="$(mktemp -d)"
    ```
 
-2. Run the command with `--cdp-url`:
+2. Copy the command line from the console. Add `--cdp-url` to it:
 
    ```sh
-   zelkova-browser login portal --url https://zelkova.example.com --cdp-url http://127.0.0.1:9222
+   zelkova-browser login portal --url https://zelkova.example.com --session-file portal-session.json \
+     --public-key <key> --login-url https://portal.example.com/login \
+     --origin https://portal.example.com --cdp-url http://127.0.0.1:9222
    ```
 
 3. Sign in on the page that the command opens. Then press Enter in the terminal.
@@ -126,16 +120,14 @@ sessions](../guides/browser-adapter.md#device-bound-sessions) states the reason.
 ## What the command prints
 
 - The standard error holds the prompts and each error.
-- The standard output holds one line with the new status, for example
-  `The status of portal is active.`
-- In the session file mode, the standard output holds one line with the path of the
-  file. The line tells you to delete the file after the upload.
-- No line holds a cookie, a storage value, a proxy cookie or the upload code.
+- The standard output holds one line with the path of the file. The line tells you to
+  delete the file after the upload.
+- No line holds a cookie or a storage value.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The instance saved the session. In the session file mode, the command wrote the file. |
-| `1` | An error: a browser that does not start, a `--cdp-url` that is not on this computer, no browser at the `--cdp-url`, a refused code, a connection that the code no longer declares, a session that failed the check, or no connection to the instance. |
+| `0` | The command wrote the file. |
+| `1` | An error: an instance URL that is not valid, a public key that is not valid, a `--login-url` off the origins, a file that exists, a browser that does not start, a `--cdp-url` that is not on this computer, or no browser at the `--cdp-url`. |
 | `2` | The arguments are not valid. The command prints the usage, or the error of a refused `--browser-arg`. |

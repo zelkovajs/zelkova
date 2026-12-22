@@ -19,7 +19,7 @@ migration or a key rotation.
 | [Read an HTTP API](./http-api.md) | The HTTP API adapter: its configuration, the credential, the rules and the errors |
 | [Read a PostgreSQL database](./postgres.md) | The PostgreSQL adapter: its configuration, the operations, the credential, the pool, the timeouts, the errors and the limits |
 | [Migrate an application database](./app-migrations.md) | The migrations of the tables of the application: the targets, the migration credential, the start check and the baseline |
-| [Automate a website](./browser-adapter.md) | The browser adapter: when to use it, the browser connection, the session check, the operations, the downloads, the CLI login, the login view, the re-login wait, the safety rules and the tests |
+| [Automate a website](./browser-adapter.md) | The browser adapter: when to use it, the browser connection, the session check, the operations, the downloads, the session file login, the login view, the re-login wait, the safety rules and the tests |
 | [Use an Anthropic model](./anthropic.md) | The Anthropic adapter: its configuration, the effort, the key, the open, the refusal fallback, its cost and the errors |
 | [Use an OpenAI-compatible model](./openai-compatible.md) | The adapter for OpenAI, Ollama and vLLM: its configuration, the key, the capabilities, the context of Ollama and the errors |
 | [Write an adapter](./write-an-adapter.md) | A data adapter, a storage adapter and a model adapter of your own, the conformance suites and the package |

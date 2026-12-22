@@ -54,7 +54,7 @@ This paper describes the pages of the first milestone and the consent page for a
 - [Workflow runs](../workflow-runs/README.md) — gives the workflows that a person may start, the run views and the long poll.
 - [Scheduler](../scheduler/README.md) — owns the schedules and the firings of the Schedules page.
 - [Logger](../logger/README.md) — gives the log entries of the Logs page and of the run page, and decides who sees their data.
-- [Browser connections](../browser-connections/README.md) — owns the connections, the sessions and the upload codes of the Connections page, and the rule of each [re-login wait](../../terms/wait/README.md).
+- [Browser connections](../browser-connections/README.md) — owns the connections, the sessions and the session file keys of the Connections page, and the rule of each [re-login wait](../../terms/wait/README.md).
 
 ## Description
 
@@ -74,7 +74,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/runs` | the runs of the person, page by page. For `zelkova:runs-all`, the field "Show" also gives "All runs" and each account, with the columns Account and Trigger (#708) | `GET /v1/runs`, `GET /v1/runs?all=true`, `GET /v1/runs?account=<id>`, `GET /v1/admin/accounts` |
 | `/runs/<id>` | status, times, cancel reason, restricted models, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/connections` | Connections: the browser connections that the person owns, or each one for `zelkova:adapters` | `GET /v1/browser-connections` |
-| `/connections/<name>` | one browser connection: Log out, Log in with the command line, Log in with a session file, Upload a session file, Log in in the console, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../upload-codes`, `POST .../session-file-keys`, `PUT .../session-file`, `GET /v1/admin/accounts?kind=person` |
+| `/connections/<name>` | one browser connection: the two ways to log in, Log in here and Log in on your computer, then Upload a session file and Log out, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../session-file-keys`, `PUT .../session-file`, `GET /v1/admin/accounts?kind=person` |
 | `/connections/<name>/login` | the login view: the screen of the site on the worker, with Cancel | the WebSocket `GET /v1/browser-connections/<name>/login-view` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
 | `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
@@ -642,18 +642,19 @@ The console takes the type of the wait from the core contracts with `import type
  portal (/connections/portal)
  [The session of portal expired at 10:02. A person must log in again.]
  Status, Adapter, Allowed origins, Login address, Owner, Last check, Check setting, Session
- Login:          [Log in in the console]  [Log in with the command line]  [Log out]
+ Login:          [Log in here]  |  [Log in on your computer] [Upload a session file]
+                 [Log out]
  Owner:          [select: No owner | Dana (dana@example.com)]  [Save the owner]       <- zelkova:adapters
  Check setting:  [0 7 * * *] [Asia/Seoul]  [Save the check setting] [Remove ...]      <- zelkova:adapters
 ```
 
 - The API answers an empty list to a member who owns no connection. The page then names `zelkova:adapters`.
-- "Log in with the command line" creates an upload code. A dialog shows the code and the command `zelkova-browser login <name> --url <origin>` once, with copy buttons and a warning. The mutation has `gcTime: 0`, and a close resets it, so no state keeps the code.
-- "Log in with a session file" creates a one-time public key (#887). A dialog shows the command line with `--session-file`, the public key, the login address and the origins. "Upload a session file" is a file field. The page reads the file in memory and sends it with `PUT .../session-file`. The mutation has `gcTime: 0`. A file that is not JSON sends nothing.
+- The login section shows two ways side by side, each with its help text (#912). The console has no upload code dialog.
+- "Log in on your computer" creates a one-time public key (#887). A dialog shows the command line with `--session-file`, the public key, the login address and the origins. "Upload a session file" is a file field. The page reads the file in memory and sends it with `PUT .../session-file`. The mutation has `gcTime: 0`. A file that is not JSON sends nothing.
 - "Log out" opens a confirmation that names the connection, then sends `DELETE .../session`.
 - Each admin form sends `PATCH` with one field. With `zelkova:accounts`, the owner field is a select of the active people. Without it, the field takes an account ID.
 - The page shows "The check does not run" when a check setting has no owner or a suspended owner. It also shows it when `check.paused` is `true` (#607). Then a suspension of the owner paused the check record, and the reactivation did not turn it on. A save of the check setting turns it on again.
-- "Log in in the console" opens the login view. After a saved session, the login view opens this page with `?login=done`, and the page says that the login is complete.
+- "Log in here" opens the login view. After a saved session, the login view opens this page with `?login=done`, and the page says that the login is complete.
 - `CopyField` moved from `pages/people.tsx` to `components.tsx`, so both pages share it.
 
 ### The login view

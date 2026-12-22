@@ -5,7 +5,7 @@ import type { ChangeEvent, FormEvent } from 'react';
 
 import type { AdminAccount, AdminAccountPage } from '../../../../src/contracts/views.js';
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION } from '../api.js';
-import type { BrowserConnection, BrowserStatus, IssuedSessionFileKey, IssuedUploadCode, Me } from '../api.js';
+import type { BrowserConnection, BrowserStatus, IssuedSessionFileKey, Me } from '../api.js';
 import { LIST_REFRESH_MS, accountsPath, api, browserConnectionsPath, browserConnectionsQuery, meQuery } from '../client.js';
 import { CopyField, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
@@ -144,43 +144,6 @@ export function ConnectionsPage() {
         </Table>
       )}
     </>
-  );
-}
-
-/** An upload code that the dialog shows once. The page keeps it only while the dialog is open. */
-interface ShownCode extends IssuedUploadCode {
-  name: string;
-}
-
-/**
- * The dialog that shows an upload code once, with a copy button, the command line and a
- * warning. When the dialog closes, the page removes the code from its state.
- */
-function UploadCodeDialog({ shown, onClose }: { shown: ShownCode; onClose: () => void }) {
-  const command = `zelkova-browser login ${shown.name} --url ${window.location.origin}`;
-  return (
-    <Dialog aria-labelledby="upload-code-title" aria-describedby="upload-code-text" onClose={onClose}>
-      <DialogHeader>
-        <DialogTitle id="upload-code-title" className="break-all">
-          {t('connections.codeTitle', { name: shown.name })}
-        </DialogTitle>
-        <DialogDescription id="upload-code-text">
-          {t('connections.codeText', { time: formatTime(shown.expiresAt) ?? shown.expiresAt })}
-        </DialogDescription>
-      </DialogHeader>
-      <Alert variant="destructive">
-        <AlertDescription>
-          <p>{t('connections.codeWarning')}</p>
-        </AlertDescription>
-      </Alert>
-      <CopyField id="upload-command" label={t('connections.command')} value={command} failedText={t('connections.copyFailed')} copyLabel={t('connections.copyCommand')} />
-      <CopyField id="upload-code" label={t('connections.code')} value={shown.code} failedText={t('connections.copyFailed')} copyLabel={t('connections.copyCode')} />
-      <DialogFooter>
-        <Button type="button" onClick={onClose}>
-          {t('connections.close')}
-        </Button>
-      </DialogFooter>
-    </Dialog>
   );
 }
 
@@ -333,9 +296,10 @@ function AdminForms({
 
 /**
  * `/connections/<name>`: one browser connection, from `GET /v1/browser-connections/<name>`.
- * The owner and an administrator log it out and create an upload code. An administrator
- * also changes the owner and the check setting. "Log in in the console" opens the login
- * view. After a saved session, the login view opens this page with `loginDone`.
+ * The owner and an administrator log it in and log it out. The page shows two ways to log
+ * in: "Log in here" opens the login view, and "Log in on your computer" opens the dialog of
+ * the session file (#912). An administrator also changes the owner and the check setting.
+ * After a saved session, the login view opens this page with `loginDone`.
  */
 export function ConnectionPage({ name, loginDone = false }: { name: string; loginDone?: boolean }) {
   const queryClient = useQueryClient();
@@ -348,7 +312,6 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
     queryFn: ({ signal }) => api.request<BrowserConnection>(browserConnectionsPath(name), { signal }),
     refetchInterval: LIST_REFRESH_MS,
   });
-  const [shown, setShown] = useState<ShownCode | null>(null);
   const [fileKey, setFileKey] = useState<IssuedSessionFileKey | null>(null);
   const [confirmLogOut, setConfirmLogOut] = useState(false);
   const [notice, setNotice] = useState<MessageKey | null>(loginDone ? 'connections.loginDone' : null);
@@ -382,20 +345,6 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
       failed(error);
     },
   });
-  // The mutation keeps no code in the cache. The dialog holds it, and a close removes it.
-  const createCode = useMutation({
-    mutationFn: () => api.request<IssuedUploadCode>(browserConnectionsPath(name, 'upload-codes'), { method: 'POST', body: {} }),
-    gcTime: 0,
-    onSuccess: (result) => {
-      setActionError(null);
-      setShown({ name, code: result.code, expiresAt: result.expiresAt });
-    },
-    onError: failed,
-  });
-  const closeCode = (): void => {
-    setShown(null);
-    createCode.reset();
-  };
   const createFileKey = useMutation({
     mutationFn: () => api.request<IssuedSessionFileKey>(browserConnectionsPath(name, 'session-file-keys'), { method: 'POST', body: {} }),
     onSuccess: (result) => {
@@ -442,7 +391,7 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
   const checkStopped = view.check !== null && (view.owner === null || owner?.status === 'suspended');
   // A reactivation of the owner does not turn on the check record that the suspension paused (#607).
   const checkPaused = !checkStopped && view.check?.paused === true;
-  const pending = save.isPending || logOut.isPending || createCode.isPending || createFileKey.isPending || uploadFile.isPending;
+  const pending = save.isPending || logOut.isPending || createFileKey.isPending || uploadFile.isPending;
   return (
     <>
       <PageTitle>{view.name}</PageTitle>
@@ -507,36 +456,39 @@ export function ConnectionPage({ name, loginDone = false }: { name: string; logi
       </dl>
       <section aria-labelledby="connection-login">
         <SectionTitle id="connection-login">{t('connections.loginTitle')}</SectionTitle>
-        <p className="mb-2 text-sm text-muted-foreground">{t('connections.cliHelp')}</p>
-        <p className="mb-2 text-sm text-muted-foreground">{t('connections.consoleHelp')}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline">
-            <Link to="/connections/$name/login" params={{ name: view.name }}>
-              {t('connections.consoleLogin')}
-            </Link>
-          </Button>
-          <Button type="button" disabled={pending} onClick={() => createCode.mutate()}>
-            {t('connections.cliLogin')}
-          </Button>
-          {view.session !== null && (
+        <div className="grid gap-6 sm:grid-cols-2">
+          <div className="grid content-start gap-2" data-login-way="here">
+            <p className="text-sm text-muted-foreground">{t('connections.loginHereHelp')}</p>
+            <div>
+              <Button asChild>
+                <Link to="/connections/$name/login" params={{ name: view.name }}>
+                  {t('connections.loginHere')}
+                </Link>
+              </Button>
+            </div>
+          </div>
+          <div className="grid content-start gap-2" data-login-way="computer">
+            <p className="text-sm text-muted-foreground">{t('connections.loginOnComputerHelp')}</p>
+            <div>
+              <Button type="button" disabled={pending} onClick={() => createFileKey.mutate()}>
+                {t('connections.loginOnComputer')}
+              </Button>
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="session-file-upload">{t('connections.fileUpload')}</Label>
+              <Input id="session-file-upload" type="file" accept=".json,application/json" disabled={pending} onChange={(event) => void chooseFile(event)} />
+            </div>
+          </div>
+        </div>
+        {view.session !== null && (
+          <div className="mt-4">
             <Button type="button" variant="destructive" disabled={pending} onClick={() => setConfirmLogOut(true)}>
               {t('connections.logOut')}
             </Button>
-          )}
-        </div>
-        <p className="mt-4 mb-2 text-sm text-muted-foreground">{t('connections.fileHelp')}</p>
-        <div className="flex flex-wrap items-end gap-4">
-          <Button type="button" variant="outline" disabled={pending} onClick={() => createFileKey.mutate()}>
-            {t('connections.fileLogin')}
-          </Button>
-          <div className="grid gap-1">
-            <Label htmlFor="session-file-upload">{t('connections.fileUpload')}</Label>
-            <Input id="session-file-upload" type="file" accept=".json,application/json" disabled={pending} onChange={(event) => void chooseFile(event)} />
           </div>
-        </div>
+        )}
       </section>
       {admin && <AdminForms key={`${view.owner}:${view.check?.cron}:${view.check?.timezone}`} connection={view} people={people} pending={pending} onSave={(changes) => save.mutate(changes)} />}
-      {shown !== null && <UploadCodeDialog shown={shown} onClose={closeCode} />}
       {fileKey !== null && <SessionFileDialog connection={view} issued={fileKey} onClose={() => setFileKey(null)} />}
       {confirmLogOut && <LogOutDialog name={view.name} pending={logOut.isPending} onConfirm={() => logOut.mutate()} onClose={() => setConfirmLogOut(false)} />}
     </>
