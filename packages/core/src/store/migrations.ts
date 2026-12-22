@@ -95,8 +95,8 @@ export const storeMigrations: Migration[] = [
   },
   {
     // #886: no code of v0.13.0 or later reads or writes `secret_refs.kind`, so a v0.13.0
-    // instance still runs during a rolling restart. An instance before v0.13.0 writes the
-    // column, and its put of a secret then fails.
+    // instance still runs during a rolling restart. An instance before v0.13.0 reads and
+    // writes the column, so its list, put and delete of a secret fail.
     id: '202612220000_store_drop-secret-refs-kind',
     sql: ['alter table secret_refs drop column kind'],
   },
