@@ -102,8 +102,8 @@ export function LoginViewPage({ name }: { name: string }) {
   const [scroll, setScroll] = useState<ScrollState | null>(null);
   /** The result of the last copy or paste, for the person. */
   const [clip, setClip] = useState<MessageKey | null>(null);
-  /** Gives the text of the next `copied` answer to the copy in progress. */
-  const copied = useRef<((text: string) => void) | null>(null);
+  /** The copies that wait for their `copied` answer, the oldest first. The core answers in order. */
+  const copied = useRef<Array<(text: string) => void>>([]);
 
   useEffect(() => {
     const width = Math.min(MAX.width, Math.max(MIN.width, Math.floor(stage.current?.clientWidth ?? MAX.width)));
@@ -149,8 +149,7 @@ export function LoginViewPage({ name }: { name: string }) {
       } else if (event.type === 'scroll') {
         setScroll(event);
       } else if (event.type === 'copied') {
-        copied.current?.(event.text);
-        copied.current = null;
+        copied.current.shift()?.(event.text);
       } else if (event.type === 'busy') {
         end({ kind: 'busy', by: event.by });
       } else {
@@ -159,8 +158,7 @@ export function LoginViewPage({ name }: { name: string }) {
     };
     ws.onclose = () => {
       // A copy in progress gets no answer, so it ends with no text.
-      copied.current?.('');
-      copied.current = null;
+      for (const resolve of copied.current.splice(0)) resolve('');
       if (!ended) end({ kind: 'closed', reason: 'error' });
     };
     // The wheel listener is not passive, so the page itself does not scroll.
@@ -204,9 +202,8 @@ export function LoginViewPage({ name }: { name: string }) {
    */
   const copy = (): void => {
     setClip(null);
-    copied.current?.('');
     const text = new Promise<string>((resolve) => {
-      copied.current = resolve;
+      copied.current.push(resolve);
     });
     send({ type: 'copy' });
     keys.current?.focus();
@@ -252,10 +249,12 @@ export function LoginViewPage({ name }: { name: string }) {
     // During an input method composition, the view sends no key. compositionend sends the text.
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
     // Ctrl+V or Cmd+V: the paste handler sends the text of the clipboard.
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') return;
+    // The code of the key, too, so a different keyboard layout, for example Russian, works.
+    const letter = (char: string): boolean => event.key.toLowerCase() === char || event.code === `Key${char.toUpperCase()}`;
+    if ((event.ctrlKey || event.metaKey) && letter('v')) return;
     event.preventDefault();
     // Ctrl+C or Cmd+C copies the selected text of the page, not the text of the textarea.
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'c') {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && letter('c')) {
       copy();
       return;
     }
