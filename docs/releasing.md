@@ -427,6 +427,20 @@ The other limits apply only to the `database` secret store:
   `zelkova migrate` then adds the deleted secret back.
 - So do not put or delete a secret until each instance runs the new version.
 
+### The drop of `secret_refs.kind` (#886)
+
+The migration `202612220000_store_drop-secret-refs-kind` drops the column
+`secret_refs.kind`. No code of `0.13.0` reads or writes that column. So a rolling
+restart from `0.13.x` is safe.
+
+An instance before `0.13.0` reads and writes the column. After the migration, its
+secret list, its put and its delete fail. Put this limit in the notes of the release
+that holds #886:
+
+- Upgrade from `0.13.x` with a rolling restart.
+- Before an upgrade from an earlier version, stop each old instance. Then run
+  `zelkova migrate`, and start the new instances.
+
 ## A later release
 
 Before the tag push, add a trusted publisher to each package that a maintainer
