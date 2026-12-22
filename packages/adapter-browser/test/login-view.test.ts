@@ -267,28 +267,20 @@ describe.skipIf(!hasChromium())('the login view on the test worker and the fake 
     await expect.poll(() => page.inputValue('#password'), { timeout: 10_000 }).toBe('correct horse');
 
     // The selected text of the page.
-    await page.evaluate(() => {
-      (document.activeElement as HTMLElement | null)?.blur();
-      // The text node "User name " of the first label.
+    // The text node "User name " of the first label. The test has no DOM types, so the script is a string.
+    await page.evaluate(`
+      document.activeElement?.blur();
       const range = document.createRange();
-      range.selectNodeContents(document.querySelector('label')!.firstChild!);
-      document.getSelection()!.removeAllRanges();
-      document.getSelection()!.addRange(range);
-    });
+      range.selectNodeContents(document.querySelector('label').firstChild);
+      document.getSelection().removeAllRanges();
+      document.getSelection().addRange(range);
+    `);
     expect(await copy()).toEqual({ type: 'copied', text: 'User name ' });
     // The selected part of the value of a focused input.
-    await page.evaluate(() => {
-      const field = document.querySelector<HTMLInputElement>('#username')!;
-      field.focus();
-      field.setSelectionRange(0, 2);
-    });
+    await page.evaluate("document.querySelector('#username').focus(); document.querySelector('#username').setSelectionRange(0, 2)");
     expect(await copy()).toEqual({ type: 'copied', text: 'ad' });
     // A password field gives no text.
-    await page.evaluate(() => {
-      const field = document.querySelector<HTMLInputElement>('#password')!;
-      field.focus();
-      field.select();
-    });
+    await page.evaluate("document.querySelector('#password').focus(); document.querySelector('#password').select()");
     expect(await copy()).toEqual({ type: 'copied', text: '' });
 
     view.ws.close();

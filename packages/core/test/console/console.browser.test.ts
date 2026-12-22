@@ -3499,7 +3499,7 @@ describe('console in the browser: the login view', () => {
     await page.goto('/connections/crm-web/login');
     await page.locator('[data-login-view-size]').waitFor();
     const site = sites.at(-1)!;
-    const clipboard = (text: string) => page.evaluate((value) => navigator.clipboard.writeText(value), text);
+    const clipboard = (text: string) => page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(text)})`);
 
     // Ctrl+V or Cmd+V in the view.
     await clickField(page, site, '#user');
@@ -3534,10 +3534,7 @@ describe('console in the browser: the login view', () => {
 
     // Ctrl+C or Cmd+C copies the selected text of the page.
     const select = (id: string) =>
-      site.evaluate((target) => {
-        (document.activeElement as HTMLElement | null)?.blur();
-        document.getSelection()!.selectAllChildren(document.getElementById(target)!);
-      }, id);
+      site.evaluate(`document.activeElement?.blur(); document.getSelection().selectAllChildren(document.getElementById('${id}'))`);
     await select('hint');
     await page.getByRole('textbox', { name: 'The keys for crm-web' }).focus();
     await page.keyboard.press('ControlOrMeta+C');
@@ -3547,11 +3544,7 @@ describe('console in the browser: the login view', () => {
     await page.getByRole('button', { name: 'Copy' }).click();
     await expect.poll(() => page.evaluate('navigator.clipboard.readText()'), slow).toBe('Code 4411');
     // A password field gives no text, and the view says so.
-    await site.evaluate(() => {
-      const field = document.querySelector<HTMLInputElement>('#pass')!;
-      field.focus();
-      field.select();
-    });
+    await site.evaluate("document.querySelector('#pass').focus(); document.querySelector('#pass').select()");
     expect(await site.evaluate('document.activeElement?.id')).toBe('pass');
     await page.getByRole('button', { name: 'Copy' }).click();
     await page.locator('[data-login-view-clip]').getByText('The page gave no text.', { exact: false }).waitFor(slow);
