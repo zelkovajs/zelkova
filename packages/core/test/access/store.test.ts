@@ -105,8 +105,8 @@ async function newHarness(options: HarnessOptions = {}): Promise<Harness> {
   });
   expect(accepted.status).toBe(200);
   const crmValue = options.crmValue === undefined ? 'postgres://crm' : options.crmValue;
-  if (crmValue === null) await store.secrets.put('connection.crm-db', 'connection', { ref: 'vault/connection.crm-db' }, account.id);
-  else await putSecret({ store, secretStore }, 'connection.crm-db', 'connection', crmValue, account.id);
+  if (crmValue === null) await store.secrets.put('connection.crm-db', { ref: 'vault/connection.crm-db' }, account.id);
+  else await putSecret({ store, secretStore }, 'connection.crm-db', crmValue, account.id);
 
   const access = await createAccess({
     roles,
@@ -199,13 +199,13 @@ describe('access management on the system store', () => {
     const list: OperationRef = { context: 'reports', operation: 'list', requires: ['reports:read'], adapters: ['files'] };
     const storage = () => h.access.scope(() => h.access.operation(alice, list, async (adapters) => adapters.get<CredentialStorage>('files')));
 
-    await putSecret(h, 'connection.files', 'connection', 'token-1', h.owner);
+    await putSecret(h, 'connection.files', 'token-1', h.owner);
     await vi.waitFor(() => expect(h.access.connections().find((c) => c.adapter === 'files')?.status).toBe('available'));
     const first = await storage();
     expect(first.credential).toBe('token-1');
 
     const close = vi.spyOn(first, 'close');
-    await putSecret(h, 'connection.files', 'connection', 'token-2', h.owner);
+    await putSecret(h, 'connection.files', 'token-2', h.owner);
     await vi.waitFor(async () => expect((await storage()).credential).toBe('token-2'));
     // No operation holds the old instance, so it closes at once.
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());

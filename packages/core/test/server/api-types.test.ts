@@ -22,6 +22,7 @@ import type {
   FiringPage,
   InvitedAccount,
   IssuedServiceCredential,
+  IssuedSessionFileKey,
   IssuedUploadCode,
   ServiceCredentialList,
   LinkBlockPage,
@@ -142,6 +143,8 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'PUT /browser-connections/:name/session': true,
   'DELETE /browser-connections/:name/session': true,
   'POST /browser-connections/:name/upload-codes': true,
+  'POST /browser-connections/:name/session-file-keys': true,
+  'PUT /browser-connections/:name/session-file': true,
   'POST /threads/:thread/messages': true,
   'GET /openapi.json': true,
 };
@@ -192,6 +195,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /browser-connections']>().toEqualTypeOf<BrowserConnectionList>();
     expectTypeOf<ApiResponses['GET /browser-connections/:name']>().toEqualTypeOf<BrowserConnection>();
     expectTypeOf<ApiResponses['POST /browser-connections/:name/upload-codes']>().toEqualTypeOf<IssuedUploadCode>();
+    expectTypeOf<ApiResponses['POST /browser-connections/:name/session-file-keys']>().toEqualTypeOf<IssuedSessionFileKey>();
   });
 
   it('are the types that the modules return', () => {
@@ -219,6 +223,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<Awaited<ReturnType<SchedulerAdmin['firings']>>>().toEqualTypeOf<FiringPage>();
     expectTypeOf<Awaited<ReturnType<BrowserConnections['get']>>>().toEqualTypeOf<BrowserConnection>();
     expectTypeOf<Awaited<ReturnType<BrowserConnections['createUploadCode']>>>().toEqualTypeOf<IssuedUploadCode>();
+    expectTypeOf<Awaited<ReturnType<BrowserConnections['createSessionFileKey']>>>().toEqualTypeOf<IssuedSessionFileKey>();
     expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['budgets']>>>().toEqualTypeOf<Budget[]>();
     expectTypeOf<Awaited<ReturnType<LlmProvider['admin']['usage']>>>().toEqualTypeOf<UsageRow[]>();
   });

@@ -33,7 +33,7 @@ export interface LinkProviderInput {
    */
   issuer?: string;
   clientId: string;
-  /** The name of a stored secret of kind `adapter` that holds the client secret, never the value itself. */
+  /** The name of a stored secret that holds the client secret, never the value itself. */
   clientSecret: string;
 }
 

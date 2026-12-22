@@ -182,7 +182,7 @@ beforeAll(async () => {
 
   // The owner stores the reference of the key of the hosted model. Step 6 looks for the key in the database.
   expect(
-    (await send(owner, 'PUT', '/v1/admin/secrets/model.anthropic', { kind: 'model', ref: 'op://Zelkova/anthropic/credential' })).status,
+    (await send(owner, 'PUT', '/v1/admin/secrets/model.anthropic', { ref: 'op://Zelkova/anthropic/credential' })).status,
   ).toBe(204);
 }, 60_000);
 

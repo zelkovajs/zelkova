@@ -207,7 +207,7 @@ The store encrypts only the columns with a name that ends in `_enc`. Each part o
 | Part | Encrypted columns | Examples of plain columns |
 | --- | --- | --- |
 | Internal keys | `internal_keys.key_enc` | the name |
-| Secret references | none | the name, the kind, the reference, the [account](../../terms/account/README.md) of the last change |
+| Secret references | none | the name, the reference, the [account](../../terms/account/README.md) of the last change |
 | Runtime | `runs.input_enc`, `runs.result_enc`, `runs.error_message_enc`, and the question and the answers of `run_waits` | `runs.workflow`, `runs.status`, `runs.caller_account_id`, the error code, the timestamps |
 | Logger | `logs.data_enc` | the kind, the name, the [run](../../terms/run/README.md), the account, the outcome, `meta`, `usage` |
 | Scheduler | `schedules.input_enc` | the name, the [workflow](../../terms/workflow/README.md), the cron rule, the account of the runs |
@@ -293,11 +293,11 @@ The new internal keys end each session, so each person signs in again. Each TOTP
 
 ### Secrets
 
-The store keeps the name, the kind and the reference of each secret. A secret has one of three kinds: connection, model and adapter. A secret store holds each value. The store reads the values through the [adapter](../../terms/adapter/README.md), and it keeps them in memory.
+The store keeps the name and the reference of each secret. Each part reads its secret by name. A secret store holds each value. The store reads the values through the [adapter](../../terms/adapter/README.md), and it keeps them in memory.
 
 ```mermaid
 flowchart LR
-    admin["Administrator"] -->|"name, kind, reference"| refs[("Secret references")]
+    admin["Administrator"] -->|"name, reference"| refs[("Secret references")]
     refs --> reader["Serial reader"]
     reader -->|"read references"| ext["Secret store"]
     ext -->|"values"| mem["Values in memory, with a digest"]
@@ -329,7 +329,7 @@ The store reads the references again at four events:
 - The periodic check runs every 15 minutes by default, and never more often than every 5 minutes. Each check is a billed call to some secret stores.
 - If a read fails as a whole, the old values stay in use. The store forgets the last revision, so the next check reads again.
 - If one reference fails, only that secret keeps its old value. The list of secrets shows the code and the time of the last read of each secret.
-- Each change writes an admin log entry with the name, the kind and the reference. No entry holds a value.
+- Each change writes an admin log entry with the name and the reference. No entry holds a value.
 - The list of secrets also shows the ID and the status of the secret store.
 
 ### Internal keys

@@ -522,6 +522,70 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(await openContexts()).toBe(0);
   });
 
+  describe('a popup of the login view (#884)', () => {
+    /** Opens a login view at /opener with a screencast. */
+    const openView = async (to: string) => {
+      const made = await adapter(memoryPort(null), { loginUrl: `${site.origin}/opener?to=${encodeURIComponent(to)}` });
+      const driver = made.bind(memoryPort(null), worker.settings, { maxDownloadBytes: MAX_DOWNLOAD });
+      const view = await driver.openLoginView(null, { width: 640, height: 480 });
+      let frames = 0;
+      let last = '';
+      view.onFrame((frame) => {
+        frames += 1;
+        last = frame.data;
+        void view.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
+      });
+      await view.send('Page.startScreencast', { format: 'jpeg', quality: 70 });
+      await expect.poll(() => frames).toBeGreaterThan(0);
+      /** Runs a script on the relayed page, as a click of the person. */
+      const run = async (expression: string): Promise<unknown> =>
+        ((await view.send('Runtime.evaluate', { expression, userGesture: true, returnByValue: true })) as { result: { value?: unknown } }).result.value;
+      return { view, run, last: () => last };
+    };
+
+    it('relays the popup that the page opens, and the page again when the popup closes', async () => {
+      const { view, run, last } = await openView('/popup');
+      /** The URL that the core reads at each navigation, as the URL bar of the console (#885). */
+      const urls: string[] = [];
+      view.onNavigate(() => {
+        void view.send('Page.getNavigationHistory').then((answer) => {
+          const { currentIndex, entries } = answer as { currentIndex: number; entries: Array<{ url: string }> };
+          urls.push(new URL(entries[currentIndex]!.url).pathname);
+        });
+      });
+      try {
+        const opener = last();
+        await run(`document.getElementById('open').click()`);
+        await expect.poll(() => run('location.pathname')).toBe('/popup');
+        // The screen of the popup replaces the screen of the page, in the viewport of the view.
+        await expect.poll(last).not.toBe(opener);
+        const popup = last();
+        expect(await run('[innerWidth, innerHeight]')).toEqual([640, 480]);
+        await expect.poll(() => urls.at(-1)).toBe('/popup');
+        await run('window.close()');
+        await expect.poll(() => run('location.pathname')).toBe('/opener');
+        await expect.poll(last).not.toBe(popup);
+        // The opener does not navigate, so only the change of the relayed page gives its URL again.
+        await expect.poll(() => urls.at(-1)).toBe('/opener');
+      } finally {
+        await view.close();
+      }
+      expect(await openContexts()).toBe(0);
+    });
+
+    it('a popup at an origin that is not on the list gets no reply from that origin', async () => {
+      const { view, run } = await openView(`${counter.origin}/`);
+      try {
+        await run(`document.getElementById('open').click()`);
+        await expect.poll(() => run('location.href')).toBe(`${counter.origin}/`);
+        expect(await run('document.body.textContent')).not.toContain('the other site');
+        expect(counter.connections()).toBe(0);
+      } finally {
+        await view.close();
+      }
+    });
+  });
+
   it('closes the idle worker connection after an operation, and an open login view keeps it open (#806)', async () => {
     const made = new Portal(config());
     const driver = made.bind(memoryPort(site.login()), worker.settings, { maxDownloadBytes: MAX_DOWNLOAD, workerIdleTimeoutMs: 300 });

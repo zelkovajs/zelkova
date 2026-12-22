@@ -9,19 +9,16 @@ import type { Kysely } from 'kysely';
 import { MIGRATE_ACTOR, ZelkovaError } from '../contracts/index.js';
 
 import { unlessLost, LOST } from './crypto.js';
-import { secretValueContext } from './database-secret-store.js';
+import { isUserRow, secretValueContext } from './database-secret-store.js';
 
 import type { Database } from './database.js';
 import { SECRETS_CHANNEL } from './secrets.js';
 import type { AdminLogWriter } from './secrets.js';
 import type { Crypto } from './types.js';
 
-/** The kinds of the user credentials in the table `secrets`. The kind `internal` stays. */
-const USER_KINDS = ['connection', 'model', 'adapter'] as const;
-
 /**
  * Decrypts each user credential of the table `secrets`, and writes one JSON object for
- * each row to a new file: `{ "name", "kind", "value" }`, one object on each line. The
+ * each row to a new file: `{ "name", "value" }`, one object on each line. The
  * file gets the mode `0600`. The function refuses a path that exists. It skips each value
  * of a lost data key. It writes one `secrets.export` admin entry with the exported names,
  * joined with commas, and the count. It never holds a value.
@@ -36,8 +33,8 @@ export async function exportLegacySecrets(options: {
   const { db, crypto, logger, file } = options;
   const rows = await db
     .selectFrom('secrets')
-    .select(['name', 'kind', 'value_enc'])
-    .where('kind', 'in', USER_KINDS)
+    .select(['name', 'value_enc'])
+    .where(isUserRow)
     .orderBy('name')
     .execute();
   const lines: string[] = [];
@@ -51,7 +48,7 @@ export async function exportLegacySecrets(options: {
       continue;
     }
     names.push(row.name);
-    lines.push(JSON.stringify({ name: row.name, kind: row.kind, value }));
+    lines.push(JSON.stringify({ name: row.name, value }));
   }
   let handle;
   try {
@@ -85,8 +82,7 @@ export async function exportLegacySecrets(options: {
 
 /**
  * Deletes each user credential from the table `secrets`, and writes one `secrets.purge`
- * admin entry with the names in the same transaction. The rows of the kind `internal`
- * stay. The function refuses before `zelkova migrate` adds `secret_refs`. Without
+ * admin entry with the names in the same transaction. The internal rows stay. The function refuses before `zelkova migrate` adds `secret_refs`. Without
  * `force`, it also refuses while a credential has no reference in `secret_refs`, or while
  * its reference is its name, the reference of the `database` store. Such a credential
  * has no copy in a different store yet, or the `database` store uses it.
@@ -99,7 +95,7 @@ export async function purgeLegacySecrets(options: { db: Kysely<Database>; logger
     throw new ZelkovaError('conflict', 'The database has no table secret_refs. Run zelkova migrate first.', { reason: 'pending_migrations' });
   }
   return db.transaction().execute(async (tx) => {
-    const rows = await tx.selectFrom('secrets').select('name').where('kind', 'in', USER_KINDS).orderBy('name').execute();
+    const rows = await tx.selectFrom('secrets').select('name').where(isUserRow).orderBy('name').execute();
     const names = rows.map((row) => row.name);
     if (options.force !== true && names.length > 0) {
       const refs = new Map(
@@ -126,7 +122,7 @@ export async function purgeLegacySecrets(options: { db: Kysely<Database>; logger
       }
     }
     if (names.length === 0) return names;
-    await tx.deleteFrom('secrets').where('kind', 'in', USER_KINDS).execute();
+    await tx.deleteFrom('secrets').where(isUserRow).execute();
     await logger.writeInTx(tx, {
       kind: 'admin',
       accountId: MIGRATE_ACTOR,
@@ -149,12 +145,12 @@ export async function referenceStoredSecrets(db: Kysely<Database>): Promise<stri
   return db.transaction().execute(async (tx) => {
     const added = await tx
       .insertInto('secret_refs')
-      .columns(['name', 'kind', 'ref', 'updated_at', 'updated_by'])
+      .columns(['name', 'ref', 'updated_at', 'updated_by'])
       .expression(
         tx
           .selectFrom('secrets')
-          .select(['name', 'kind', 'name as ref', 'updated_at', 'updated_by'])
-          .where('kind', 'in', USER_KINDS)
+          .select(['name', 'name as ref', 'updated_at', 'updated_by'])
+          .where(isUserRow)
           .where('name', 'not in', tx.selectFrom('secret_refs').select('name')),
       )
       .onConflict((oc) => oc.column('name').doNothing())

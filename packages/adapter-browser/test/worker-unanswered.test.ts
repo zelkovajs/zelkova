@@ -30,7 +30,7 @@ vi.mock('playwright-core', () => ({
       let closed = false;
       const onDisconnect: (() => void)[] = [];
       const waiting: ((error: Error) => void)[] = [];
-      const page = { goto: async () => null, on: () => {} };
+      const page = { goto: async () => null, on: () => {}, once: () => {}, isClosed: () => false };
       const context = {
         newPage: async () => page,
         newCDPSession: async () => ({ send: async () => ({}), on: () => {} }),

@@ -338,7 +338,7 @@ describe('a chat service adapter in a started instance', () => {
       };
       // The registration exists only after the start, so the first try failed. A new secret starts the adapter at once.
       await vi.waitFor(async () => expect((await states())[0]?.state).toBe('failed'), { timeout: 10_000 });
-      await h.modules.store.secrets.put('chat.slack.bot', 'adapter', { value: 'xoxb-test' }, h.alice.accountId);
+      await h.modules.store.secrets.put('chat.slack.bot', { value: 'xoxb-test' }, h.alice.accountId);
       await vi.waitFor(() => expect(local.instances).toHaveLength(1), { timeout: 10_000 });
       // The page Chat services reads the state of the adapter in the list of the registrations (#845).
       expect(await states()).toEqual([

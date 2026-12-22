@@ -52,11 +52,21 @@ export interface BrowserUploadCodesTable {
   purge_after: Date;
 }
 
+/** The private key of a session file (#887), bound to its upload code row. */
+export interface BrowserUploadKeysTable {
+  code_hash: Buffer;
+  /** The PKCS #8 DER of the X25519 private key as base64url, encrypted with the data keys. */
+  private_key_enc: Buffer;
+  /** The expiry of the code. The retention job deletes the key at its next run after it. */
+  purge_after: Date;
+}
+
 declare module '../store/index.js' {
   interface Database {
     browser_connections: BrowserConnectionsTable;
     browser_leases: BrowserLeasesTable;
     browser_upload_codes: BrowserUploadCodesTable;
+    browser_upload_keys: BrowserUploadKeysTable;
   }
 }
 
@@ -120,7 +130,25 @@ export const browserMigrations: Migration[] = [
          where session_enc is not null and session_updated_by is not null`,
     ],
   },
+  {
+    // The migration only adds a table, so an older instance runs on the new schema.
+    id: '202612210100_browser_session-file-keys',
+    sql: [
+      `create table browser_upload_keys (
+        code_hash        bytea primary key references browser_upload_codes(code_hash) on delete cascade,
+        private_key_enc  bytea not null,
+        purge_after      timestamptz not null
+      )`,
+      `create index browser_upload_keys_by_purge on browser_upload_keys (purge_after)`,
+    ],
+  },
 ];
 
-/** The retention target of the browser module: each upload code after its `purge_after`. */
-export const browserRetention: RetentionTarget[] = [{ table: 'browser_upload_codes', column: 'purge_after', idColumn: 'code_hash' }];
+/**
+ * The retention targets of the browser module: each upload code after its `purge_after`,
+ * and each key of a session file after the expiry of its code.
+ */
+export const browserRetention: RetentionTarget[] = [
+  { table: 'browser_upload_codes', column: 'purge_after', idColumn: 'code_hash' },
+  { table: 'browser_upload_keys', column: 'purge_after', idColumn: 'code_hash' },
+];

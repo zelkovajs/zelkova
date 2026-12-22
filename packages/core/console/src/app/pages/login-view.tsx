@@ -1,6 +1,7 @@
 import { Link, useNavigate } from '@tanstack/react-router';
+import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 import type { LoginViewInput, LoginViewMessage } from '../api.js';
 import { loginViewSocketUrl } from '../client.js';
@@ -13,7 +14,9 @@ import { Button } from '../ui/button.js';
 // The login view of a browser connection (#417). The page
 // draws each frame of the screen on a canvas, and takes the keys in a hidden textarea,
 // because an input method composes text only in an editable element. Neither part
-// needs a change of the Content-Security-Policy of the console.
+// needs a change of the Content-Security-Policy of the console. The core sends the URL, the
+// history and the scroll position of the page, so the page shows a URL bar, Back, Forward
+// and scrollbars (#885). The console sends no URL to the core.
 
 type Phase =
   | { kind: 'connecting' }
@@ -30,6 +33,56 @@ function modifiers(event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean;
   return (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
 }
 
+type PageState = Extract<LoginViewMessage, { type: 'page' }>;
+type ScrollState = Extract<LoginViewMessage, { type: 'scroll' }>;
+
+/** The shortest thumb of a scrollbar, as a part of its track. */
+const MIN_THUMB = 0.05;
+
+/**
+ * A scrollbar of the screen (#885). The thumb shows the scroll position of the page, and
+ * a drag of the thumb scrolls the page. The bar is absent when the page fits the view.
+ * Only the thumb takes the pointer, so a click or a wheel beside it still reaches the page.
+ */
+function ScrollBar(props: { axis: 'x' | 'y'; position: number; size: number; view: number; onScroll: (position: number) => void }) {
+  const { axis, position, size, view, onScroll } = props;
+  const track = useRef<HTMLDivElement>(null);
+  /** The pointer position and the scroll position at the start of a drag. */
+  const drag = useRef<{ pointer: number; position: number } | null>(null);
+  const range = size - view;
+  if (range <= 0) return null;
+  const vertical = axis === 'y';
+  const thumb = Math.max(view / size, MIN_THUMB);
+  const offset = (Math.min(range, Math.max(0, position)) / range) * (1 - thumb);
+  const pointerOf = (event: PointerEvent): number => (vertical ? event.clientY : event.clientX);
+  return (
+    <div ref={track} data-login-view-scrollbar={axis} className={vertical ? 'pointer-events-none absolute top-0 right-0 bottom-2 w-2' : 'pointer-events-none absolute right-2 bottom-0 left-0 h-2'}>
+      <div
+        className="pointer-events-auto absolute touch-none rounded-full bg-foreground/40 hover:bg-foreground/60"
+        style={vertical ? { left: 0, right: 0, top: `${offset * 100}%`, height: `${thumb * 100}%` } : { top: 0, bottom: 0, left: `${offset * 100}%`, width: `${thumb * 100}%` }}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { pointer: pointerOf(event), position };
+        }}
+        onPointerMove={(event) => {
+          const box = track.current?.getBoundingClientRect();
+          if (drag.current === null || box === undefined) return;
+          const length = (vertical ? box.height : box.width) * (1 - thumb);
+          const next = drag.current.position + ((pointerOf(event) - drag.current.pointer) * range) / Math.max(1, length);
+          onScroll(Math.round(Math.min(range, Math.max(0, next))));
+        }}
+        onPointerUp={() => {
+          drag.current = null;
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+        }}
+      />
+    </div>
+  );
+}
+
 /** `/connections/<name>/login`: the screen of the site on the browser worker, for a login. */
 export function LoginViewPage({ name }: { name: string }) {
   const navigate = useNavigate();
@@ -43,6 +96,8 @@ export function LoginViewPage({ name }: { name: string }) {
   const composing = useRef(false);
   const [phase, setPhase] = useState<Phase>({ kind: 'connecting' });
   const [attempt, setAttempt] = useState(0);
+  const [page, setPage] = useState<PageState | null>(null);
+  const [scroll, setScroll] = useState<ScrollState | null>(null);
 
   useEffect(() => {
     const width = Math.min(MAX.width, Math.max(MIN.width, Math.floor(stage.current?.clientWidth ?? MAX.width)));
@@ -77,10 +132,16 @@ export function LoginViewPage({ name }: { name: string }) {
           screen.current.height = event.height;
         }
         setPhase({ kind: 'open', width: event.width, height: event.height });
+        setPage(null);
+        setScroll(null);
         keys.current?.focus();
       } else if (event.type === 'saved') {
         ended = true;
         void navigateRef.current({ to: '/connections/$name', params: { name }, search: { login: 'done' } });
+      } else if (event.type === 'page') {
+        setPage(event);
+      } else if (event.type === 'scroll') {
+        setScroll(event);
       } else if (event.type === 'busy') {
         end({ kind: 'busy', by: event.by });
       } else {
@@ -141,6 +202,12 @@ export function LoginViewPage({ name }: { name: string }) {
     send({ type: 'key', key: event.key, code: event.code, keyCode: event.keyCode, text, modifiers: modifiers(event) });
   };
 
+  /** Moves the page in its history. The keys then go to the page again. */
+  const go = (type: 'back' | 'forward'): void => {
+    send({ type });
+    keys.current?.focus();
+  };
+
   const close = (): void => {
     socket.current?.close();
     void navigate({ to: '/connections/$name', params: { name } });
@@ -165,16 +232,47 @@ export function LoginViewPage({ name }: { name: string }) {
           </AlertDescription>
         </Alert>
       )}
+      {phase.kind === 'open' && (
+        <div className="mb-2 flex w-full max-w-[1280px] items-center gap-2">
+          <Button type="button" variant="outline" size="icon-sm" aria-label={t('loginView.backPage')} disabled={page?.back !== true} onClick={() => go('back')}>
+            <ArrowLeftIcon />
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            aria-label={t('loginView.forwardPage')}
+            disabled={page?.forward !== true}
+            onClick={() => go('forward')}
+          >
+            <ArrowRightIcon />
+          </Button>
+          <input
+            readOnly
+            aria-label={t('loginView.url')}
+            value={page?.url ?? ''}
+            className="h-8 min-w-0 flex-1 rounded-md border bg-muted px-2 font-mono text-sm text-muted-foreground"
+          />
+        </div>
+      )}
       <div ref={stage} className="relative mb-4 w-full max-w-[1280px]">
-        <canvas
-          ref={screen}
-          aria-label={t('loginView.screen', { name })}
-          className={phase.kind === 'open' ? 'block h-auto max-w-full touch-none border' : 'hidden'}
-          onMouseDown={mouse('mousedown')}
-          onMouseUp={mouse('mouseup')}
-          onMouseMove={mouse('mousemove')}
-          onContextMenu={(event) => event.preventDefault()}
-        />
+        <div className="relative w-fit max-w-full">
+          <canvas
+            ref={screen}
+            aria-label={t('loginView.screen', { name })}
+            className={phase.kind === 'open' ? 'block h-auto max-w-full touch-none border' : 'hidden'}
+            onMouseDown={mouse('mousedown')}
+            onMouseUp={mouse('mouseup')}
+            onMouseMove={mouse('mousemove')}
+            onContextMenu={(event) => event.preventDefault()}
+          />
+          {phase.kind === 'open' && scroll !== null && (
+            <>
+              <ScrollBar axis="y" position={scroll.y} size={scroll.height} view={phase.height} onScroll={(y) => send({ type: 'scroll', x: scroll.x, y })} />
+              <ScrollBar axis="x" position={scroll.x} size={scroll.width} view={phase.width} onScroll={(x) => send({ type: 'scroll', x, y: scroll.y })} />
+            </>
+          )}
+        </div>
         <textarea
           ref={keys}
           aria-label={t('loginView.keys', { name })}

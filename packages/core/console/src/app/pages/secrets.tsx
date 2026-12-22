@@ -16,16 +16,11 @@ import { Checkbox } from '../ui/checkbox.js';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog.js';
 import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
-import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
 import { RowActions } from '../ui/row-actions.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
 import { Textarea } from '../ui/textarea.js';
 
 const SECRETS_KEY = ['admin-secrets'] as const;
-
-const KINDS = ['connection', 'model', 'adapter'] as const satisfies readonly SecretView['kind'][];
-
-type Kind = SecretView['kind'];
 
 /** The ID of the `database` secret store. With it, the page sends the value of a secret, not a reference. */
 const DATABASE_STORE = 'database';
@@ -132,7 +127,6 @@ function DeleteDialog({
 export function SecretsPage() {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<Kind>('connection');
   const [ref, setRef] = useState('');
   const [deleting, setDeleting] = useState<SecretView | null>(null);
   const [actionError, setActionError] = useState<{ error: unknown; name: string | null } | null>(null);
@@ -173,20 +167,19 @@ export function SecretsPage() {
   // A `ref` of null sends the value of the shown value field, for the `database` store.
   // The value keeps each line break of the text area.
   const save = useMutation({
-    mutationFn: (body: { name: string; kind: Kind; ref: string | null }) =>
+    mutationFn: (body: { name: string; ref: string | null }) =>
       api.request<null>(secretPath(body.name), {
         method: 'PUT',
         body:
           body.ref === null
-            ? { kind: body.kind, value: (valueArea.current ?? valueInput.current)?.value ?? '' }
-            : { kind: body.kind, ref: body.ref },
+            ? { value: (valueArea.current ?? valueInput.current)?.value ?? '' }
+            : { ref: body.ref },
       }),
     onSettled: () => {
       for (const field of [valueInput.current, valueArea.current]) if (field !== null) field.value = '';
     },
     onSuccess: (_result, body) => {
       setName('');
-      setKind('connection');
       setRef('');
       return changed(t(body.ref === null ? 'secrets.savedValue' : 'secrets.saved', { name: body.name }));
     },
@@ -212,13 +205,12 @@ export function SecretsPage() {
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    save.mutate({ name: name.trim(), kind, ref: valueMode ? null : ref.trim() });
+    save.mutate({ name: name.trim(), ref: valueMode ? null : ref.trim() });
   };
 
-  /** Puts the name, the kind and the reference of a secret in the form, to replace its reference or its value. */
+  /** Puts the name and the reference of a secret in the form, to replace its reference or its value. */
   const edit = (secret: SecretView): void => {
     setName(secret.name);
-    setKind(secret.kind);
     setRef(secret.ref);
     (valueMode ? (valueArea.current ?? valueInput.current) : refInput.current)?.focus();
   };
@@ -280,20 +272,10 @@ export function SecretsPage() {
       <section aria-labelledby="secrets-set">
         <SectionTitle id="secrets-set">{t('secrets.set')}</SectionTitle>
         <p className="mb-3 text-sm text-muted-foreground">{t(valueMode ? 'secrets.setTextDatabase' : 'secrets.setText')}</p>
-        <form aria-labelledby="secrets-set" className="grid gap-3 sm:grid-cols-[1fr_auto_2fr_auto]" onSubmit={submit}>
+        <form aria-labelledby="secrets-set" className="grid gap-3 sm:grid-cols-[1fr_2fr_auto]" onSubmit={submit}>
           <div className="grid gap-1">
             <Label htmlFor="secret-name">{t('secrets.name')}</Label>
             <Input id="secret-name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={256} autoComplete="off" />
-          </div>
-          <div className="grid gap-1">
-            <Label htmlFor="secret-kind">{t('secrets.kind')}</Label>
-            <NativeSelect id="secret-kind" value={kind} onChange={(event) => setKind(event.target.value as Kind)}>
-              {KINDS.map((item) => (
-                <NativeSelectOption key={item} value={item}>
-                  {t(`secrets.kind.${item}` as MessageKey)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
           </div>
           {valueMode ? (
             <div className="grid gap-1">
@@ -326,7 +308,7 @@ export function SecretsPage() {
             </Button>
           </div>
           {valueMode && (
-            <div className="grid gap-1 sm:col-span-4">
+            <div className="grid gap-1 sm:col-span-3">
               <div className="flex items-center gap-2">
                 <Checkbox
                   id="secret-multiline"
@@ -353,7 +335,6 @@ export function SecretsPage() {
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">{t('secrets.column.name')}</TableHead>
-                <TableHead scope="col">{t('secrets.column.kind')}</TableHead>
                 <TableHead scope="col">{t('secrets.column.ref')}</TableHead>
                 <TableHead scope="col">{t('secrets.column.usedBy')}</TableHead>
                 <TableHead scope="col">{t('secrets.column.changed')}</TableHead>
@@ -365,7 +346,6 @@ export function SecretsPage() {
               {items.map((secret) => (
                 <TableRow key={secret.name} data-secret={secret.name}>
                   <TableCell className="font-medium break-all">{secret.name}</TableCell>
-                  <TableCell>{t(`secrets.kind.${secret.kind}` as MessageKey)}</TableCell>
                   <TableCell className="font-mono text-xs break-all" data-secret-ref>
                     {secret.ref}
                   </TableCell>

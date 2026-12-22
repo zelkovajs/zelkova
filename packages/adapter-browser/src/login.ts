@@ -1,16 +1,19 @@
+import { lstat, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import type { Interface } from 'node:readline';
 
-import { filterStorageState } from '@zelkovajs/adapter-kit/contracts';
+import { filterStorageState, sealSessionFile, sessionFilePublicKey } from '@zelkovajs/adapter-kit/contracts';
 import { chromium } from 'playwright-core';
+import type { StorageState } from '@zelkovajs/adapter-kit/contracts';
 import type { Browser, BrowserContext, LaunchOptions } from 'playwright-core';
 
 import { INSTALL_CHROMIUM } from './install-chromium.js';
 
 // The command `zelkova-browser login`. The person logs in on their own computer, and the command
-// sends the session to the instance with a one-time upload code. The command keeps no
-// copy of the session in a file. No error and no output line holds a cookie, a storage
-// value or the code.
+// sends the session to the instance with a one-time upload code. With `--session-file`, the
+// command sends no request: it encrypts the session to a one-time key of the instance and
+// writes it to a file (#887). The command keeps no plain copy of the session in a file. No
+// error and no output line holds a cookie, a storage value or the code.
 
 /** The standard streams of the command. */
 export interface LoginStreams {
@@ -33,7 +36,10 @@ export interface LoginOptions {
 
 export const LOGIN_USAGE =
   'Usage: zelkova-browser login <connection> --url <instance URL> [--identity-proxy]\n' +
-  '         [--channel <channel> | --executable-path <path>] [--browser-arg <argument>]... [--no-device-bound-sessions]\n';
+  '         [--channel <channel> | --executable-path <path>] [--browser-arg <argument>]... [--no-device-bound-sessions]\n' +
+  '         [--cdp-url <address of a browser on this computer>]\n' +
+  '       zelkova-browser login <connection> --url <instance URL> --session-file <path> --public-key <key>\n' +
+  '         --login-url <URL> --origin <origin>... [the browser flags above]\n';
 
 /** The text after an error of a used code. */
 const NEW_CODE = 'Create a new upload code on the Connections page, and run the command again.';
@@ -50,8 +56,18 @@ const DBSC_FLAG = '--no-device-bound-sessions';
 /** The flag that adds one launch argument to the login browser. The person can give it more than once. */
 const ARG_FLAG = '--browser-arg';
 
-/** The flags that take a value. Each flag except `--browser-arg` can occur once. */
-const VALUE_FLAGS = ['--url', '--channel', '--executable-path', ARG_FLAG];
+/** The flag that connects to a browser that the person started, in place of a launch (#896). */
+const CDP_FLAG = '--cdp-url';
+
+/** The flags that choose the launch. The command starts no browser with `--cdp-url`, so it refuses each one with it. */
+const LAUNCH_FLAGS = ['--channel', '--executable-path', ARG_FLAG, DBSC_FLAG];
+
+/** The flags of the session file mode (#887). The console gives each one in its command line. */
+const FILE_FLAGS = ['--session-file', '--public-key', '--login-url', '--origin'];
+
+/** The flags that take a value. Each flag except `--browser-arg` and `--origin` can occur once. */
+const VALUE_FLAGS = ['--url', '--channel', '--executable-path', ARG_FLAG, CDP_FLAG, ...FILE_FLAGS];
+const REPEATED_FLAGS = [ARG_FLAG, '--origin'];
 
 /**
  * The Chrome features of DBSC. A bound session needs a key that stays on the login
@@ -136,6 +152,10 @@ export interface LoginArgs {
   executablePath?: string;
   browserArgs: string[];
   deviceBoundSessions: boolean;
+  /** The address of the debugging port of a browser that the person started (#896). */
+  cdpUrl?: string;
+  /** The session file mode: the path of the new file and the values of the console. */
+  file?: { path: string; publicKey: string; loginUrl: string; origins: string[] };
 }
 
 function readArgs(args: readonly string[]): LoginArgs | undefined {
@@ -153,13 +173,22 @@ function readArgs(args: readonly string[]): LoginArgs | undefined {
       values.push(value);
       index += 1;
     } else return undefined;
-    if (values.length > 1 && flag !== ARG_FLAG) return undefined;
+    if (values.length > 1 && !REPEATED_FLAGS.includes(flag)) return undefined;
   }
   const url = flags.get('--url')?.[0];
   const channel = flags.get('--channel')?.[0];
   const executablePath = flags.get('--executable-path')?.[0];
   // playwright-core uses one of the two, so the command refuses the pair.
   if (url === undefined || (channel !== undefined && executablePath !== undefined)) return undefined;
+  const cdpUrl = flags.get(CDP_FLAG)?.[0];
+  if (cdpUrl !== undefined && LAUNCH_FLAGS.some((flag) => flags.has(flag))) return undefined;
+  // The file mode needs each of its flags. It sends no request, so it has no identity proxy.
+  const given = FILE_FLAGS.filter((flag) => flags.has(flag));
+  if (given.length > 0 && (given.length < FILE_FLAGS.length || flags.has(PROXY_FLAG))) return undefined;
+  const file =
+    given.length > 0
+      ? { path: flags.get('--session-file')![0]!, publicKey: flags.get('--public-key')![0]!, loginUrl: flags.get('--login-url')![0]!, origins: flags.get('--origin')! }
+      : undefined;
   return {
     connection,
     url,
@@ -168,6 +197,8 @@ function readArgs(args: readonly string[]): LoginArgs | undefined {
     ...(executablePath !== undefined ? { executablePath } : {}),
     browserArgs: flags.get(ARG_FLAG) ?? [],
     deviceBoundSessions: !flags.has(DBSC_FLAG),
+    ...(cdpUrl !== undefined ? { cdpUrl } : {}),
+    ...(file !== undefined ? { file } : {}),
   };
 }
 
@@ -212,6 +243,23 @@ function instanceUrl(value: string): URL {
   url.hash = '';
   if (!url.pathname.endsWith('/')) url.pathname += '/';
   return url;
+}
+
+/**
+ * The debugging address of a browser on this computer (#896). The port gives full control
+ * of the browser, so the command connects to no other computer.
+ */
+function debuggingUrl(value: string): string {
+  let url: URL | null = null;
+  try {
+    url = new URL(value);
+  } catch {
+    // The check below refuses it.
+  }
+  if (url === null || !['http:', 'ws:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new LoginError('The --cdp-url must be an http or ws address on localhost, 127.0.0.1 or [::1].');
+  }
+  return url.href;
 }
 
 /** Reads the lines of the input. The upload code comes with hidden input on a terminal. */
@@ -294,14 +342,60 @@ async function apiError(response: Response, used = false, proxy = false): Promis
   return used ? `${message} ${NEW_CODE}` : message;
 }
 
+/** The text of an http or https origin, or null. */
+function originText(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The session file mode (#887). The command checks the values of the console and the
+ * path first, so the person does not log in for nothing. It sends no request. It writes
+ * the encrypted file with the mode 0600, and it refuses a path that exists.
+ */
+async function writeSessionFile(
+  file: NonNullable<LoginArgs['file']>,
+  name: string,
+  base: URL,
+  signIn: (origins: readonly string[]) => Promise<StorageState>,
+  streams: LoginStreams,
+): Promise<number> {
+  try {
+    sessionFilePublicKey(file.publicKey);
+  } catch {
+    throw new LoginError('The public key is not valid. Copy the command line from the Connections page again.');
+  }
+  const origins = file.origins.map(originText);
+  if (origins.some((origin) => origin === null)) throw new LoginError('Each --origin must be an http or https origin.');
+  if (!origins.includes(originText(file.loginUrl))) throw new LoginError('The --login-url must be on one of the origins.');
+  const exists = new LoginError(`The file ${file.path} exists. Give a path of a new file.`);
+  if (await lstat(file.path).then(() => true, () => false)) throw exists;
+  const state = await signIn(origins as string[]);
+  const sealed = sealSessionFile(state, file.publicKey, name);
+  await writeFile(file.path, `${JSON.stringify(sealed)}\n`, { mode: 0o600, flag: 'wx' }).catch((error: unknown) => {
+    throw (error as NodeJS.ErrnoException).code === 'EEXIST' ? exists : new LoginError(`The command cannot write the file ${file.path}.`);
+  });
+  streams.out(
+    `The command wrote the encrypted session of ${name} to ${file.path}. Upload the file on the page of ${name} in the console at ${base.href}. ` +
+      'The key of the file works for one upload, until the time that the console showed. Delete the file after the upload.\n',
+  );
+  return 0;
+}
+
 /**
  * The command `zelkova-browser`. The subcommand `login` asks for the upload code, opens
  * Chromium at the `loginUrl` of the connection, and waits for Enter. It then sends the
  * session of the allowed origins, and prints the new status. With `--identity-proxy`, it
  * first opens the instance URL in a separate context of the same Chromium. The person
  * signs in to the proxy there, and each request to the instance carries the cookies of
- * that context for the instance URL.
- * @returns the exit code: 0 for a saved session, 1 for an error, 2 for a usage error.
+ * that context for the instance URL. With `--session-file`, it asks for no code and sends
+ * no request: it writes the encrypted session to the file (#887). With `--cdp-url`, it
+ * connects to a browser that the person started, and it starts no browser (#896).
+ * @returns the exit code: 0 for a saved session or a written file, 1 for an error, 2 for a usage error.
  */
 export async function main(args: readonly string[], streams: LoginStreams, options: LoginOptions = {}): Promise<number> {
   const parsed = readArgs(args);
@@ -322,13 +416,19 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
   let browser = null as Browser | null;
   try {
     const base = instanceUrl(parsed.url);
-    const target = new URL(`v1/browser-connections/${encodeURIComponent(name)}`, base);
-    streams.err('Paste the upload code from the Connections page, and press Enter: ');
-    const code = (await input.hidden()).trim();
-    if (streams.in.isTTY === true) streams.err('\n');
     const chosen = parsed.channel !== undefined || parsed.executablePath !== undefined;
+    const cdpUrl = parsed.cdpUrl === undefined ? undefined : debuggingUrl(parsed.cdpUrl);
+    // With `--cdp-url`, the command opens its own context in the browser of the person. It
+    // does not read or change the default context of that browser. `close` in `finally`
+    // then removes only that context and disconnects, and the browser stays open.
+    const connect = (url: string): Promise<Browser> =>
+      chromium.connectOverCDP(url).catch(() => {
+        throw new LoginError(
+          `The command cannot connect to the browser at ${url}. Start Chrome with --remote-debugging-port and a new, empty --user-data-dir. Then run the command again.`,
+        );
+      });
     const start = async (): Promise<Browser> =>
-      (browser ??= await launch(launchOptions(parsed)).catch((error: unknown) => {
+      (browser ??= cdpUrl !== undefined ? await connect(cdpUrl) : await launch(launchOptions(parsed)).catch((error: unknown) => {
         // The command does not try again without the sandbox.
         const text = error instanceof Error ? error.message : '';
         if (SANDBOX_FAILURES.some((failure) => text.includes(failure))) {
@@ -344,6 +444,42 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
             : `The command cannot start Chromium. ${INSTALL_CHROMIUM} Then run the command again.`,
         );
       }));
+
+    /** Opens the login page in a new context, and waits for Enter. */
+    const openLogin = async (loginUrl: string): Promise<BrowserContext> => {
+      const context = await (await start()).newContext();
+      const page = await context.newPage();
+      await page.goto(loginUrl).catch(() => {
+        throw new LoginError(`The browser cannot open ${loginUrl}.`);
+      });
+      streams.err(`Log in to ${name} in the browser window. Then press Enter here: `);
+      await input.line();
+      return context;
+    };
+    /** The state of the allowed origins. An empty state asks for Enter again. */
+    const readSession = async (context: BrowserContext, origins: readonly string[]): Promise<StorageState> => {
+      for (;;) {
+        const state = filterStorageState(
+          await context.storageState({ indexedDB: true }).catch(() => {
+            throw new LoginError('The browser closed before the command read the session. Run the command again.');
+          }),
+          origins,
+        );
+        if (state.cookies.length > 0 || state.origins.length > 0) return state;
+        streams.err('The browser holds no session of the site. Log in in the browser window. Then press Enter here: ');
+        await input.line();
+      }
+    };
+
+    if (parsed.file !== undefined) {
+      const file = parsed.file;
+      return await writeSessionFile(file, name, base, async (origins) => readSession(await openLogin(file.loginUrl), origins), streams);
+    }
+
+    const target = new URL(`v1/browser-connections/${encodeURIComponent(name)}`, base);
+    streams.err('Paste the upload code from the Connections page, and press Enter: ');
+    const code = (await input.hidden()).trim();
+    if (streams.in.isTTY === true) streams.err('\n');
 
     // The proxy sign-in has its own context, so the session of the site never holds the
     // proxy cookies, and the proxy never gets the cookies of the site.
@@ -383,27 +519,10 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     // The server refuses such an upload, so the person does not log in for nothing.
     if (connection.inUse === false) throw new LoginError(`The code of the application no longer declares the connection ${name}.`);
 
-    const context = await (await start()).newContext();
-    const page = await context.newPage();
-    await page.goto(connection.loginUrl).catch(() => {
-      throw new LoginError(`The browser cannot open ${connection.loginUrl}.`);
-    });
-    streams.err(`Log in to ${name} in the browser window. Then press Enter here: `);
-    await input.line();
-
+    const context = await openLogin(connection.loginUrl);
     for (;;) {
-      const state = filterStorageState(
-        await context.storageState({ indexedDB: true }).catch(() => {
-          throw new LoginError('The browser closed before the command read the session. Run the command again.');
-        }),
-        connection.origins,
-      );
       // An Enter before the login sends no empty session, so the code stays valid.
-      if (state.cookies.length === 0 && state.origins.length === 0) {
-        streams.err('The browser holds no session of the site. Log in in the browser window. Then press Enter here: ');
-        await input.line();
-        continue;
-      }
+      const state = await readSession(context, connection.origins);
       const sent = await call('PUT', new URL(`${target.pathname}/session`, base), state);
       // 503: no free browser context or no browser worker. The code stays valid.
       if (sent.status === 503) {

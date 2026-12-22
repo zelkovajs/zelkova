@@ -52,7 +52,7 @@ async function open(service: LinkProviderName = 'slack'): Promise<Harness> {
   const alice = session(owner.account.id);
   const invited = await h.identity.admin.invite(alice, { email: 'bob@example.com', displayName: 'Bob' });
   expect((await send(h.identity, 'POST', `/auth/invite/${tokenOf(invited.inviteUrl)}`, { body: { password: PASSWORD } })).status).toBe(200);
-  await putSecret(h, SECRET_NAME, 'adapter', FAKE_CLIENT_SECRET, alice.accountId);
+  await putSecret(h, SECRET_NAME, FAKE_CLIENT_SECRET, alice.accountId);
   harness = { ...h, clock, provider, service, alice, bob: session(invited.account.id) };
   return harness;
 }

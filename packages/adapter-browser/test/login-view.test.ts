@@ -248,7 +248,7 @@ describe.skipIf(!hasChromium())('the login view on the test worker and the fake 
     expect(run.result).toEqual({ rows: 2 });
   }, 120_000);
 
-  it('a link to a different origin does not load in the view, and a cancel saves nothing and leaves no context', async () => {
+  it('a link to a different origin does not load in the view, Back and Forward do not load it either, and a cancel saves nothing and leaves no context', async () => {
     const before = await connectionOf('links');
     const view = await openView('links');
     view.key('Tab', 9);
@@ -268,6 +268,17 @@ describe.skipIf(!hasChromium())('the login view on the test worker and the fake 
     view.key('Enter', 13, '\r');
     // The filter proxy answers 403, so the page gets no reply from the other origin.
     await expect.poll(() => page.url(), { timeout: 10_000 }).toBe(`${elsewhere.origin}/`);
+    expect(await page.content()).not.toContain('elsewhere');
+    expect(elsewhere.requests).toBe(0);
+
+    // The URL bar of the console follows the page, and Back and Forward move it in its history (#885).
+    const lastPage = () => view.messages.filter((message) => message.type === 'page').at(-1);
+    await expect.poll(lastPage, { timeout: 10_000 }).toEqual({ type: 'page', url: `${elsewhere.origin}/`, back: true, forward: false });
+    view.ws.send(JSON.stringify({ type: 'back' }));
+    await expect.poll(lastPage, { timeout: 10_000 }).toEqual({ type: 'page', url: `${site.origin}/`, back: true, forward: true });
+    view.ws.send(JSON.stringify({ type: 'forward' }));
+    await expect.poll(lastPage, { timeout: 10_000 }).toEqual({ type: 'page', url: `${elsewhere.origin}/`, back: true, forward: false });
+    // The filter proxy refuses the other origin again.
     expect(await page.content()).not.toContain('elsewhere');
     expect(elsewhere.requests).toBe(0);
 

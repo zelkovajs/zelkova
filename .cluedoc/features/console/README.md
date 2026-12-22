@@ -74,7 +74,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/runs` | the runs of the person, page by page. For `zelkova:runs-all`, the field "Show" also gives "All runs" and each account, with the columns Account and Trigger (#708) | `GET /v1/runs`, `GET /v1/runs?all=true`, `GET /v1/runs?account=<id>`, `GET /v1/admin/accounts` |
 | `/runs/<id>` | status, times, cancel reason, restricted models, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/connections` | Connections: the browser connections that the person owns, or each one for `zelkova:adapters` | `GET /v1/browser-connections` |
-| `/connections/<name>` | one browser connection: Log out, Log in with the command line, Log in in the console, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../upload-codes`, `GET /v1/admin/accounts?kind=person` |
+| `/connections/<name>` | one browser connection: Log out, Log in with the command line, Log in with a session file, Upload a session file, Log in in the console, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../upload-codes`, `POST .../session-file-keys`, `PUT .../session-file`, `GET /v1/admin/accounts?kind=person` |
 | `/connections/<name>/login` | the login view: the screen of the site on the worker, with Cancel | the WebSocket `GET /v1/browser-connections/<name>/login-view` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
 | `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
@@ -262,15 +262,15 @@ The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkov
 ```
  Secrets (/admin/secrets, pages/secrets.tsx)
  +-- Secret store: ID fake   Status OK   Master key provider env   [Reload]
- +-- Set a secret: Name  Kind [Connection v]  Reference  [Save]
+ +-- Set a secret: Name  Reference  [Save]
  +-- Secrets
-     Name              | Kind       | Reference                | Used by        | Last change    | Last read on this instance        | Actions
-     connection.crm-db | Connection | vault/connection.crm-db  | adapter:crm-db | acc_... 10:01  | OK 10:01                          | [...] Change, Delete
-     model.extra       | Model      | vault/model.extra        | Not used       | acc_... 10:02  | not_found 10:03 The old value ... | [...] Change, Delete
+     Name              | Reference                | Used by        | Last change    | Last read on this instance        | Actions
+     connection.crm-db | vault/connection.crm-db  | adapter:crm-db | acc_... 10:01  | OK 10:01                          | [...] Change, Delete
+     model.extra       | vault/model.extra        | Not used       | acc_... 10:02  | not_found 10:03 The old value ... | [...] Change, Delete
 ```
 
-- "Save" sends `PUT /v1/admin/secrets/<name>` with `{ kind, ref }`. "Change" puts the name, the kind and the reference of a row in the form.
-- With the `database` store, "Save" sends `{ kind, value }`. Only the password field holds the value. React state and the mutation variables hold no value. The page reads the field when it sends the request, and clears the field after each response. The text area of a value with more than one line follows the same rule. It has `spellcheck=false` and `autocomplete=off`, and its help text states that it shows the value while the administrator types it. The page sends each line break as the text area holds it. "Change" puts the name and the kind in the form, and moves the focus to the empty Value field. The delete text says that Zelkova deletes the value too.
+- "Save" sends `PUT /v1/admin/secrets/<name>` with `{ ref }`. "Change" puts the name and the reference of a row in the form.
+- With the `database` store, "Save" sends `{ value }`. Only the password field holds the value. React state and the mutation variables hold no value. The page reads the field when it sends the request, and clears the field after each response. The text area of a value with more than one line follows the same rule. It has `spellcheck=false` and `autocomplete=off`, and its help text states that it shows the value while the administrator types it. The page sends each line break as the text area holds it. "Change" puts the name in the form, and moves the focus to the empty Value field. The delete text says that Zelkova deletes the value too.
 - "Reload" sends `POST /v1/admin/secrets/reload`, and the page names each secret whose value changed on this instance.
 - A failed read shows its code. The cell says "The old value stays in use" if `hasValue` is true, and "This instance has no value" if not.
 - A delete opens a confirmation that names the secret. The store refuses a secret in use with `409 conflict`, and the page names each user from `details.usedBy`.
@@ -649,6 +649,7 @@ The console takes the type of the wait from the core contracts with `import type
 
 - The API answers an empty list to a member who owns no connection. The page then names `zelkova:adapters`.
 - "Log in with the command line" creates an upload code. A dialog shows the code and the command `zelkova-browser login <name> --url <origin>` once, with copy buttons and a warning. The mutation has `gcTime: 0`, and a close resets it, so no state keeps the code.
+- "Log in with a session file" creates a one-time public key (#887). A dialog shows the command line with `--session-file`, the public key, the login address and the origins. "Upload a session file" is a file field. The page reads the file in memory and sends it with `PUT .../session-file`. The mutation has `gcTime: 0`. A file that is not JSON sends nothing.
 - "Log out" opens a confirmation that names the connection, then sends `DELETE .../session`.
 - Each admin form sends `PATCH` with one field. With `zelkova:accounts`, the owner field is a select of the active people. Without it, the field takes an account ID.
 - The page shows "The check does not run" when a check setting has no owner or a suspended owner. It also shows it when `check.paused` is `true` (#607). Then a suspension of the owner paused the check record, and the reactivation did not turn it on. A save of the check setting turns it on again.
@@ -675,7 +676,9 @@ sequenceDiagram
 
 - The page draws each frame on a canvas with `createImageBitmap`. A change of the canvas size clears it, so the page sets the size once, at `ready`.
 - A hidden `textarea` takes the keys, because an input method composes text only in an editable element. During a composition, the page sends no key. At `compositionend` and at a paste, it sends the text.
-- The page needs no change of the content security policy: it uses no `style` attribute and no `blob:` image.
+- The page needs no change of the content security policy: it uses no `style` attribute and no `blob:` image. React sets the position of a scrollbar thumb through the CSSOM, and the policy allows that.
+- Above the canvas, Back, Forward and a read-only URL bar follow the `page` message (#885). Back and Forward send `back` and `forward`. The page sends no URL.
+- A scrollbar shows when the `scroll` message gives a page that is larger than the viewport. A drag of its thumb sends `scroll` with the new position.
 - The viewport is the width of the page, at most 1280, with the shape 16:9.
 - `busy` shows the name of the person who has the view open. A closed view shows its reason and a button that opens the view again.
 - The cleanup of the effect closes the WebSocket, so a person who leaves the page closes the view.

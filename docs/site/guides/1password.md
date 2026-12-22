@@ -76,7 +76,7 @@ Set the reference with the API:
 PUT /v1/admin/secrets/connection.crm-db
 Content-Type: application/json
 
-{ "kind": "connection", "ref": "op://Zelkova/crm-db/password" }
+{ "ref": "op://Zelkova/crm-db/password" }
 ```
 
 If two items have the same name, the read fails with `conflict`. Use the ID of the item

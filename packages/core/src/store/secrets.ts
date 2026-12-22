@@ -8,16 +8,14 @@ import { ZelkovaError, isSecretName, toZelkovaError, writeLine } from '../contra
 import type { AccountId, Clock, ErrorCode, LogEntry, OutputLine, Timer } from '../contracts/index.js';
 
 import type { Database, Transaction } from './database.js';
-import { isDatabaseSecretStore } from './database-secret-store.js';
-import type { SecretInfo, SecretKind, SecretStore, StoreContribution } from './types.js';
+import { isDatabaseSecretStore, isUserRow } from './database-secret-store.js';
+import type { SecretInfo, SecretStore, StoreContribution } from './types.js';
 
 /** The channel of the `NOTIFY` that `put`, `delete` and `reload` send. */
 export const SECRETS_CHANNEL = 'zelkova_secrets';
 
 /** The start of the payload of the `NOTIFY` of a reload. The ID of the instance follows it. */
 const RELOAD_PREFIX = '*:';
-
-const SECRET_KINDS: readonly SecretKind[] = ['connection', 'model', 'adapter'];
 
 /**
  * The part of the logger that the secret store needs. The logger of `@zelkovajs/logger`
@@ -76,7 +74,7 @@ function digestOf(value: string): string {
 /**
  * The secret store of milestone 7. A secret store adapter holds each value: the
  * `database` store of the core, or a store outside Zelkova. The table `secret_refs`
- * keeps the name, the kind and the reference of each secret. The store keeps the last good value of each name in memory, and reads the
+ * keeps the name and the reference of each secret. The store keeps the last good value of each name in memory, and reads the
  * values again after a change.
  */
 export function createSecretStore(options: SecretStoreOptions): SecretStoreInternals {
@@ -318,11 +316,8 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
       timer = undefined;
     },
 
-    async put(name, kind, source, actor) {
+    async put(name, source, actor) {
       checkNewName(name);
-      if (!SECRET_KINDS.includes(kind)) {
-        throw new ZelkovaError('invalid_input', `The secret kind "${String(kind)}" is not known.`, { kind });
-      }
       const target = requireAdapter();
       const hasValue = typeof source === 'object' && source !== null && 'value' in source;
       const hasRef = typeof source === 'object' && source !== null && 'ref' in source;
@@ -361,14 +356,14 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
       ownPuts.set(name, { ref, at: now.getTime() });
       try {
         await db.transaction().execute(async (tx) => {
-          if (database !== null && value !== null) await database.write(tx, { name, kind, value, at: now, actor });
+          if (database !== null && value !== null) await database.write(tx, { name, value, at: now, actor });
           await tx
             .insertInto('secret_refs')
-            .values({ name, kind, ref, updated_at: now, updated_by: actor })
-            .onConflict((oc) => oc.column('name').doUpdateSet({ kind, ref, updated_at: now, updated_by: actor }))
+            .values({ name, ref, updated_at: now, updated_by: actor })
+            .onConflict((oc) => oc.column('name').doUpdateSet({ ref, updated_at: now, updated_by: actor }))
             .execute();
           await sql`select pg_notify(${SECRETS_CHANNEL}, ${name})`.execute(tx);
-          await logger.writeInTx(tx, adminEntry('secret.put', actor, { secret: name, secretKind: kind, ref }));
+          await logger.writeInTx(tx, adminEntry('secret.put', actor, { secret: name, ref }));
         });
       } catch (error) {
         ownPuts.delete(name);
@@ -399,12 +394,11 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
     async list(): Promise<SecretInfo[]> {
       const rows = await db
         .selectFrom('secret_refs')
-        .select(['name', 'kind', 'ref', 'updated_at', 'updated_by'])
+        .select(['name', 'ref', 'updated_at', 'updated_by'])
         .orderBy('name')
         .execute();
       return rows.map((row) => ({
         name: row.name,
-        kind: row.kind,
         ref: row.ref,
         usedBy: referencesTo(row.name),
         updatedAt: new Date(row.updated_at).toISOString(),
@@ -425,14 +419,14 @@ export function createSecretStore(options: SecretStoreOptions): SecretStoreInter
       }
       const logger = requireLogger();
       await db.transaction().execute(async (tx) => {
-        const deleted = await tx.deleteFrom('secret_refs').where('name', '=', name).returning(['kind', 'ref']).executeTakeFirst();
+        const deleted = await tx.deleteFrom('secret_refs').where('name', '=', name).returning('ref').executeTakeFirst();
         if (deleted === undefined) {
           throw new ZelkovaError('not_found', `The secret "${name}" does not exist.`, { secret: name });
         }
         // With each store: otherwise the upgrade hook of the next `zelkova migrate` adds the reference again.
-        await tx.deleteFrom('secrets').where('name', '=', name).where('kind', '<>', 'internal').execute();
+        await tx.deleteFrom('secrets').where('name', '=', name).where(isUserRow).execute();
         await sql`select pg_notify(${SECRETS_CHANNEL}, ${name})`.execute(tx);
-        await logger.writeInTx(tx, adminEntry('secret.delete', actor, { secret: name, secretKind: deleted.kind, ref: deleted.ref }));
+        await logger.writeInTx(tx, adminEntry('secret.delete', actor, { secret: name, ref: deleted.ref }));
       });
       values.delete(name);
       lastReads.delete(name);

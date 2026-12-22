@@ -1,5 +1,5 @@
 import { writeLine } from '../contracts/index.js';
-import type { Clock, LoginViewInput, OutputLine, Timer } from '../contracts/index.js';
+import type { Clock, LoginViewInput, LoginViewMessage, OutputLine, Timer } from '../contracts/index.js';
 import type { LoginViewPage, StorageState } from '@zelkovajs/adapter-kit/contracts';
 
 // The login view of a browser connection (#417). One view
@@ -19,12 +19,16 @@ export const LOGIN_VIEW_MAX_TEXT = 10_000;
 
 export type LoginViewResult = 'saved' | 'cancelled' | 'timeout' | 'error';
 export type LoginViewState = { kind: 'saved' } | { kind: 'closed'; reason: Exclude<LoginViewResult, 'saved'> };
+/** The URL and the history of the relayed page, or its scroll position (#885). */
+export type LoginViewUpdate = Extract<LoginViewMessage, { type: 'page' | 'scroll' }>;
 
 export interface LoginView {
   /** Each JPEG frame of the screen. A new listener gets the last frame at once, because a still page sends no new frame. */
   onFrame(listener: (jpeg: Buffer) => void): void;
   /** The end of the view. A listener after the end gets the end state at once. */
   onState(listener: (state: LoginViewState) => void): void;
+  /** Each change of the URL, the history or the scroll position of the relayed page. A new listener gets the last ones at once. */
+  onUpdate(listener: (update: LoginViewUpdate) => void): void;
   /** Sends one input event to the page. After the end, it does nothing. */
   input(event: LoginViewInput): Promise<void>;
   /** Closes the view and saves nothing. */
@@ -60,7 +64,7 @@ const BUTTONS = ['left', 'middle', 'right'] as const;
 
 /** The CDP calls of one input event (decision 0008, check 6). */
 function cdpCalls(event: LoginViewInput): Array<[string, Record<string, unknown>]> {
-  const modifiers = event.type === 'text' ? 0 : event.modifiers;
+  const modifiers = 'modifiers' in event ? event.modifiers : 0;
   switch (event.type) {
     case 'text':
       return [['Input.insertText', { text: event.text.slice(0, LOGIN_VIEW_MAX_TEXT) }]];
@@ -71,6 +75,12 @@ function cdpCalls(event: LoginViewInput): Array<[string, Record<string, unknown>
     }
     case 'wheel':
       return [['Input.dispatchMouseEvent', { type: 'mouseWheel', x: event.x, y: event.y, deltaX: event.deltaX, deltaY: event.deltaY, modifiers }]];
+    case 'scroll':
+      // The core makes the script from two numbers. The console sends no script.
+      return [['Runtime.evaluate', { expression: `window.scrollTo(${event.x}, ${event.y})` }]];
+    case 'back':
+    case 'forward':
+      return [];
     default: {
       const move = event.type === 'mousemove';
       return [
@@ -91,6 +101,44 @@ function cdpCalls(event: LoginViewInput): Array<[string, Record<string, unknown>
   }
 }
 
+/** The part of the answer of `Page.getNavigationHistory` that the view reads. */
+interface NavigationHistory {
+  currentIndex?: number;
+  entries?: Array<{ id: number; url: string }>;
+}
+
+/** The part of the answer of `Page.getLayoutMetrics` that the view reads. */
+interface LayoutMetrics {
+  cssContentSize?: { width: number; height: number };
+  cssVisualViewport?: { pageX: number; pageY: number };
+}
+
+/**
+ * Gives a function that runs `read` now, or once more after the run in progress. So the
+ * last run reads the newest state of the page.
+ */
+function coalesce(read: () => Promise<void>): () => void {
+  let running = false;
+  let again = false;
+  const run = (): void => {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    void read()
+      .catch(() => {})
+      .finally(() => {
+        running = false;
+        if (again) {
+          again = false;
+          run();
+        }
+      });
+  };
+  return run;
+}
+
 /**
  * Starts the screencast of the page, and gives the login view. The view ends at a saved
  * session, at `close`, at the timeout, at an error of the save, or when the person can
@@ -100,6 +148,9 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
   const { page, clock } = options;
   const frameListeners = new Set<(jpeg: Buffer) => void>();
   const stateListeners = new Set<(state: LoginViewState) => void>();
+  const updateListeners = new Set<(update: LoginViewUpdate) => void>();
+  /** The last update of each type, for a new listener. */
+  const updates = new Map<LoginViewUpdate['type'], LoginViewUpdate>();
   let last: Buffer | null = null;
   let final: LoginViewState | null = null;
   let ending: Promise<void> | null = null;
@@ -116,6 +167,7 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
       tick?.cancel();
       timeout.cancel();
       frameListeners.clear();
+      updateListeners.clear();
       last = null;
       await page.close().catch(() => {});
       await options.finish(result).catch((error: unknown) => {
@@ -191,6 +243,37 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
     }, LOGIN_VIEW_CHECK_MS);
   };
 
+  /** Sends the update to each listener, if it differs from the last update of its type. */
+  const publish = (update: LoginViewUpdate): void => {
+    if (ending !== null || JSON.stringify(updates.get(update.type)) === JSON.stringify(update)) return;
+    updates.set(update.type, update);
+    for (const listener of updateListeners) listener(update);
+  };
+
+  /**
+   * The history of the relayed page: the entries, and the index of the current entry. A
+   * new page starts at `about:blank`, so the history leaves out each `about:blank` entry
+   * before the first page of the site.
+   */
+  const history = async (): Promise<{ index: number; entries: Array<{ id: number; url: string }> }> => {
+    const answer = (await page.send('Page.getNavigationHistory')) as NavigationHistory;
+    const entries = answer.entries ?? [];
+    const start = Math.max(0, entries.findIndex((entry) => entry.url !== 'about:blank'));
+    return { index: (answer.currentIndex ?? -1) - start, entries: entries.slice(start) };
+  };
+
+  const readPage = coalesce(async () => {
+    const { index, entries } = await history();
+    const entry = entries[index];
+    if (entry !== undefined) publish({ type: 'page', url: entry.url, back: index > 0, forward: index < entries.length - 1 });
+  });
+
+  const readScroll = coalesce(async () => {
+    const { cssContentSize: size, cssVisualViewport: view } = (await page.send('Page.getLayoutMetrics')) as LayoutMetrics;
+    if (size === undefined || view === undefined) return;
+    publish({ type: 'scroll', x: Math.round(view.pageX), y: Math.round(view.pageY), width: Math.round(size.width), height: Math.round(size.height) });
+  });
+
   const timeout = clock.setTimeout(() => void saving.then(() => end('timeout')), options.timeoutMs);
 
   page.onFrame((frame) => {
@@ -199,8 +282,13 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
     if (ending !== null) return;
     last = Buffer.from(frame.data, 'base64');
     for (const listener of frameListeners) listener(last);
+    // A scroll, a new page and a change of the size of the page each give a new frame.
+    readScroll();
   });
-  page.onNavigate(() => void check());
+  page.onNavigate(() => {
+    readPage();
+    void check();
+  });
   try {
     await page.send('Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: options.viewport.width, maxHeight: options.viewport.height });
   } catch (error) {
@@ -208,6 +296,8 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
     throw error;
   }
   schedule();
+  // The first navigation of the page was before the start of the view.
+  readPage();
 
   return {
     onFrame(listener) {
@@ -219,8 +309,20 @@ export async function startLoginView(options: LoginViewOptions): Promise<LoginVi
       if (final !== null) listener(final);
       else stateListeners.add(listener);
     },
+    onUpdate(listener) {
+      if (ending !== null) return;
+      updateListeners.add(listener);
+      for (const update of updates.values()) listener(update);
+    },
     input(event) {
       const sent = inputs.then(async () => {
+        if (event.type === 'back' || event.type === 'forward') {
+          // The page moves only to an entry of its own history. The filter proxy still refuses each origin that the connection does not allow.
+          const { index, entries } = await history();
+          const entry = entries[index + (event.type === 'back' ? -1 : 1)];
+          if (entry !== undefined && ending === null) await page.send('Page.navigateToHistoryEntry', { entryId: entry.id });
+          return;
+        }
         for (const [method, params] of cdpCalls(event)) {
           if (ending !== null) return;
           await page.send(method, params);

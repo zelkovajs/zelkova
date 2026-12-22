@@ -43,10 +43,12 @@ export interface BrowserDriver {
   /** Opens a context with the state at the loginUrl, for the login view (#417). */
   openLoginView(state: StorageState | null, viewport: { width: number; height: number }): Promise<LoginViewPage>;
 }
+/** The page that the view relays: the login page, or the last open popup of the site (#884). */
 export interface LoginViewPage {
   /** One CDP call on the page, e.g. Page.startScreencast or Input.insertText. */
   send(method: string, params?: Record<string, unknown>): Promise<unknown>;
   onFrame(listener: (frame: { data: string; sessionId: number }) => void): void; // Page.screencastFrame
+  /** A navigation of the main frame of the relayed page, or a change of the relayed page (#885). */
   onNavigate(listener: () => void): void;
   /** Runs isLoggedIn on a second page of the same context. Gives the filtered state when it passes. */
   loggedIn(): Promise<StorageState | null>;

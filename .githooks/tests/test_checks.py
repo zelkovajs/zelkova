@@ -3,6 +3,7 @@
 Each test builds a temporary repository with a bare `origin` and a stub `gh`.
 The stub logs each call and prints a canned answer. Nothing reaches GitHub.
 """
+import fcntl
 import json
 import re
 import os
@@ -10,20 +11,29 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ZERO = "0" * 40
 GH_STUB = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 args = " ".join(sys.argv[1:])
 with open(os.environ["GH_LOG"], "a") as log:
     log.write(args + "\\n")
 answers = json.load(open(os.environ["GH_ANSWERS"]))
 for key, value in answers.items():
     if key in args:
-        print(value)
+        if isinstance(value, list):
+            # A list holds the pages of a REST answer. Like gh, the stub reads
+            # each page only with --paginate, and applies --jq to each page.
+            pages = value if "--paginate" in sys.argv else value[:1]
+            jq = sys.argv[sys.argv.index("--jq") + 1]
+            for page in pages:
+                subprocess.run(["jq", "-r", jq], input=json.dumps(page), text=True, check=True)
+        else:
+            print(value)
         break
 else:
     # The real gh writes the error body to stdout and exits 1.
@@ -81,6 +91,8 @@ class Repo(unittest.TestCase):
             self.git(cmd, check=True)
 
     def answer(self, answers):
+        # scripts/claim-issue needs a test plan in the issue body.
+        answers = {"--json body": "## Tests\n\n- Unit: x", **answers}
         self.answers.write_text(json.dumps(answers))
 
     def git(self, cmd, cwd=None, **kw):
@@ -102,6 +114,57 @@ class CheckCommit(Repo):
     def test_allows_a_commit_on_a_task_branch(self):
         self.git("git checkout -q -b fix/1-a", check=True)
         self.git("git commit -q --allow-empty -m x", check=True)
+
+
+class TestLock(Repo):
+    """The pre-commit hook runs TEST_CMD under one lock for all the worktrees."""
+
+    def setUp(self):
+        super().setUp()
+        self.tree = self.tmp / "tree"
+        self.git(f"git worktree add -q -b fix/1-a {self.tree}", check=True)
+        self.marker = self.tmp / "tests-ran"
+        hook = self.tree / ".githooks/pre-commit"
+        hook.write_text(hook.read_text().replace('TEST_CMD=""', f'TEST_CMD="touch {self.marker}"'))
+
+    @unittest.skipUnless(shutil.which("flock"), "flock is not installed")
+    def test_second_hook_waits_for_the_lock(self):
+        lock = open(self.work / ".git/test.lock", "w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        err = self.tmp / "err"
+        with open(err, "w") as err_file:
+            commit = subprocess.Popen(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.tree,
+                                      env=self.env, stdout=subprocess.DEVNULL, stderr=err_file)
+            self.addCleanup(commit.kill)
+            # The hook runs the template checks first. Wait until it reaches the lock.
+            for _ in range(600):
+                if "waits for the lock" in err.read_text() or commit.poll() is not None:
+                    break
+                time.sleep(0.1)
+            self.assertIn("waits for the lock", err.read_text())
+            time.sleep(0.5)
+            self.assertIsNone(commit.poll())
+            self.assertFalse(self.marker.exists())
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            self.assertEqual(commit.wait(timeout=60), 0, err.read_text())
+        self.assertTrue(self.marker.exists())
+
+    def test_hook_runs_the_tests_without_flock(self):
+        # A PATH that holds each command of the real PATH, but not flock.
+        bin_dir = self.tmp / "noflock"
+        bin_dir.mkdir()
+        for directory in self.env["PATH"].split(":"):
+            if not os.path.isdir(directory):
+                continue
+            for name in os.listdir(directory):
+                if name != "flock" and not (bin_dir / name).exists():
+                    (bin_dir / name).symlink_to(Path(directory) / name)
+        env = dict(self.env, PATH=str(bin_dir))
+        result = run("git commit -q --allow-empty -m x", self.tree, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("flock is not installed", result.stderr)
+        self.assertTrue(self.marker.exists())
 
 
 class CheckPush(Repo):
@@ -138,7 +201,10 @@ class CheckPush(Repo):
 
 
 class CheckPr(unittest.TestCase):
-    BODY = "## What changed\n\nX.\n\n## Review\n\nOne round.\n\nCloses #42\n"
+    BODY = (
+        "## What changed\n\nX.\n\n## Review\n\nOne round.\n\nTests:\n\n"
+        "- empty login: test/login.test.ts\n\nCloses #42\n"
+    )
 
     def check(self, title, head, base="staging", body=BODY):
         env = dict(CLEAN_ENV, PR_TITLE=title, PR_BODY=body, PR_BASE=base, PR_HEAD=head)
@@ -149,6 +215,14 @@ class CheckPr(unittest.TestCase):
 
     def test_crlf_body_passes(self):
         body = self.BODY.replace("\n", "\r\n")
+        self.assertEqual(self.check("fix: h (#42)", "fix/42-x", body=body).returncode, 0)
+
+    def test_no_behaviour_change_passes(self):
+        body = "## Review\n\nOne round.\n\nNo behaviour change: docs only.\n\nCloses #42\n"
+        self.assertEqual(self.check("docs: d (#42)", "docs/42-x", body=body).returncode, 0)
+
+    def test_issue_reference_in_review_passes(self):
+        body = "## Review\n#901 was a dependency.\nTests:\n- a: b\nCloses #42\n"
         self.assertEqual(self.check("fix: h (#42)", "fix/42-x", body=body).returncode, 0)
 
     def test_valid_release_and_hotfix_merge_pass(self):
@@ -165,6 +239,20 @@ class CheckPr(unittest.TestCase):
             "no closes": ("fix: h (#42)", "fix/42-x", "staging", "## Review\n"),
             "closes other": ("fix: h (#42)", "fix/42-x", "staging", "## Review\nCloses #420\n"),
             "no review": ("fix: h (#42)", "fix/42-x", "staging", "Closes #42\n"),
+            "no test list": ("fix: h (#42)", "fix/42-x", "staging", "## Review\nOne round.\nCloses #42\n"),
+            "empty test list": ("fix: h (#42)", "fix/42-x", "staging", "## Review\nTests:\nCloses #42\n"),
+            "items after other text": (
+                "fix: h (#42)", "fix/42-x", "staging",
+                "## Review\nTests:\nnone yet\nFindings:\n- bug: fixed\nCloses #42\n",
+            ),
+            "no behaviour change outside review": (
+                "fix: h (#42)", "fix/42-x", "staging",
+                "## What changed\nNo behaviour change\n## Review\nOne round.\nCloses #42\n",
+            ),
+            "test list outside review": (
+                "fix: h (#42)", "fix/42-x", "staging",
+                "## Review\nOne round.\n## Notes\nTests:\n- a: b\nCloses #42\n",
+            ),
             "bad branch": ("fix: h (#42)", "my-branch", "staging", self.BODY),
             "task to main": ("fix: h (#42)", "fix/42-x", "main", self.BODY),
             "hotfix to staging": ("fix: h (#42)", "hotfix/42-x", "staging", self.BODY),
@@ -175,14 +263,36 @@ class CheckPr(unittest.TestCase):
 
 
 class CheckSkills(Repo):
-    def test_identical_copies_pass_and_a_difference_fails(self):
-        for top in (".claude", ".agents"):
-            path = self.work / top / "skills" / "s"
-            path.mkdir(parents=True)
-            (path / "SKILL.md").write_text("same\n")
-        self.assertEqual(self.git("sh .githooks/check-skills").returncode, 0)
-        (self.work / ".agents/skills/s/SKILL.md").write_text("edited\n")
-        self.assertNotEqual(self.git("sh .githooks/check-skills").returncode, 0)
+    def setUp(self):
+        super().setUp()
+        (self.work / ".agents/skills/s").mkdir(parents=True)
+        (self.work / ".agents/skills/s/SKILL.md").write_text("text\n")
+        (self.work / ".claude/skills").mkdir(parents=True)
+
+    def check(self):
+        return self.git("sh .githooks/check-skills").returncode
+
+    def test_a_correct_symlink_passes(self):
+        (self.work / ".claude/skills/s").symlink_to("../../.agents/skills/s")
+        self.assertEqual(self.check(), 0)
+
+    def test_a_missing_symlink_fails(self):
+        self.assertNotEqual(self.check(), 0)
+
+    def test_a_copy_in_place_of_a_symlink_fails(self):
+        (self.work / ".claude/skills/s").mkdir()
+        (self.work / ".claude/skills/s/SKILL.md").write_text("text\n")
+        self.assertNotEqual(self.check(), 0)
+
+    def test_a_symlink_to_a_different_target_fails(self):
+        (self.work / ".claude/skills/s").symlink_to("../../.agents/skills/s")
+        (self.work / ".claude/skills/t").symlink_to("../../.agents/skills/s")
+        self.assertNotEqual(self.check(), 0)
+
+    def test_a_skill_only_in_the_claude_dir_fails(self):
+        (self.work / ".claude/skills/s").symlink_to("../../.agents/skills/s")
+        (self.work / ".claude/skills/u").mkdir()
+        self.assertNotEqual(self.check(), 0)
 
 
 class LintProse(Repo):
@@ -270,9 +380,9 @@ class LintProse(Repo):
 
 
 class UpdateSkill(Repo):
-    TABLE = ("| `cluedoc` | x | tag `v1.0.0` | `.claude/skills/` |\n"
-             "| `ponytail` | x | tag `v1.0.0` | both |\n"
-             "| `ponytail-review` | x | tag `v1.0.0` | both |\n")
+    TABLE = ("| `cluedoc` | x | tag `v1.0.0` |\n"
+             "| `ponytail` | x | tag `v1.0.0` |\n"
+             "| `ponytail-review` | x | tag `v1.0.0` |\n")
 
     def setUp(self):
         super().setUp()
@@ -283,27 +393,26 @@ class UpdateSkill(Repo):
         import base64
         return base64.b64encode(text.encode()).decode()
 
-    def test_ponytail_updates_both_skills_both_dirs_and_the_table(self):
+    def test_ponytail_updates_both_skills_in_the_agents_dir_and_the_table(self):
         self.answer({"git/ref/tags/v2.0.0": "refs/tags/v2.0.0",
                      "skills/ponytail/SKILL.md": self.b64("new ponytail\n"),
                      "skills/ponytail-review/SKILL.md": self.b64("new review\n"),
                      "LICENSE": self.b64("MIT\n")})
         result = self.git("sh scripts/update-skill ponytail v2.0.0")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for top in (".claude", ".agents"):
-            self.assertEqual((self.work / top / "skills/ponytail/SKILL.md").read_text(), "new ponytail\n")
-            self.assertEqual((self.work / top / "skills/ponytail-review/LICENSE").read_text(), "MIT\n")
+        self.assertEqual((self.work / ".agents/skills/ponytail/SKILL.md").read_text(), "new ponytail\n")
+        self.assertEqual((self.work / ".agents/skills/ponytail-review/LICENSE").read_text(), "MIT\n")
+        self.assertFalse((self.work / ".claude/skills").exists())
         table = (self.work / "AGENTS.md").read_text()
         self.assertIn("| `ponytail` | x | tag `v2.0.0` |", table)
         self.assertIn("| `ponytail-review` | x | tag `v2.0.0` |", table)
         self.assertIn("| `cluedoc` | x | tag `v1.0.0` |", table)
-        self.assertEqual(self.git("sh .githooks/check-skills").returncode, 0)
 
-    def test_cluedoc_updates_only_the_claude_dir(self):
+    def test_cluedoc_updates_the_agents_dir(self):
         self.answer({"git/ref/tags/v2.0.0": "refs/tags/v2.0.0", "SKILL.md": self.b64("new cluedoc\n")})
         self.git("sh scripts/update-skill cluedoc v2.0.0", check=True)
-        self.assertEqual((self.work / ".claude/skills/cluedoc/SKILL.md").read_text(), "new cluedoc\n")
-        self.assertFalse((self.work / ".agents/skills/cluedoc").exists())
+        self.assertEqual((self.work / ".agents/skills/cluedoc/SKILL.md").read_text(), "new cluedoc\n")
+        self.assertFalse((self.work / ".claude/skills").exists())
         self.assertIn("| `cluedoc` | x | tag `v2.0.0` |", (self.work / "AGENTS.md").read_text())
 
     def test_missing_tag_or_empty_file_changes_nothing(self):
@@ -312,8 +421,68 @@ class UpdateSkill(Repo):
             result = self.git("sh scripts/update-skill ponytail v2.0.0")
             self.assertNotEqual(result.returncode, 0, answers)
             self.assertIn("Nothing changed", result.stderr)
-            self.assertFalse((self.work / ".claude/skills/ponytail").exists())
+            self.assertFalse((self.work / ".agents/skills/ponytail").exists())
             self.assertEqual((self.work / "AGENTS.md").read_text(), self.TABLE)
+
+
+class CheckSkillUpdates(Repo):
+    TABLE = ("| `a` | [x/a](https://github.com/x/a) | tag `v1.0.0` |\n"
+             "| `b` | [x/b](https://github.com/x/b) | tag `v1.0.0` |\n"
+             "| `b-review` | [x/b](https://github.com/x/b) | tag `v1.0.0` |\n")
+
+    def setUp(self):
+        super().setUp()
+        (self.work / "AGENTS.md").write_text(self.TABLE)
+
+    def creates(self):
+        return [line for line in self.gh_calls().splitlines() if line.startswith("issue create")]
+
+    def test_new_release_opens_one_issue_for_each_repository(self):
+        self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0"})
+        result = self.git("sh scripts/check-skill-updates")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        creates = self.creates()
+        self.assertEqual(len(creates), 1, creates)
+        self.assertIn("--title Update the b skill to v2.0.0", creates[0])
+        self.assertIn("scripts/update-skill b v2.0.0", self.gh_calls())
+        self.assertIn("## Tests", self.gh_calls())
+
+    def test_existing_issue_on_a_later_page_stops_a_duplicate(self):
+        title = "Update the b skill to v2.0.0"
+        pages = [[{"title": "new issue"}], [{"title": "old issue"}, {"title": title}]]
+        self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
+                     "/issues?state=all": pages})
+        self.git("sh scripts/check-skill-updates", check=True)
+        self.assertEqual(self.creates(), [])
+        self.assertNotIn("--search", self.gh_calls())
+
+    def test_pull_request_with_the_title_does_not_stop_the_issue(self):
+        pr = {"title": "Update the b skill to v2.0.0", "pull_request": {}}
+        self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
+                     "/issues?state=all": [[pr]]})
+        self.git("sh scripts/check-skill-updates", check=True)
+        self.assertEqual(len(self.creates()), 1)
+
+    def test_similar_issue_title_does_not_stop_the_issue(self):
+        self.answer({"repos/x/a/releases/latest": "v1.0.0", "repos/x/b/releases/latest": "v2.0.0",
+                     "/issues?state=all": "Update the b skill to v2.0.0-rc1"})
+        self.git("sh scripts/check-skill-updates", check=True)
+        self.assertEqual(len(self.creates()), 1)
+
+    def test_failed_release_read_fails_and_still_checks_the_others(self):
+        self.answer({"repos/x/b/releases/latest": "v2.0.0"})
+        result = self.git("sh scripts/check-skill-updates")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("x/a", result.stderr)
+        self.assertEqual(len(self.creates()), 1)
+
+    def test_failed_issue_create_fails_and_still_checks_the_others(self):
+        self.env["GH_STRICT"] = "1"
+        self.answer({"repos/x/a/releases/latest": "v2.0.0", "repos/x/b/releases/latest": "v2.0.0",
+                     "/issues?state=all": ""})
+        result = self.git("sh scripts/check-skill-updates")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.creates()), 2)
 
 
 class Gitignore(unittest.TestCase):
@@ -405,6 +574,37 @@ class ClaimIssue(Repo):
             self.assertNotEqual(self.git("sh scripts/claim-issue 7 fix a").returncode, 0, answers)
         self.assertNotIn("refs/claims", self.git("git ls-remote origin", check=True).stdout)
 
+    def test_missing_or_empty_test_plan_keeps_the_claim_and_exits_3(self):
+        for issue, body in ((7, "No plan."), (8, "## Tests\n\n## Next\n\n- a"), (9, "## Testing\n\n- a")):
+            self.answer({"--json body": body})
+            result = self.git(f"sh scripts/claim-issue {issue} fix a")
+            self.assertEqual(result.returncode, 3, body)
+            self.assertIn("no '## Tests' part", result.stderr)
+            self.assertIn(f"refs/claims/{issue}", self.git("git ls-remote origin", check=True).stdout)
+            self.assertTrue((self.work / f".worktrees/{issue}-a").is_dir())
+            self.assertTrue(result.stdout.strip().endswith(f".worktrees/{issue}-a"))
+        self.assertIn("issue edit 9 --add-label in-progress", self.gh_calls())
+
+    def test_plan_check_runs_after_the_owner_checks(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        self.answer({"--json body": "No plan."})
+        result = self.git("sh scripts/claim-issue 7 fix b")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Tests", result.stderr)
+
+    def test_unreadable_issue_body_keeps_the_claim_and_exits_3(self):
+        hook = self.tmp / "bin/gh"
+        hook.write_text(GH_STUB.replace("args = ", "args = sys.exit(1) if 'json body' in ' '.join(sys.argv) else None\nargs = "))
+        result = self.git("sh scripts/claim-issue 7 fix a")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("cannot read the issue", result.stderr)
+        self.assertIn("refs/claims/7", self.git("git ls-remote origin", check=True).stdout)
+
+    def test_test_plan_with_crlf_line_ends_passes(self):
+        self.answer({"--json body": "Text.\r\n\r\n## Tests\r\n\r\n- Unit: x\r\n"})
+        result = self.git("sh scripts/claim-issue 7 fix a")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_failed_push_is_not_a_lost_race(self):
         hook = self.tmp / "origin.git/hooks/pre-receive"
         hook.write_text("#!/bin/sh\n! grep -q refs/claims/\n")
@@ -449,6 +649,49 @@ class ClaimIssue(Repo):
         result = self.git("sh scripts/claim-issue 7 fix a")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("you hold the claim on #7", result.stderr)
+
+
+class AbandonIssue(Repo):
+    def refs(self):
+        return self.git("git ls-remote origin", check=True).stdout
+
+    def test_abandon_frees_the_issue_for_a_new_claim(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        result = self.git("sh scripts/abandon-issue 7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        refs = self.refs()
+        for gone in ("refs/claims/7", "fix/7-a", "refs/abandoned/"):
+            self.assertNotIn(gone, refs)
+        self.assertFalse((self.work / ".worktrees/7-a").exists())
+        self.assertNotIn("fix/7-a", self.git("git branch", check=True).stdout)
+        self.assertIn("--remove-label in-progress", self.gh_calls())
+        result = self.git("sh scripts/claim-issue 7 fix b")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_new_commits_are_saved_and_named_in_a_comment(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        tree = self.work / ".worktrees/7-a"
+        self.git("git commit -q --no-verify --allow-empty -m work", cwd=tree, check=True)
+        sha = self.git("git rev-parse HEAD", cwd=tree, check=True).stdout.strip()
+        result = self.git("sh scripts/abandon-issue 7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        refs = self.refs()
+        self.assertIn(f"{sha}\trefs/abandoned/7/{sha}", refs)
+        self.assertNotIn("fix/7-a", refs)
+        self.assertIn(f"refs/abandoned/7/{sha}", self.gh_calls())
+
+    def test_dirty_worktree_stops_and_changes_nothing(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        (self.work / ".worktrees/7-a/new.txt").write_text("x")
+        self.log.write_text("")
+        result = self.git("sh scripts/abandon-issue 7")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Nothing changed", result.stderr)
+        refs = self.refs()
+        self.assertIn("refs/claims/7", refs)
+        self.assertIn("refs/heads/fix/7-a", refs)
+        self.assertTrue((self.work / ".worktrees/7-a").is_dir())
+        self.assertEqual(self.gh_calls(), "")
 
 
 class FinishPr(Repo):

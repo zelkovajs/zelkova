@@ -901,7 +901,7 @@ describe('zelkova secrets', () => {
     expect(await main(['secrets', 'export', '--out', file], context({ env }))).toBe(0);
     expect(printed).toContain('  connection.crm-db');
     expect(printed.join('\n')).not.toContain('postgres-password-123');
-    expect(JSON.parse((await readFile(file, 'utf8')).trim())).toEqual({ name: 'connection.crm-db', kind: 'connection', value: 'postgres-password-123' });
+    expect(JSON.parse((await readFile(file, 'utf8')).trim())).toEqual({ name: 'connection.crm-db', value: 'postgres-password-123' });
     expect(statSync(file).mode & 0o777).toBe(0o600);
     // A second export does not replace the file.
     expect(await main(['secrets', 'export', '--out', file], context({ env }))).toBe(2);

@@ -289,10 +289,9 @@ const SCHEMAS: Json = {
         type: 'array',
         items: {
           type: 'object',
-          required: ['name', 'kind', 'ref', 'usedBy', 'updatedAt', 'updatedBy', 'hasValue', 'lastRead'],
+          required: ['name', 'ref', 'usedBy', 'updatedAt', 'updatedBy', 'hasValue', 'lastRead'],
           properties: {
             name: { type: 'string' },
-            kind: { type: 'string' },
             ref: { type: 'string', description: 'The reference in the secret store. It is not a secret. For the database store, it is the name.' },
             usedBy: { type: 'array', items: { type: 'string' } },
             updatedAt: timestamp,
@@ -705,6 +704,11 @@ const SCHEMAS: Json = {
     type: 'object',
     required: ['code', 'expiresAt'],
     properties: { code: { type: 'string', description: 'The code. No later reply holds it.' }, expiresAt: timestamp },
+  },
+  SessionFileKey: {
+    type: 'object',
+    required: ['publicKey', 'expiresAt'],
+    properties: { publicKey: { type: 'string', description: 'The X25519 public key, SPKI DER as base64url.' }, expiresAt: timestamp },
   },
   OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
 };

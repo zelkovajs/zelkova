@@ -669,7 +669,6 @@ The table **Secrets** shows each secret with these columns:
 | Column | What it shows |
 | --- | --- |
 | Name | The name of the secret, for example `connection.crm-db` |
-| Kind | **Connection**, **Model** or **Adapter** |
 | Reference | The reference in the secret store. A reference is not a secret. With the `database` store, the reference is the name of the secret |
 | Used by | The parts that use the secret, for example `adapter:crm-db` |
 | Last change | The ID of the account that changed the secret last, and the time |
@@ -680,29 +679,27 @@ The table **Secrets** shows each secret with these columns:
 With the `database` store, do these steps:
 
 1. In the section **Set a secret**, type the name of the secret.
-2. Choose the kind.
-3. Type the value in the **Value** field. If the value has more than one line, first
+2. Type the value in the **Value** field. If the value has more than one line, first
    select **The value has more than one line**.
-4. Click **Save**.
+3. Click **Save**.
 
 The text area shows the value while you type it, so make sure that nobody else can
 see your screen. The page sends each line break of the text area as it is. After the
 response, the page clears the text area, as it does for the password field.
 
 To replace the value of a secret, select **Change** in its [row menu](#the-row-menu). The form then holds the
-name and the kind. Type the new value, and click **Save**. After the response, the page
+name. Type the new value, and click **Save**. After the response, the page
 clears the **Value** field. If the save fails, type the value again.
 
 With each other store, do these steps:
 
 1. Put the value in the secret store.
 2. In the section **Set a secret**, type the name of the secret.
-3. Choose the kind.
-4. Type the reference of the value in the secret store.
-5. Click **Save**.
+3. Type the reference of the value in the secret store.
+4. Click **Save**.
 
 To change the reference of a secret, select **Change** in its row menu. The form then holds
-the name, the kind and the reference. Type the new reference, and click **Save**.
+the name and the reference. Type the new reference, and click **Save**.
 
 With each store, each instance reads the new value or the new reference at once. A
 part that uses the secret then opens with the new value, with no restart.
@@ -1034,6 +1031,21 @@ The owner and a person with `zelkova:adapters` can log a connection in again:
 The dialog shows the code only once. The console does not keep it after the dialog
 closes. The code works for one upload in the next 10 minutes.
 
+### Log in with a session file
+
+If the command cannot reach the instance, for example behind an identity proxy, use a
+session file:
+
+1. Open the page of the connection.
+2. Click **Log in with a session file**.
+3. Copy the command from the dialog, and run it on your computer. Log in to the site in
+   the browser that it opens.
+4. Choose the file that the command wrote in **Upload a session file**.
+5. Delete the file from your computer.
+
+The command encrypts the file to a one-time key of the instance. The file works for one upload to this
+connection in the next 30 minutes. The console reads the file only in memory.
+
 ### Log in in the console
 
 The login view shows the screen of the site in the console. The site runs in a browser
@@ -1059,6 +1071,20 @@ with an empty browser, and never sees the account of a different person.
 
 The view shows the size of the screen, at most 1280 × 720. The site can open only the
 allowed origins of the connection. A link to a different origin shows an error page.
+
+Above the screen, the view has a **Back** button, a **Forward** button and a URL bar.
+The URL bar shows the URL of the page on the screen, so you can check the site before
+you type a password. You cannot edit the URL bar. **Back** and **Forward** move the page
+in its own history. The view turns off each button when the page has no history in that
+direction. **Back** and **Forward** also open only the allowed origins.
+
+When the page is longer or wider than the screen, the view shows a scrollbar. The
+scrollbar shows the position of the screen on the page. Drag the scrollbar, or use the
+mouse wheel on the screen, to scroll the page.
+
+Some sites open the login form in a popup window. The view then shows the popup and its
+URL. When the popup closes, the view shows the page of the site again. A popup can also
+open only the allowed origins.
 
 One person at a time can have the view of a connection open. A second person sees the
 name of the first person. If you open the view again in a new tab, the new view

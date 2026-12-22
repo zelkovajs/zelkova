@@ -106,10 +106,10 @@ passkey also works in the console, but `curl` cannot use a passkey.
 
 The instance needs two secrets. Each one names its environment variable from step 2:
 
-| Secret | Kind | Reference |
-| --- | --- | --- |
-| `connection.app-db` | `connection` | `ZELKOVA_SECRET__APP_DB`, the password of `app_reader` from step 1 |
-| `model.anthropic` | `model` | `ZELKOVA_SECRET__ANTHROPIC`, your Anthropic API key |
+| Secret | Reference |
+| --- | --- |
+| `connection.app-db` | `ZELKOVA_SECRET__APP_DB`, the password of `app_reader` from step 1 |
+| `model.anthropic` | `ZELKOVA_SECRET__ANTHROPIC`, your Anthropic API key |
 
 You can set each secret on the [Secrets](../concepts/console.md#secrets) page of the
 console. This guide uses the API with the session cookie of the owner. Run these
@@ -128,12 +128,12 @@ curl -s -b cookies.txt -c cookies.txt -H 'Origin: http://localhost:8080' \
 
 curl -s -b cookies.txt -X PUT -H 'Origin: http://localhost:8080' \
   -H 'Content-Type: application/json' \
-  -d '{"kind":"connection","ref":"ZELKOVA_SECRET__APP_DB"}' \
+  -d '{"ref":"ZELKOVA_SECRET__APP_DB"}' \
   http://localhost:8080/v1/admin/secrets/connection.app-db
 
 curl -s -b cookies.txt -X PUT -H 'Origin: http://localhost:8080' \
   -H 'Content-Type: application/json' \
-  -d '{"kind":"model","ref":"ZELKOVA_SECRET__ANTHROPIC"}' \
+  -d '{"ref":"ZELKOVA_SECRET__ANTHROPIC"}' \
   http://localhost:8080/v1/admin/secrets/model.anthropic
 ```
 

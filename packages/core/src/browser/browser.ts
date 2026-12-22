@@ -15,13 +15,14 @@ import type { ReloginRuleSource, Relogins } from '../runtime/index.js';
 import { checkCron } from '../scheduler/index.js';
 import type { ManagedSchedules } from '../scheduler/index.js';
 import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
-import { filterStorageState, isBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
+import { createSessionFileKeys, filterStorageState, isBrowserAdapter, openSessionFile, SESSION_FILE_FORMAT } from '@zelkovajs/adapter-kit/contracts';
 import type {
   BrowserConnectionConfig,
   BrowserDriver,
   BrowserLease,
   BrowserSessions,
   ConfiguredAdapter,
+  SessionFile,
   StorageState,
 } from '@zelkovajs/adapter-kit/contracts';
 
@@ -56,6 +57,11 @@ export const CONNECTION_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 export const UPLOAD_CODE_PREFIX = 'zbu_';
 /** The life of an upload code. No setting changes it. */
 export const UPLOAD_CODE_TTL_MS = 10 * 60_000;
+/**
+ * The life of the key of a session file (#887). The person can move the file to a
+ * different computer before the upload, so it is longer than an upload code.
+ */
+export const SESSION_FILE_TTL_MS = 30 * 60_000;
 /** How long a new login view waits for an old view of the same person to close. */
 const OWN_VIEW_WAIT_MS = 10_000;
 const OWN_VIEW_RETRY_MS = 250;
@@ -164,6 +170,18 @@ export function browserPermissions(declarations: readonly BrowserDeclaration[]):
   return { all: () => declared };
 }
 
+/** The JSON of a session file. The fields of the encryption are base64url text. */
+const sessionFileSchema = z.object({
+  format: z.literal(SESSION_FILE_FORMAT),
+  version: z.literal(1),
+  connection: z.string(),
+  publicKey: z.string().max(200),
+  ephemeralKey: z.string().max(200),
+  iv: z.string().max(100),
+  ciphertext: z.string(),
+  tag: z.string().max(100),
+});
+
 /** The `storageState` JSON of an upload. A cookie and an entry of `origins` keep each field of Playwright. */
 const storageStateSchema = z.object({
   cookies: z.array(z.record(z.string(), z.unknown()).and(z.object({ domain: z.string() }))).max(10_000),
@@ -266,6 +284,19 @@ function encContext(name: string): EncContext {
 
 function notFound(name: string): never {
   throw new ZelkovaError('not_found', 'The browser connection does not exist.', { connection: name });
+}
+
+function keyContext(hash: Buffer): EncContext {
+  return { table: 'browser_upload_keys', column: 'private_key_enc', rowId: hash.toString('hex') };
+}
+
+/** The one error of a session file that has no key on this connection, or that does not decrypt. It quotes no part of the file. */
+function badFile(): never {
+  throw new ZelkovaError(
+    'invalid_input',
+    'The session file does not match a valid key of this connection. The key is used, expired or of a different connection, or the file changed. Sign in again with a new command line.',
+    { reason: 'session_file' },
+  );
 }
 
 function badCode(): never {
@@ -465,7 +496,12 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
    * status becomes `active`. The same transaction answers each open re-login wait of the
    * connection. After the commit, the runtime wakes their runs.
    */
-  const saveFromPerson = async (name: string, state: StorageState, actor: AccountId, via: 'cli' | 'login-view' | 'test'): Promise<ConnectionRow> => {
+  const saveFromPerson = async (
+    name: string,
+    state: StorageState,
+    actor: AccountId,
+    via: 'cli' | 'login-view' | 'session-file' | 'test',
+  ): Promise<ConnectionRow> => {
     // Access management reads outside the transaction, so this read comes before it.
     const admin = via !== 'test' && (await holdsAdapters({ accountId: actor, accountKind: 'person', via: { kind: 'session' } }));
     const saved = await store.transaction(async (tx) => {
@@ -612,6 +648,18 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
     return viewOf(row);
   };
 
+  /** The form check of an uploaded state. */
+  const parseState = (state: unknown): StorageState => {
+    const parsed = storageStateSchema.safeParse(state);
+    if (!parsed.success) {
+      // The issues can quote a cookie value, so the error holds only the paths.
+      throw new ZelkovaError('invalid_input', 'The session is not a Playwright storageState.', {
+        issues: parsed.error.issues.map((issue) => ({ path: issue.path.map(String) })),
+      });
+    }
+    return parsed.data as StorageState;
+  };
+
   const connections: BrowserConnections = {
     async list(caller) {
       let query = selectRow(store.db).orderBy('name');
@@ -695,19 +743,85 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         await requireOwnerOrAdmin(who, await rowOf(name), `browser-connection:${name}`);
         actor = who.accountId;
       }
-      const parsed = storageStateSchema.safeParse(state);
-      if (!parsed.success) {
-        // The issues can quote a cookie value, so the error holds only the paths.
-        throw new ZelkovaError('invalid_input', 'The session is not a Playwright storageState.', {
-          issues: parsed.error.issues.map((issue) => ({ path: issue.path.map(String) })),
-        });
-      }
-      const checked = await checkUpload(name, parsed.data as StorageState, actor).catch(async (error: unknown) => {
+      const checked = await checkUpload(name, parseState(state), actor).catch(async (error: unknown) => {
         // With no lease or no worker, the code stays valid, so the command can send again.
         if (code !== null && error instanceof ZelkovaError && error.code === 'source_unavailable') await restoreCode(code);
         throw error;
       });
       return viewOf(await saveFromPerson(name, checked, actor, 'cli'));
+    },
+
+    async createSessionFileKey(caller, name) {
+      if (caller.via.kind !== 'session') sessionRequired();
+      await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
+      const { publicKey, privateKey } = createSessionFileKeys();
+      // The code of a session file is its public key. Nobody sends it as an upload code:
+      // `checkCode` hashes only a text with the prefix zbu_.
+      const hash = createHash('sha256').update(Buffer.from(publicKey, 'base64url')).digest();
+      const expiresAt = new Date(clock.now().getTime() + SESSION_FILE_TTL_MS);
+      await store.transaction(async (tx) => {
+        await tx
+          .insertInto('browser_upload_codes')
+          .values({
+            code_hash: hash,
+            connection: name,
+            created_by: caller.accountId,
+            expires_at: expiresAt,
+            used_at: null,
+            purge_after: new Date(expiresAt.getTime() + UPLOAD_CODE_PURGE_MS),
+          })
+          .execute();
+        await tx
+          .insertInto('browser_upload_keys')
+          .values({ code_hash: hash, private_key_enc: await store.crypto.encrypt(privateKey, keyContext(hash)), purge_after: expiresAt })
+          .execute();
+        await audit(tx, caller.accountId, 'session-file-key.create', name, { expiresAt: expiresAt.toISOString() });
+      });
+      return { publicKey, expiresAt: expiresAt.toISOString() };
+    },
+
+    async uploadSessionFile(caller, name, file) {
+      if (caller.via.kind !== 'session') sessionRequired();
+      await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
+      const parsed = sessionFileSchema.safeParse(file);
+      if (!parsed.success) badFile();
+      const hash = createHash('sha256').update(Buffer.from(parsed.data.publicKey, 'base64url')).digest();
+      const now = clock.now();
+      // The key is used before anything else, so a second upload of the file fails.
+      const used = await store.db
+        .updateTable('browser_upload_codes')
+        .set({ used_at: now })
+        .where('code_hash', '=', hash)
+        .where('connection', '=', name)
+        .where('used_at', 'is', null)
+        .where('expires_at', '>', now)
+        .returning('code_hash')
+        .executeTakeFirst();
+      if (used === undefined) badFile();
+      // After each end but a missing lease or worker, the instance deletes the key.
+      let keep = false;
+      try {
+        const row = await store.db.selectFrom('browser_upload_keys').select('private_key_enc').where('code_hash', '=', hash).executeTakeFirst();
+        if (row === undefined) badFile();
+        const privateKey = await store.crypto.decrypt<string>(Buffer.from(row.private_key_enc), keyContext(hash));
+        let state: unknown;
+        try {
+          state = openSessionFile(parsed.data as SessionFile, privateKey, name);
+        } catch {
+          badFile();
+        }
+        const checked = await checkUpload(name, parseState(state), caller.accountId).catch(async (error: unknown) => {
+          // With no lease or no worker, the key and the code stay valid, so the person can upload again.
+          if (error instanceof ZelkovaError && error.code === 'source_unavailable') {
+            keep = true;
+            await store.db.updateTable('browser_upload_codes').set({ used_at: null }).where('code_hash', '=', hash).execute();
+          }
+          throw error;
+        });
+        return viewOf(await saveFromPerson(name, checked, caller.accountId, 'session-file'));
+      } finally {
+        if (!keep) await store.db.deleteFrom('browser_upload_keys').where('code_hash', '=', hash).execute();
+      }
     },
 
     async openLoginView(caller, name, viewport, signal = new AbortController().signal, signedIn = async () => true) {

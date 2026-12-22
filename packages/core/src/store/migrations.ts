@@ -84,6 +84,15 @@ export const storeMigrations: Migration[] = [
     id: '202612110000_store_lost-data-keys',
     sql: ['alter table data_keys add column lost_at timestamptz'],
   },
+  {
+    // #883: a secret has no kind. `secrets.kind` only marks the internal rows, and a new
+    // user row in either table has no kind. The migration only drops `not null`, so an
+    // instance of the version before still starts during a rolling restart. That instance
+    // filters with `kind <> 'internal'`, so it does not see a `secrets` row with no kind.
+    // `docs/releasing.md` states the limit. A later release drops `secret_refs.kind` (#886).
+    id: '202612210000_store_no-secret-kind',
+    sql: ['alter table secret_refs alter column kind drop not null', 'alter table secrets alter column kind drop not null'],
+  },
 ];
 
 /**

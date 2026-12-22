@@ -18,7 +18,7 @@ vi.mock('playwright-core', () => ({
     connect: vi.fn(async () => {
       const broken = lost[connects] ?? false;
       connects += 1;
-      const page = { goto: async () => null, on: () => {} };
+      const page = { goto: async () => null, on: () => {}, once: () => {}, isClosed: () => false };
       const context = {
         newPage: async () => page,
         newCDPSession: async () => ({ send: async () => ({}), on: () => {} }),

@@ -7,9 +7,10 @@ import type {
   BrowserDriver,
   BrowserSessions,
   BrowserWorker,
+  LoginViewPage,
   StorageState,
 } from '@zelkovajs/adapter-kit/contracts';
-import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
+import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Page } from 'playwright-core';
 
 import { abortError, connectionFailed, credentialRejected, scriptError } from './errors.js';
 import { CONNECT_TIMEOUT_MS, WORKER_PROXY_SERVER, useWorker, workerProxy } from './worker.js';
@@ -535,6 +536,83 @@ async function download(
   }
 }
 
+/**
+ * The relay of a login view (#884). The view relays one page at a time. A popup of a
+ * relayed page becomes the relayed page, and the page before it comes back when the
+ * popup closes. A popup is a page of the same context, so the filter proxy of the
+ * allowed origins applies to it too. A popup gets the viewport of the view, so its frames
+ * fill the screen of the console.
+ */
+async function relayPages(context: BrowserContext, first: Page, viewport: { width: number; height: number }): Promise<Pick<LoginViewPage, 'send' | 'onFrame' | 'onNavigate'>> {
+  interface Relayed {
+    page: Page;
+    cdp: CDPSession;
+  }
+  const frameListeners: Array<Parameters<LoginViewPage['onFrame']>[0]> = [];
+  const navigateListeners: Array<() => void> = [];
+  /** The open pages, the oldest first. The last one is the relayed page. */
+  const pages: Relayed[] = [];
+  /** The parameters of the last Page.startScreencast, or null when no screencast runs. */
+  let screencast: Record<string, unknown> | null = null;
+  /** The screencast moves from page to page one change after the other. */
+  let moves: Promise<void> = Promise.resolve();
+
+  const navigated = (): void => {
+    for (const listener of navigateListeners) listener();
+  };
+
+  const show = (from: Relayed | undefined, to: Relayed | undefined): void => {
+    // A new relayed page counts as a navigation, so the core reads its URL (#885).
+    if (from !== to && to !== undefined) navigated();
+    if (screencast === null || from === to) return;
+    const params = screencast;
+    moves = moves.then(async () => {
+      await from?.cdp.send('Page.stopScreencast').catch(() => {});
+      await to?.cdp.send('Page.startScreencast', params as never).catch(() => {});
+    });
+  };
+
+  const add = async (page: Page): Promise<void> => {
+    // A site can ask for a small popup, for example `width=400`.
+    if (page !== first) await page.setViewportSize(viewport);
+    const cdp = await context.newCDPSession(page);
+    const entry: Relayed = { page, cdp };
+    cdp.on('Page.screencastFrame', (frame) => {
+      // A late frame of a page that the view no longer relays does not go to the console.
+      if (pages.at(-1) !== entry) return;
+      for (const listener of frameListeners) listener({ data: frame.data, sessionId: frame.sessionId });
+    });
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) navigated();
+    });
+    page.on('popup', (popup) => void add(popup).catch(() => {}));
+    page.once('close', () => {
+      const index = pages.indexOf(entry);
+      if (index === -1) return;
+      const relayed = index === pages.length - 1;
+      pages.splice(index, 1);
+      if (relayed) show(undefined, pages.at(-1));
+    });
+    if (page.isClosed()) return;
+    const previous = pages.at(-1);
+    pages.push(entry);
+    show(previous, entry);
+  };
+
+  await add(first);
+  return {
+    send(method, params) {
+      if (method === 'Page.startScreencast') screencast = params ?? {};
+      if (method === 'Page.stopScreencast') screencast = null;
+      const relayed = pages.at(-1);
+      if (relayed === undefined) return Promise.reject(new Error('The login view has no open page.'));
+      return relayed.cdp.send(method as never, params as never) as Promise<unknown>;
+    },
+    onFrame: (listener) => void frameListeners.push(listener),
+    onNavigate: (listener) => void navigateListeners.push(listener),
+  };
+}
+
 /** The driver of one connection, for the session check, the upload check and the login view of the core. */
 function driverOf(view: ConnectionView, site: BrowserSite, signIn: readonly URL[], bound: Bound): BrowserDriver {
   const filtered = async (context: BrowserContext): Promise<StorageState> =>
@@ -557,15 +635,10 @@ function driverOf(view: ConnectionView, site: BrowserSite, signIn: readonly URL[
         });
         opened = context;
         const page = await context.newPage();
-        const cdp = await context.newCDPSession(page);
+        const relay = await relayPages(context, page, viewport);
         await page.goto(view.loginUrl);
         return {
-          send: (method, params) => cdp.send(method as never, params as never) as Promise<unknown>,
-          onFrame: (listener) => cdp.on('Page.screencastFrame', (frame) => listener({ data: frame.data, sessionId: frame.sessionId })),
-          onNavigate: (listener) =>
-            page.on('framenavigated', (frame) => {
-              if (frame === page.mainFrame()) listener();
-            }),
+          ...relay,
           async loggedIn() {
             const second = await context.newPage();
             try {

@@ -25,6 +25,7 @@ import type {
   InternalRequest,
   InvitedAccount,
   IssuedServiceCredential,
+  IssuedSessionFileKey,
   IssuedUploadCode,
   LoginViewMessage,
   ServiceCredentialList,
@@ -118,6 +119,7 @@ import {
   secretParams,
   startBody,
   startLinkBody,
+  sessionFileBody,
   storageStateBody,
   suspendBody,
   systemRoleBody,
@@ -240,6 +242,8 @@ export interface ApiResponses {
   'PUT /browser-connections/:name/session': BrowserConnection;
   'DELETE /browser-connections/:name/session': null;
   'POST /browser-connections/:name/upload-codes': IssuedUploadCode;
+  'POST /browser-connections/:name/session-file-keys': IssuedSessionFileKey;
+  'PUT /browser-connections/:name/session-file': BrowserConnection;
   'POST /threads/:thread/messages': Reply;
   'GET /openapi.json': OpenApiDocument;
 }
@@ -540,7 +544,7 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     }
     // The store refuses a `value` for a store outside Zelkova, and a `ref` for the `database` store.
     const source = body.value !== undefined ? { value: body.value } : { ref: body.ref as string };
-    await store.secrets.put(name, body.kind, source, caller.accountId);
+    await store.secrets.put(name, source, caller.accountId);
     reply.code(204);
     return null;
   });
@@ -976,6 +980,22 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     return code;
   });
 
+  route('POST /browser-connections/:name/session-file-keys', async ({ request, reply, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    const key = await browserOf().createSessionFileKey(caller, name);
+    reply.code(201);
+    return key;
+  });
+
+  route('PUT /browser-connections/:name/session-file', async ({ request, caller }) => {
+    requireSession(caller);
+    const { name } = parse(browserConnectionParams, request.params, 'path');
+    // The parse gives only the form. The browser module checks the file again.
+    parse(sessionFileBody, request.body, 'body');
+    return browserOf().uploadSessionFile(caller, name, request.body);
+  });
+
   // The login view (#417): a WebSocket. Each binary message to the console is one JPEG
   // frame. Each text message is a `LoginViewMessage` to the console, or a
   // `LoginViewInput` from it. No CORS rule protects a WebSocket, so the route checks the
@@ -1025,6 +1045,8 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
         // A slow connection skips frames. The next frame shows the newest screen.
         if (socket.readyState === socket.OPEN && socket.bufferedAmount < LOGIN_VIEW_BUFFER_BYTES) socket.send(jpeg, { binary: true });
       });
+      // The URL bar, the Back and Forward buttons and the scrollbars of the console (#885).
+      view.onUpdate(send);
       view.onState((state) => {
         send(state.kind === 'saved' ? { type: 'saved' } : { type: 'closed', reason: state.reason });
         socket.close();

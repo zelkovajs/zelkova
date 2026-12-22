@@ -38,8 +38,6 @@ A secret name has one or more parts with a dot between them. Each part starts wi
 lowercase letter. It holds only lowercase letters, digits, `_` and `-`, and it has 63
 characters or fewer. The instance refuses to store a secret with a different name.
 
-A secret has one of three kinds: `connection`, `model` and `adapter`.
-
 ## The secret store
 
 `ZELKOVA_SECRET_STORE` selects the secret store of each instance:
@@ -79,8 +77,8 @@ request needs a session and the permission `zelkova:secrets`.
 
 | Request | What it does |
 | --- | --- |
-| `GET /v1/admin/secrets` | Lists the name, the kind and the reference of each secret, the parts that use it, the last change and the last read. A failed read also gives its reason, such as `data_key_lost`. The answer also gives the ID and the status of the secret store. |
-| `PUT /v1/admin/secrets/<name>` | Stores a secret, or replaces it. With the `database` store, the body holds `kind` and `value`, and a body with `ref` gets `400 invalid_input`. With each other store, the body holds `kind` and `ref`, and a body with `value` gets `400 invalid_input`. |
+| `GET /v1/admin/secrets` | Lists the name and the reference of each secret, the parts that use it, the last change and the last read. A failed read also gives its reason, such as `data_key_lost`. The answer also gives the ID and the status of the secret store. |
+| `PUT /v1/admin/secrets/<name>` | Stores a secret, or replaces it. With the `database` store, the body holds `value`, and a body with `ref` gets `400 invalid_input`. With each other store, the body holds `ref`, and a body with `value` gets `400 invalid_input`. A body with any other field gets `400 invalid_input`. |
 | `POST /v1/admin/secrets/reload` | Reads each reference again on each instance. The answer lists the names whose value changed. |
 | `DELETE /v1/admin/secrets/<name>` | Deletes a secret. The instance refuses to delete a secret that a part uses. |
 
@@ -166,6 +164,8 @@ through the API:
 | `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The session check of the adapter runs first. The status becomes `active`. |
 | `DELETE /v1/browser-connections/<name>/session` | Logs the connection out. The status becomes `needs-login`. |
 | `POST /v1/browser-connections/<name>/upload-codes` | Creates a one-time upload code for the command line. |
+| `POST /v1/browser-connections/<name>/session-file-keys` | Creates a one-time public key for a session file. |
+| `PUT /v1/browser-connections/<name>/session-file` | Saves a new session from an encrypted session file. The session check of the adapter runs first. |
 | `GET /v1/browser-connections/<name>/login-view` | Opens the WebSocket of the login view in the console. It needs a session and the `Origin` of the console. [Log in in the console](./console.md#log-in-in-the-console) states the view. |
 
 Each request that changes a connection needs a session. `PUT .../session` also takes
@@ -198,6 +198,21 @@ of the adapter on the browser worker:
   the login view ends.
 - After a good save, the `browser.session-saved` admin entry names the person who
   made the code.
+
+### The session file
+
+The command line can also write the session to an encrypted file. The person then
+uploads the file in the console, with a session:
+
+- `POST .../session-file-keys` makes an X25519 key pair. The instance keeps the private
+  key encrypted. The reply holds the public key.
+- The file works for one `PUT .../session-file` of one connection, for 30 minutes. After
+  the upload or the expiry, the instance deletes the private key.
+- A file of a different connection, or of a used or expired key, gets
+  `400 invalid_input`. A changed file gets the same error, and it uses the key.
+- With no free context or no worker, the reply is `503 source_unavailable`. The key
+  then stays valid.
+- The `browser.session-saved` admin entry has `via: 'session-file'`.
 
 [Automate a website](../guides/browser-adapter.md#log-in-with-the-command-line)
 states the command.

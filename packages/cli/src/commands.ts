@@ -194,7 +194,7 @@ export const COMMANDS: readonly CommandInfo[] = [
     name: 'secrets export',
     usage: ['Write the stored secret values to a file', '(a move to a different secret store)'],
     description:
-      'Decrypts each user credential in the table `secrets`, and writes it to a new file with the mode `0600`: one JSON object `{ "name", "kind", "value" }` on each line. The table holds the values of v0.8.0 and of the `database` secret store. The command skips each value whose data key is lost, and prints its name. It writes no value to standard output. It refuses a path that exists. Delete the file after you copy each value to the secret store.',
+      'Decrypts each user credential in the table `secrets`, and writes it to a new file with the mode `0600`: one JSON object `{ "name", "value" }` on each line. The table holds the values of v0.8.0 and of the `database` secret store. The command skips each value whose data key is lost, and prints its name. It writes no value to standard output. It refuses a path that exists. Delete the file after you copy each value to the secret store.',
     options: [{ name: '--out', value: '<file>', required: true, description: 'The path of the new file.' }],
     variables: [...CONFIG_VARIABLES, ...STORE_VARIABLES],
     exitCodes: { 2: 'The command line or the configuration is not valid, or the file exists.' },

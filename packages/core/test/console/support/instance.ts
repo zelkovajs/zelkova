@@ -39,7 +39,7 @@ import type { RunningScheduler } from '../../../src/scheduler/index.js';
 import { createServer } from '../../../src/server/index.js';
 import type { RunningServer } from '../../../src/server/index.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
-import type { Database, OpenSystemStore, SecretKind, StoreOptions } from '../../../src/store/index.js';
+import type { Database, OpenSystemStore, StoreOptions } from '../../../src/store/index.js';
 
 // The testing module owns the PGlite connection. The tests import its source file
 // by a relative path.
@@ -464,15 +464,15 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
     await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'reporter', $2)`, [id, alice.id]);
   }
   await pg.query(`insert into role_assignments (account_id, role, assigned_by) values ($1, 'approver', $2)`, [bob.id, alice.id]);
-  const seedSecret = async (name: string, kind: SecretKind, value: string): Promise<void> =>
+  const seedSecret = async (name: string, value: string): Promise<void> =>
     options.secretStore === 'database'
-      ? store.secrets.put(name, kind, { value }, alice.id)
-      : putSecret({ store, secretStore }, name, kind, value, alice.id);
+      ? store.secrets.put(name, { value }, alice.id)
+      : putSecret({ store, secretStore }, name, value, alice.id);
   for (const provider of ['slack', 'discord', 'oidc']) {
-    await seedSecret(`identity.link.${provider}`, 'adapter', FAKE_CLIENT_SECRET);
+    await seedSecret(`identity.link.${provider}`, FAKE_CLIENT_SECRET);
   }
   // The put of the CRM password opens `crm-db`, with no restart. The tests start after it opens.
-  await seedSecret('connection.crm-db', 'connection', CRM_PASSWORD);
+  await seedSecret('connection.crm-db', CRM_PASSWORD);
   for (let attempt = 0; access.connections().find((c) => c.adapter === 'crm-db')?.status !== 'available'; attempt += 1) {
     if (attempt === 100) throw new Error('The adapter crm-db did not open.');
     await new Promise((resolve) => setTimeout(resolve, 20));

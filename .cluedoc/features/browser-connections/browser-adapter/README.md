@@ -105,6 +105,18 @@ With `browser.workerMaxAge`, a new call after that age gets a new connection. Ea
 
 A platform can end the WebSocket without a close. Playwright sends no keepalive, so it then sees no disconnect, and `newContext` waits forever. So the worker must answer `newContext` within `browser.workerConnectTimeout`. At that limit, the call closes the browser, and the call connects again once. If the new browser does not answer either, the call fails with `connection_failed`. An abort ends the wait at once, and a context that comes later closes (#870).
 
+### The page of the login view
+
+The driver gives the core one page of the login view. The core sends each CDP call to that page, for example the screencast and the input. Some sites open the login form in a popup window. So the driver relays the last open page of the view (#884):
+
+```
+ the login page ── window.open ──→ the popup: the screencast and the input move to it
+       ↑                                │
+       └──────── the popup closes ──────┘  the screencast moves back
+```
+
+The driver keeps the parameters of the last `Page.startScreencast`. At each move, it stops the screencast of the old page and starts it on the new page. A late frame of the old page does not go to the core. A navigation of each open page starts the session check. A move to a new page also counts as a navigation, so the core reads the URL of the new page (#885). A popup is a page of the same context, so the filter proxy of the allowed origins applies to it too.
+
 ### Errors
 
 A failed session check marks the connection expired and gives `credential_rejected`, with the version that the adapter read. After a script error, a second check on a new page tells an ended session from the other errors. The class can give `signInUrls`, the sign-in pages of its site. An error of `isLoggedIn` or of the script on such a page is also a failed check. So the result is "logged out", not an outage (#835). A page matches when its origin is the same and its path starts with the path of the sign-in URL. The query does not count, so a crafted query cannot fake a match. A network error or a lost browser is `connection_failed`, so a [step](../../../terms/step/README.md) retries. No error holds the text of a Playwright error, because that text can quote the page.
@@ -159,11 +171,13 @@ sequenceDiagram
     end
 ```
 
-The command keeps no copy of the session in a file. It prints only its own messages and the messages of the [instance](../../../terms/instance/README.md), so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
+With `--session-file` (#887), the command reads no code and sends no request. The console command line gives it the login address, the origins and a one-time public key. The command encrypts the session of the allowed origins to that key, and writes the file with the mode `0600`. It refuses a path that exists. The person then uploads the file in the console. Without `--session-file`, the command keeps no copy of the session in a file. It prints only its own messages and the messages of the [instance](../../../terms/instance/README.md), so no output holds a cookie or the code. It refuses plain HTTP to a different computer, because the code and the session go over the connection.
 
 An identity proxy, for example Google Cloud IAP, can protect the instance. With `--identity-proxy` (#813), the command first opens the instance URL in a separate browser context, and the person signs in to the proxy there. Each request to the instance then carries the cookies of that context for the request URL. The separate context keeps the proxy cookies out of the session of the site. The command follows no redirect, so the code and the proxy cookies go only to the instance URL.
 
 The flags of the person choose the login browser (#805). `--channel` or `--executable-path` chooses an installed browser, for example Google Chrome, and each `--browser-arg` adds one launch argument. `--no-device-bound-sessions` turns off the Chrome features of device-bound session credentials (DBSC) in the constant `DEVICE_BOUND_SESSION_FEATURES`. A bound session needs a key on the login computer, so the session copy on the worker expires. No value from the instance chooses the browser or an argument. Chromium uses only the last `--disable-features` switch and the last `--enable-features` switch. So `launchOptions` merges the lists of each name with the list of `playwright-core` into one switch. The login view of the console does not use these options, because it runs in the browser of the worker.
+
+With `--cdp-url`, the command starts no browser (#896). It connects to a Chrome that the person started, with `chromium.connectOverCDP`, because some sites refuse a sign-in in a browser that `playwright-core` starts. The address must be on `localhost`, `127.0.0.1` or `[::1]`, because the debugging port gives full control of the browser. The command opens its own context with `newContext`, so it does not read the default profile. `browser.close()` then removes only that context and disconnects. The launch flags do not work together with `--cdp-url`.
 
 The login browser can open any page, so `launchOptions` sets `chromiumSandbox: true` for each browser (#830). Without it, `playwright-core` adds `--no-sandbox`. The command refuses a `--browser-arg` that holds the text `sandbox` or `single-process`. If the launch error holds the sandbox text of `playwright-core` or of Chromium, the command gives a sandbox error. It does not try again without the sandbox. On Ubuntu 23.10 and later, AppArmor blocks the sandbox of the Chromium of `playwright-core`. Google Chrome with `--channel chrome` has its own AppArmor profile and works.
 

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 
+import { sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
 import { chromium } from 'playwright';
 import { ulid } from 'ulid';
 import type { Browser, BrowserContext, Page } from 'playwright';
@@ -1657,20 +1658,21 @@ describe('console in the browser', () => {
     await navLinks(page).getByText('Secrets', { exact: true }).click();
     await page.getByRole('heading', { name: 'Secrets', level: 1 }).waitFor();
     const row = page.locator('[data-secret="connection.crm-db"]');
-    await row.getByText('Connection', { exact: true }).waitFor();
+    await row.locator('[data-secret-ref]').waitFor();
+    // #883: a secret has no kind, so the page shows none.
+    expect(await page.getByLabel('Kind', { exact: true }).count()).toBe(0);
     expect(await row.locator('[data-secret-users]').textContent()).toBe('adapter:crm-db');
     await rowAction(page, 'connection.crm-db', 'Change');
     // The action moves the focus to the reference, and the closed menu keeps that focus.
     const reference = page.getByLabel('Reference', { exact: true });
     await expect.poll(() => page.evaluate('document.activeElement?.id')).toBe(await reference.getAttribute('id'));
     expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
-    expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
     await page.getByLabel('Reference', { exact: true }).fill('vault/crm-db-rotated');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Zelkova saved the reference of connection.crm-db.').waitFor();
     await row.getByText('vault/crm-db-rotated').waitFor();
     // The page sent the reference, not a value.
-    expect(puts).toEqual([{ kind: 'connection', ref: 'vault/crm-db-rotated' }]);
+    expect(puts).toEqual([{ ref: 'vault/crm-db-rotated' }]);
 
     // The next operation of the CRM connection uses the new password. Nothing restarted.
     await expect.poll(() => instance.crmCredential()).toBe(NEW_PASSWORD);
@@ -1700,7 +1702,6 @@ describe('console in the browser', () => {
 
     // A new secret whose reference has no value yet shows the code of the failed read.
     await page.getByLabel('Name', { exact: true }).fill('model.extra');
-    await page.getByLabel('Kind', { exact: true }).selectOption('model');
     await page.getByLabel('Reference', { exact: true }).fill('vault/model.extra');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     const extra = page.locator('[data-secret="model.extra"]');
@@ -3276,6 +3277,39 @@ describe('console in the browser: browser connections', () => {
     expect(tab.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('an administrator gets the command line of a session file, and uploads the file; the page keeps no copy (#887)', async () => {
+    await expire('portal');
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/connections/portal');
+    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
+    await page.getByRole('button', { name: 'Log in with a session file' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Session file for portal' });
+    await dialog.waitFor();
+    const command = await dialog.getByLabel('Command', { exact: true }).inputValue();
+    const publicKey = /--public-key (\S+)/.exec(command)?.[1];
+    expect(command).toBe(
+      `zelkova-browser login portal --url ${instance.url} --session-file portal-session.json --public-key ${publicKey} ` +
+        '--login-url https://portal.example.test/login --origin https://portal.example.test',
+    );
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    // A file that is not JSON sends nothing.
+    const upload = page.getByLabel('Upload a session file');
+    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from('not json') });
+    await page.locator('[data-connection-notice]').getByText('The file is not a session file.', { exact: false }).waitFor();
+
+    const file = sealSessionFile(SESSION, publicKey!, 'portal');
+    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    await page.locator('[data-connection-notice]').getByText('Delete the file from your computer now.', { exact: false }).waitFor();
+    await page.locator('[data-browser-status="active"]').waitFor();
+    expect(await page.content()).not.toContain(file.ciphertext);
+
+    // The second upload of the same file fails.
+    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+    await page.getByText('The session file does not match a valid key of this connection.', { exact: false }).waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('the starter of a run with a re-login wait sees the question and a "Log in" link, and no answer form', async () => {
     await instance.browser.connections.setOwner(alice, 'crm-web', instance.alice.id);
     await expire('crm-web');
@@ -3339,9 +3373,14 @@ describe('console in the browser: the login view', () => {
       async openLoginView(_state, viewport) {
         const context = await browser.newContext({ viewport });
         contexts.push(context);
-        // The site of the connection: a form with two fields.
+        // The site of the connection: a form with two fields, and at /long a page that is longer than the view.
         await context.route('**/*', (route) =>
-          route.fulfill({ contentType: 'text/html', body: '<form><input id="user" autocomplete="off"><input id="note" autocomplete="off"></form>' }),
+          route.fulfill({
+            contentType: 'text/html',
+            body: route.request().url().endsWith('/long')
+              ? '<div style="height: 3000px">Long</div>'
+              : '<form><input id="user" autocomplete="off"><input id="note" autocomplete="off"></form>',
+          }),
         );
         const page = await context.newPage();
         sites.push(page);
@@ -3397,6 +3436,58 @@ describe('console in the browser: the login view', () => {
     expect(await instance.browser.connections.get(alice, 'crm-web')).toMatchObject({ status: 'active', session: { updatedBy: instance.bob.id } });
     expect(site.isClosed()).toBe(true);
     // The console draws on a canvas and keeps the keys in a textarea, so the Content-Security-Policy reports nothing.
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('the URL bar, Back and Forward follow the page, and a drag of the scrollbar scrolls the page (#885)', async () => {
+    await instance.browser.connections.logOut(alice, 'crm-web');
+    const { page, problems } = await signedIn(instance.bob);
+    /** Each change goes from the site through the core to the console, so a busy machine needs time. */
+    const slow = { timeout: 10_000 };
+    await page.goto('/connections/crm-web/login');
+    await page.locator('[data-login-view-size]').waitFor();
+    const url = page.getByRole('textbox', { name: 'The URL of the page' });
+    const back = page.getByRole('button', { name: 'Back', exact: true });
+    const forward = page.getByRole('button', { name: 'Forward', exact: true });
+    await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/');
+    expect(await url.getAttribute('readonly')).not.toBeNull();
+    expect(await back.isDisabled()).toBe(true);
+    expect(await forward.isDisabled()).toBe(true);
+    // The form fits the view, so the view shows no scrollbar.
+    expect(await page.locator('[data-login-view-scrollbar]').count()).toBe(0);
+
+    const site = sites.at(-1)!;
+    await site.goto('https://crm.example.test/long');
+    await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/long');
+    await expect.poll(() => back.isDisabled(), slow).toBe(false);
+    expect(await forward.isDisabled()).toBe(true);
+
+    // The page is longer than the view, so the view shows a vertical scrollbar.
+    const thumb = page.locator('[data-login-view-scrollbar="y"] > div');
+    await thumb.waitFor();
+    expect(await page.locator('[data-login-view-scrollbar="x"]').count()).toBe(0);
+    expect(await thumb.getAttribute('style')).toContain('top: 0%');
+    const box = (await thumb.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 100, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => site.evaluate('window.scrollY'), slow).toBeGreaterThan(0);
+    // The thumb follows the scroll position of the page.
+    await expect.poll(() => thumb.getAttribute('style'), slow).not.toContain('top: 0%');
+
+    await back.click();
+    await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/');
+    await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/');
+    await expect.poll(() => forward.isDisabled(), slow).toBe(false);
+    expect(await back.isDisabled()).toBe(true);
+    await expect.poll(() => page.locator('[data-login-view-scrollbar]').count(), slow).toBe(0);
+    await forward.click();
+    await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/long');
+    await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/long');
+
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => site.isClosed(), slow).toBe(true);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -3467,7 +3558,6 @@ describe('console in the browser: the database secret store', () => {
 
     // A new secret.
     await page.getByLabel('Name', { exact: true }).fill('model.extra');
-    await page.getByLabel('Kind', { exact: true }).selectOption('model');
     await value.fill(ADDED);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Zelkova saved the value of model.extra.').waitFor();
@@ -3478,7 +3568,6 @@ describe('console in the browser: the database secret store', () => {
     const crm = page.locator('[data-secret="connection.crm-db"]');
     await rowAction(page, 'connection.crm-db', 'Change');
     await expect.poll(() => page.getByLabel('Name', { exact: true }).inputValue()).toBe('connection.crm-db');
-    expect(await page.getByLabel('Kind', { exact: true }).inputValue()).toBe('connection');
     expect(await value.inputValue()).toBe('');
     await value.fill(NEW_PASSWORD);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -3487,8 +3576,8 @@ describe('console in the browser: the database secret store', () => {
     await expect.poll(() => stored.crmCredential(), PAGE_WAIT).toBe(NEW_PASSWORD);
     // The page sent each value once, and no reference.
     expect(puts).toEqual([
-      { kind: 'model', value: ADDED },
-      { kind: 'connection', value: NEW_PASSWORD },
+      { value: ADDED },
+      { value: NEW_PASSWORD },
     ]);
 
     // No page holds a value after the save, also after a reload. No response holds a value.
@@ -3534,13 +3623,12 @@ describe('console in the browser: the database secret store', () => {
     expect(await area.getAttribute('autocomplete')).toBe('off');
 
     await page.getByLabel('Name', { exact: true }).fill('adapter.pem');
-    await page.getByLabel('Kind', { exact: true }).selectOption('adapter');
     await area.fill(PEM);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Zelkova saved the value of adapter.pem.').waitFor();
     await page.locator('[data-secret="adapter.pem"]').waitFor();
     expect(await area.inputValue()).toBe('');
-    expect(puts).toEqual([{ kind: 'adapter', value: PEM }]);
+    expect(puts).toEqual([{ value: PEM }]);
 
     // No page holds a line of the value after the save, also after a reload. No response holds one.
     const items = LINES.slice(1, 3);
