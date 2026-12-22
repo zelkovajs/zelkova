@@ -188,14 +188,23 @@ describe('the upgrade from v0.8.0', () => {
   });
 });
 
+const NO_SECRET_KIND = '202612210000_store_no-secret-kind';
+const DROP_REF_KIND = '202612220000_store_drop-secret-refs-kind';
+
 /**
- * The contributions of v0.12: the store without the migration of #883, and no upgrade
- * hook. The hooks of the current code write rows that the schema of v0.12 refuses.
+ * The contributions of the current code without the given store migrations, and with no
+ * upgrade hook. The hooks of the current code write rows that an older schema refuses.
  */
-const v012 = (): StoreContribution[] => [
-  { ...storeContribution, migrations: storeContribution.migrations.filter((m) => m.id !== '202612210000_store_no-secret-kind'), upgrade: undefined },
+const before = (...ids: string[]): StoreContribution[] => [
+  { ...storeContribution, migrations: storeContribution.migrations.filter((m) => !ids.includes(m.id)), upgrade: undefined },
   ...current().map((contribution) => ({ ...contribution, upgrade: undefined })),
 ];
+
+/** The contributions of v0.12: the store without the migrations of #883 and #886. */
+const v012 = (): StoreContribution[] => before(NO_SECRET_KIND, DROP_REF_KIND);
+
+/** The contributions of v0.13: the store without the migration of #886. */
+const v013 = (): StoreContribution[] => before(DROP_REF_KIND);
 
 describe('#883: the upgrade from v0.12, with a row of each kind', () => {
   let harness: Harness;
@@ -259,7 +268,6 @@ describe('#883: the upgrade from v0.12, with a row of each kind', () => {
       { name: 'model.anthropic', kind: null },
       { name: 'model.openai', kind: 'model' },
     ]);
-    expect((await harness.pg.query<{ kind: string | null }>(`select kind from secret_refs where name = 'model.anthropic'`)).rows).toEqual([{ kind: null }]);
 
     // Export and purge take each user row, also the row with no kind, and keep the internal row.
     const dir = await mkdtemp(join(tmpdir(), 'zelkova-upgrade-'));
@@ -280,5 +288,52 @@ describe('#883: the upgrade from v0.12, with a row of each kind', () => {
       'model.openai',
     ]);
     expect(await secretRows()).toEqual([{ name: AUTH, kind: 'internal' }]);
+  });
+});
+
+describe('#886: the upgrade from v0.13, with secret references with a kind and with no kind', () => {
+  let harness: Harness;
+
+  beforeEach(async () => {
+    harness = await newHarness();
+    await migrate({ ...harness.options, contributions: v013() });
+    const writer = await openSystemStore({ ...harness.options, contributions: v013(), secretStore: undefined });
+    try {
+      // v0.12 wrote each reference with its kind, and v0.13 writes it with no kind.
+      const rows = [['connection.crm-db', 'connection'], ['model.anthropic', null]] as const;
+      for (const [name, kind] of rows) {
+        const valueEnc = await writer.crypto.encrypt(`value-of-${name}`, { table: 'secrets', column: 'value_enc', rowId: name });
+        await sql`insert into secrets (name, kind, value_enc, updated_by) values (${name}, ${kind}, ${valueEnc}, ${MIGRATE_ACTOR})`.execute(writer.db);
+        await sql`insert into secret_refs (name, kind, ref, updated_by) values (${name}, ${kind}, ${name}, ${MIGRATE_ACTOR})`.execute(writer.db);
+      }
+    } finally {
+      await writer.close();
+    }
+  });
+
+  afterEach(async () => {
+    await harness.pg.close();
+  });
+
+  it('zelkova migrate drops secret_refs.kind, keeps each row, and the secret store reads each reference', async () => {
+    expect((await migrate({ ...harness.options, contributions: current() })).applied).toContain(DROP_REF_KIND);
+
+    const columns = await harness.pg.query<{ column_name: string }>(
+      `select column_name from information_schema.columns where table_name = 'secret_refs' order by column_name`,
+    );
+    expect(columns.rows.map((row) => row.column_name)).toEqual(['created_at', 'name', 'ref', 'updated_at', 'updated_by']);
+    expect((await harness.pg.query<{ name: string; ref: string }>('select name, ref from secret_refs order by name')).rows).toEqual([
+      { name: 'connection.crm-db', ref: 'connection.crm-db' },
+      { name: 'model.anthropic', ref: 'model.anthropic' },
+    ]);
+
+    const store = await openSystemStore({ ...harness.options, contributions: current(), secretStore: 'database' });
+    try {
+      expect((await store.secrets.list()).map((secret) => secret.name)).toEqual(['connection.crm-db', 'model.anthropic']);
+      expect(await store.secrets.use('connection.crm-db')).toBe('value-of-connection.crm-db');
+      expect(await store.secrets.use('model.anthropic')).toBe('value-of-model.anthropic');
+    } finally {
+      await store.close();
+    }
   });
 });

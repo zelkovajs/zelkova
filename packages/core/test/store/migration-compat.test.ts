@@ -22,6 +22,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
     'The check is on a new column that allows null and has no default. An older instance does not write the column, and the check allows null.',
   '202612170100_browser_session-login-by':
     'The foreign key is on a new column that allows null. An older instance does not write the column, and no code deletes an account. The login view gives a session only while session_login_version equals session_version, and each session write of an older instance makes them differ.',
+  '202612220000_store_drop-secret-refs-kind':
+    'The second release of the removal of the secret kind (#883). No code of v0.13.0, the release before, reads or writes secret_refs.kind.',
 };
 
 const NAME = String.raw`(?:"[^"]+"|[a-z_][a-z0-9_$]*)`;

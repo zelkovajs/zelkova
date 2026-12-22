@@ -93,6 +93,13 @@ export const storeMigrations: Migration[] = [
     id: '202612210000_store_no-secret-kind',
     sql: ['alter table secret_refs alter column kind drop not null', 'alter table secrets alter column kind drop not null'],
   },
+  {
+    // #886: no code of v0.13.0 or later reads or writes `secret_refs.kind`, so a v0.13.0
+    // instance still runs during a rolling restart. An instance before v0.13.0 writes the
+    // column, and its put of a secret then fails.
+    id: '202612220000_store_drop-secret-refs-kind',
+    sql: ['alter table secret_refs drop column kind'],
+  },
 ];
 
 /**
