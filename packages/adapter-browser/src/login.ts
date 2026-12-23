@@ -377,7 +377,8 @@ async function startBrowser(
         }
       });
       started.once('error', () => fail(new LoginError(`The command cannot start the browser at ${executablePath}. Give the path of Chrome with --executable-path.`)));
-      started.once('exit', () =>
+      // `close` comes after the last chunk of the standard error, and `exit` can come before it.
+      started.once('close', () =>
         fail(
           new LoginError(
             SANDBOX_FAILURE.test(text)
