@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -169,6 +170,29 @@ describe('zelkova-browser login: the arguments', () => {
     }
   });
 
+  it.runIf(process.platform !== 'win32')('gives the sandbox error or the stop error when the browser exits before its debugging port opens', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'zelkova-browser-exit-'));
+    try {
+      const script = async (name: string, body: string): Promise<string> => {
+        const path = join(dir, name);
+        await writeFile(path, `#!/bin/sh\n${body}\n`);
+        await chmod(path, 0o755);
+        return path;
+      };
+      // The text of Chromium on Ubuntu 24.04 without an AppArmor profile.
+      const sandbox = await script('sandbox', "echo '[0101/000000.000000:FATAL:zygote_host_impl_linux.cc(132)] No usable sandbox!' >&2; exit 1");
+      const failed = await runWithout(['login', '--ticket', ticketOf(), '--session-file', newPath(), '--executable-path', sandbox]);
+      expect(failed.exit).toBe(1);
+      expect(failed.text.err).toContain('The browser cannot start with the Chromium sandbox on this computer, and the command does not start it without the sandbox.');
+      const other = await script('other', 'exit 3');
+      const stopped = await runWithout(['login', '--ticket', ticketOf(), '--session-file', newPath(), '--executable-path', other]);
+      expect(stopped.exit).toBe(1);
+      expect(stopped.text.err).toBe(`The browser at ${other} stopped before the login. Close each window of it, and run the command again.\n`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('gives an error when the browser at --executable-path does not start', async () => {
     const { exit, text } = await runWithout(['login', '--ticket', ticketOf(), '--session-file', newPath(), '--executable-path', join(tmpdir(), 'no-such-chrome')]);
     expect(exit).toBe(1);
@@ -299,9 +323,9 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
   /**
    * Runs the command with the Chromium of playwright-core as the installed Chrome. When the
    * command asks for Enter, `login` runs on the page of the command, and the test presses Enter.
-   * Without `login`, the input ends at the first prompt.
+   * With `end`, the input ends at the first prompt. With `SIGINT`, the command gets the signal there.
    */
-  async function run(login: ((page: Page) => Promise<void>) | null, extra: string[] = []) {
+  async function run(login: ((page: Page) => Promise<void>) | 'end' | 'SIGINT', extra: string[] = [], signals = new EventEmitter()) {
     const { path, flags } = await ticketFlags();
     const input = new PassThrough();
     const text = { out: '', err: '' };
@@ -311,8 +335,12 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
       text.err += t;
       if (t.includes('press Enter here')) {
         prompts += 1;
-        if (login === null) {
+        if (login === 'end') {
           input.end();
+          return;
+        }
+        if (login === 'SIGINT') {
+          signals.emit('SIGINT');
           return;
         }
         const page = started!.browser.contexts()[0]!.pages().find((p) => p.url().startsWith(site.origin))!;
@@ -322,6 +350,7 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
     const exit = await main(['login', ...flags, '--executable-path', chromium.executablePath(), ...extra], { out: (t) => (text.out += t), err, in: input }, {
       testBrowserArgs: TEST_BROWSER_ARGS,
       started: (browser) => (started = browser),
+      signals,
     });
     return { exit, text, prompts, path, started: started as StartedBrowser | null };
   }
@@ -384,11 +413,21 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
   });
 
   it('stops the browser and deletes the profile after a failed sign-in, and writes no file', async () => {
-    const result = await run(null);
+    const result = await run('end');
     expect(result.exit).toBe(1);
     expect(result.text.err).toContain('The standard input ended.');
     await expectStopped(result.started);
     await expect(stat(result.path)).rejects.toThrow();
+  });
+
+  it('stops the browser and deletes the profile at Ctrl+C, and then leaves the signals to Node', async () => {
+    const signals = new EventEmitter();
+    const result = await run('SIGINT', [], signals);
+    expect(result.exit).toBe(1);
+    expect(result.text.err).toContain('The login stopped.');
+    await expectStopped(result.started);
+    await expect(stat(result.path)).rejects.toThrow();
+    expect(['SIGINT', 'SIGTERM', 'SIGHUP'].map((signal) => signals.listenerCount(signal))).toEqual([0, 0, 0]);
   });
 
   describe('with --cdp-url, a browser that the person started (#896)', () => {

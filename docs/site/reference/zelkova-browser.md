@@ -71,7 +71,8 @@ The command gives these arguments to the browser:
 The command connects to the debugging port over CDP, and opens the login page. Any
 program on your computer can control the browser while its debugging port is open. So
 the port stays open only for the time of the login. At the end, the command closes
-the browser and deletes the profile. It does this also after an error.
+the browser and deletes the profile. It does this also after an error, and after
+Ctrl+C, `SIGTERM` or `SIGHUP`. A second Ctrl+C ends the command at once.
 
 Chromium uses only the last `--disable-features` argument. With
 `--no-device-bound-sessions`, the command merges each `--disable-features` list into

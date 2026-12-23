@@ -199,7 +199,14 @@ function SessionFileDialog({
   onClose: () => void;
 }) {
   return (
-    <Dialog aria-labelledby="session-file-title" aria-describedby="session-file-text" onClose={onClose}>
+    <Dialog
+      aria-labelledby="session-file-title"
+      aria-describedby="session-file-text"
+      onClose={onClose}
+      // A file dropped beside the zone must not make the browser open the file in place of the console.
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => event.preventDefault()}
+    >
       <DialogHeader>
         <DialogTitle id="session-file-title" className="break-all">
           {t('connections.fileTitle', { name: connection.name })}

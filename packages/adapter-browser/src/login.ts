@@ -44,6 +44,8 @@ export interface LoginOptions {
   testBrowserArgs?: readonly string[];
   /** Gets the browser that the command started. A test reads it. */
   started?: (started: StartedBrowser) => void;
+  /** The source of the signals that end the command. The default is `process`. A test gives its own emitter. */
+  signals?: NodeJS.EventEmitter;
 }
 
 export const LOGIN_USAGE =
@@ -269,18 +271,29 @@ function debuggingUrl(value: string): string {
 function terminal(input: LoginStreams['in']) {
   let lines: Interface | null = null;
   let iterator: AsyncIterator<string> | null = null;
+  let stopped = false;
   const line = async (): Promise<string> => {
+    if (stopped) throw new LoginError('The login stopped.');
     lines ??= createInterface({ input, terminal: false });
     iterator ??= lines[Symbol.asyncIterator]();
     const next = await iterator.next();
+    if (stopped) throw new LoginError('The login stopped.');
     if (next.done === true) throw new LoginError('The standard input ended.');
     return next.value;
   };
   return {
     line,
     close: () => lines?.close(),
+    /** Ends the wait for Enter, and each later wait, with an error. */
+    stop: () => {
+      stopped = true;
+      lines?.close();
+    },
   };
 }
+
+/** The signals that end the command. Without a handler, Node exits at once, and the profile of the browser stays. */
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
 /** The text of an http or https origin, or null. */
 function originText(value: string): string | null {
@@ -405,6 +418,11 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
     return 2;
   }
   const input = terminal(streams.in);
+  // A signal ends the wait, so the `finally` below stops the browser and deletes its profile.
+  // The handler runs once, so a second signal ends the process at once.
+  const signals = options.signals ?? process;
+  const onSignal = (): void => input.stop();
+  for (const signal of STOP_SIGNALS) signals.once(signal, onSignal);
   let stop: (() => Promise<void>) | null = null;
   try {
     let ticket: SessionTicket;
@@ -476,5 +494,6 @@ export async function main(args: readonly string[], streams: LoginStreams, optio
   } finally {
     await (stop as (() => Promise<void>) | null)?.();
     input.close();
+    for (const signal of STOP_SIGNALS) signals.off(signal, onSignal);
   }
 }
