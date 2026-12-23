@@ -1,8 +1,8 @@
 # Releasing to npm
 
-This page states how a release of Zelkova goes to the public npm registry. The
-Releases section of `AGENTS.md` states the steps on GitHub: the release pull request,
-the merge commit, the tag and the GitHub release.
+This page states how a release of Zelkova goes to the public npm registry.
+`docs/agents/releases.md` states the steps on GitHub: the release pull request, the
+merge commit, the tag and the GitHub release.
 
 The workflow `.github/workflows/release.yml` runs when a `v*` tag arrives. It has three
 jobs:
@@ -303,8 +303,8 @@ release. A note about a version or about `staging` can become wrong at the relea
 ## The release notes
 
 The body of the release pull request and the GitHub release hold the release notes.
-The Releases section of `AGENTS.md` states the four groups: breaking changes, added,
-changed and fixed.
+`docs/agents/releases.md` states the four groups: breaking changes, added, changed
+and fixed.
 
 These rules apply to a breaking change to the four public interfaces: the `/v1` API,
 the identity contract of a console, `@zelkovajs/core/contracts` and

@@ -74,7 +74,7 @@ GitHub applies `Closes` only to a pull request that targets the default branch. 
 `staging` must be the default branch.
 
 A release pull request is the one exception to these rules. It has no issue of its
-own. The Releases section below states its steps.
+own. `docs/agents/releases.md` states its steps.
 
 ### Claim an issue
 
@@ -128,8 +128,8 @@ This repository uses two long-lived branches.
 | `staging` | the integrated work for the next release | task branches, through pull requests |
 | `main` | the released code | `staging`, through a release pull request |
 
-`staging` is the default branch. A ruleset protects both branches after the setup at
-the end of this file. A protected branch takes a change only through a GitHub pull
+`staging` is the default branch. A ruleset protects both branches after the setup in
+`docs/agents/setup.md`. A protected branch takes a change only through a GitHub pull
 request. Treat any other branch that a ruleset protects the same way.
 
 - Do not merge a task branch into a protected branch in the local checkout.
@@ -402,148 +402,22 @@ which lines conflict.
 
 ## Sub-agents
 
-A parent agent can run sub-agents on independent issues in parallel. Each sub-agent
-works on one issue. The parent agent claims each issue, merges each pull request and
-does the cleanup.
+A parent agent can run sub-agents on independent issues in parallel. Before you start
+a sub-agent for an issue, read `docs/agents/sub-agents.md`. If a parent agent gave you
+your issue, read the "A sub-agent" section of that file before you start.
 
-The parent agent owns each issue that its sub-agents work on. So the rule "one issue
-at a time" does not apply to the parent agent. It applies to each sub-agent.
-
-### The parent agent
-
-1. Choose independent issues. Each issue has no `in-progress` label and no open
-   blocker.
-2. Do not choose two issues that probably change the same file.
-3. Claim each issue with `scripts/claim-issue`. The Claim subsection above states
-   how. If the script exits with status 3, add the test plan to the issue before you
-   start its sub-agent.
-4. Start one sub-agent for each issue. Give it the issue number, the branch and the
-   absolute path of the worktree.
-5. Run no more than three sub-agents at a time.
-6. Wait for each sub-agent to end. Read its report.
-7. Merge the pull requests one at a time. Before each merge, check the merge state.
-   The Conflicts subsection above states how.
-8. After each merge, run `scripts/finish-pr <number>`.
-
-- If a sub-agent reports that the code review did not run, start a reviewer agent
-  before the merge. The Code review section states the steps and the decision. Make
-  each fix in the worktree of the sub-agent. Push the fix. Add the `Review` part to the
-  pull-request body.
-- If a pull request conflicts after an earlier merge, resolve the conflict yourself in
-  its worktree. The sub-agent has ended, so it cannot resolve it.
-- If a sub-agent reports a question for the user, ask the user. Then continue the
-  issue yourself, or start a new sub-agent with the answer.
-- If a sub-agent fails or stops, read its worktree and its branch. Then continue the
-  issue yourself, abandon it, or ask the user.
-- If a sub-agent reports a dependency on a different issue, abandon its issue. The
-  Issues section states the steps. Tell the user.
-- If a sub-agent reports a new issue, tell the user the issue number.
-- Before you end, check that no worktree, branch, claim ref or `in-progress` label of
-  your issues remains. Leave the ones that the user asked you to keep.
-- Before you end, check that no background process of a sub-agent still runs. Stop
-  each one that remains. Some tools keep a sub-agent open while it has a live
-  background process.
-
-### A sub-agent
-
-- Work only on the issue that the parent agent gives you.
-- Work only in the worktree that the parent agent gives you. Do not create a worktree.
-- Do not claim an issue. The parent agent claimed it.
-- If you find work outside the scope of your issue, open a new issue for it. Do not
-  fix it in your branch. Record each dependency, as the Dependencies subsection states.
-- If your issue needs the change from a different issue, record the dependency. Commit
-  your work on the branch. Then stop. Do not run `scripts/abandon-issue`. Report the
-  dependency to the parent agent.
-- Commit the change. Then review it.
-- Push the branch. Then open the pull request.
-- Wait for the required checks.
-- If a check fails, fix the branch. Review the fix. Then push the branch again.
-- Do not merge the pull request. The parent agent merges it.
-- Do not remove the worktree, the branch or the label. The parent agent does the
-  cleanup.
-- Do not ask the user. If you need a decision from the user, stop. Report the question
-  to the parent agent.
-
-A slow command, such as a commit with its hook, can run in the background. These
-rules apply to each background process that you start.
-
-- Do not write a loop that waits for a background command. If your tool tells you
-  when the command ends, wait for that notice.
-- If your tool sends no notice, wait on the process ID of the command.
-- Do not use `pgrep -f` to wait for a process. Its pattern also matches the command
-  line of the shell that runs it, so the wait does not end.
-- Before you send your report, stop each background process that you started.
-
-End with a report to the parent agent. State the pull-request number, the result of
-the code review, the result of the required checks, each issue that you created and
-each open question.
+A sub-agent does not claim an issue, merge a pull request or abandon an issue. It does
+not ask the user. It reports to the parent agent. A reviewer agent is not a sub-agent
+in this sense, and it does not need that file.
 
 ## Releases
 
-A release moves the work on `staging` to `main` and gives it a version.
+Do not start a release on your own decision. Start one only when the user asks. Before
+you start a release or a hotfix, read `docs/agents/releases.md`.
 
-Use semantic versions: `vMAJOR.MINOR.PATCH`.
-
-- Increase `MAJOR` for a change that breaks a public interface.
-- Increase `MINOR` for a new feature that keeps compatibility.
-- Increase `PATCH` for a fix only.
-
-Do not start a release on your own decision. Start one only when the user asks.
-
-Follow these steps for each release.
-
-1. Fetch `origin`. Read the changes since the last tag:
-   `git log --oneline <last-tag>..origin/staging`. If no tag exists, use
-   `git log --oneline origin/main..origin/staging`.
-2. Propose the next version to the user. State the reason for the increase.
-3. If the project stores the version in a file, change it on a task branch. Merge
-   that branch into `staging` with the normal pull-request steps.
-4. Open a pull request from `staging` to `main`. Use the title `Release vX.Y.Z`.
-5. In the body, list the changes in four groups: breaking changes, added, changed and
-   fixed. `docs/releasing.md` states the group of breaking changes.
-6. Wait for the required checks. Step 5 of the Pull requests section states how.
-7. When the user asks for the merge, merge with a merge commit. Do not squash.
-8. Fetch `origin`. Fast-forward the local `main` with `git pull --ff-only`.
-9. Tag the merge commit and push the tag.
-10. Create the GitHub release from the tag.
-
-A merge commit keeps the `staging` commits in `main`. A squash merge makes `main`
-and `staging` diverge, and the next release pull request then shows old changes.
-
-These commands do steps 9 and 10. The first command prints the SHA of the merge
-commit. Tag that SHA, not `origin/main`, because `origin/main` can move after the
-merge.
-
-    gh pr view <number> --json mergeCommit --jq .mergeCommit.oid
-    git tag -a vX.Y.Z <sha> -m "Release vX.Y.Z"
-    git push origin vX.Y.Z
-    gh release create vX.Y.Z --title "vX.Y.Z" --notes-file <notes-file>
-
-A workflow on `main` or on a `v*` tag can deploy or publish the release. If a deploy
-fails, tell the user. Do not move or delete a pushed tag without the user's approval.
-
-The tag push starts `.github/workflows/release.yml`. That workflow packs the packages
-and stages them on npm. `docs/releasing.md` states the steps after the tag push.
-
-- Do not approve a staged version on npm. Only the user approves it, with 2FA.
-- If the `Pack` job or the `Stage on npm` job fails, tell the user. Do not publish
-  from your own computer.
-
-### Hotfix
-
-A hotfix repairs `main` before the next normal release.
-
-1. Run `scripts/claim-issue <issue> hotfix <slug>`. The branch starts from `origin/main`.
-2. Commit the fix. Then review it. The Code review section states the steps.
-3. Open a pull request that targets `main`.
-4. When the user asks for the merge, squash-merge it. Then tag a `PATCH` release.
-   Then run `scripts/finish-pr <number>`.
-5. Open a second pull request from `main` to `staging`. Use the title
-   `Merge hotfix vX.Y.Z into staging`.
-6. When the user asks for the merge, merge it with a merge commit. Do not squash.
-
-Step 6 puts the hotfix commit itself into `staging`. A squash there makes `main` and
-`staging` diverge.
+- Merge a release pull request or a hotfix pull request only when the user asks for
+  the merge.
+- Do not move or delete a pushed tag without the user's approval.
 
 ## Continuous integration
 
@@ -553,10 +427,8 @@ A reviewer agent also reviews each change. The Code review section states the st
 
 ## Skills
 
-The repository tracks each agent skill once, in `.agents/skills/`. Codex, Cline and
-other agents read that directory. Claude Code reads only `.claude/skills/`. So
-`.claude/skills/` holds one symlink for each skill, for example
-`.claude/skills/cluedoc` to `../../.agents/skills/cluedoc`.
+The repository tracks each agent skill in `.agents/skills/`. `.claude/skills/` holds one
+symlink for each skill. Before you add or update a skill, read `docs/agents/skills.md`.
 
 | Skill | Source | Version |
 | --- | --- | --- |
@@ -564,33 +436,7 @@ other agents read that directory. Claude Code reads only `.claude/skills/`. So
 | `ponytail` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | tag `v5.4.0` |
 | `ponytail-review` | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | tag `v5.4.0` |
 
-The `cluedoc` skill writes feature documentation, the papers, into `.cluedoc/`. The
-Coding section and the Code review section state how agents use the `ponytail`
-skills.
-
-Each skill directory holds an exact copy of the upstream `SKILL.md`. Do not edit the
-copy. The next update removes a local edit. A `ponytail` skill directory also holds
-the upstream MIT `LICENSE`. Keep it with the copy. `.githooks/check-skills` checks
-that each skill has a correct symlink in `.claude/skills/`.
-
-To add a skill, put it in `.agents/skills/<name>/`. Then create its symlink:
-`ln -s ../../.agents/skills/<name> .claude/skills/<name>`. Do not put a copy of a
-skill in `.claude/skills/`.
-
-Git on Windows can check out a symlink as a small text file. Then Claude Code does
-not find the skill. Before you clone on Windows, turn on Developer Mode or get the
-permission to create symlinks. Then turn on `core.symlinks`.
-
-To update a skill, open an issue first. Then run
-`scripts/update-skill <cluedoc|ponytail> <tag>`. The script checks that the tag exists,
-copies the files from that tag and changes the version in the table above. The name
-`ponytail` updates both `ponytail` and `ponytail-review`. Read each new `SKILL.md`
-before you commit it, because an agent follows each rule in it.
-
-The `skill-updates` workflow runs `scripts/check-skill-updates` each Monday. You can
-also start it by hand. The script compares each tag in the table above with the latest
-upstream release. For each new release, it opens one issue. It does not open a second
-issue for the same repository and tag, even after someone closes the first issue.
+Each skill directory holds an exact copy of the upstream files. Do not edit the copy.
 
 ## User documentation
 
@@ -617,7 +463,11 @@ These rules apply only to Claude Code. Other agents can skip this section.
 
 Claude Code reads `CLAUDE.md` and does not read `AGENTS.md`. So `CLAUDE.md` holds
 only the import `@AGENTS.md`. Put each Claude Code rule in this section, not in
-`CLAUDE.md`.
+`CLAUDE.md`. The rules for sub-agents in Claude Code are in
+`docs/agents/sub-agents.md`.
+
+Write the path of a file in `docs/agents/` without an `@`. Claude Code loads an `@`
+import into each request.
 
 - Enter each task worktree by path.
 - The `EnterWorktree` tool and the `isolation: "worktree"` option of the `Agent` tool
@@ -633,25 +483,6 @@ only the import `@AGENTS.md`. Put each Claude Code rule in this section, not in
 - If the hook did not run, run its commands by hand.
 - The same rules apply to the pre-push hook. A push that returns at once possibly did
   not run it.
-
-### Sub-agents in Claude Code
-
-The Sub-agents section above states the roles. These rules apply to the
-`Agent` tool.
-
-- The `isolation: "worktree"` option can start the branch from `main`, not from
-  `origin/staging`. It also changes `core.hooksPath` to an absolute path, and it does
-  not change the value back. `check-hooks` then fails at the next commit. If you see
-  that failure, run `git config core.hooksPath .githooks`.
-- Put the worktree path that `scripts/claim-issue` prints in the prompt of the
-  sub-agent.
-- Tell the sub-agent to run each command in that path. A sub-agent's shell starts in
-  the primary checkout, not in the worktree.
-- Give the sub-agent the `AGENTS.md` rules for a sub-agent. It does not see your
-  conversation.
-- Run each sub-agent in the background. The harness tells you when a sub-agent ends.
-  Do not poll its output file.
-- If the work of a sub-agent goes wrong, stop the sub-agent with `TaskStop`.
 
 ### Code review in Claude Code
 
@@ -669,54 +500,9 @@ agent.
 
 ## Setup for a new repository
 
-A repository made from this template needs these steps once. Until they are complete,
-the rules above about protected branches and hooks do not hold.
-
-The template's default branch is `staging`, and GitHub copies only that branch by
-default. Do not select "Include all branches" when you create the repository. Step 1
-then gives `main` and `staging` one common history.
-
-1. If `main` does not exist, create it from `staging`. Push it to `origin`.
-2. If `staging` is not the default branch, run
-   `gh repo edit --default-branch staging`.
-3. Add a ruleset for `staging` and `main`. The list below states its settings. Then
-   check that GitHub applies it. The text after the list states how.
-4. If the `in-progress` label does not exist, create it:
-   `gh label create in-progress --color FBCA04`. `scripts/claim-issue` needs it.
-5. Set `LINT_CMD` and `TEST_CMD` in `.githooks/pre-commit`.
-6. Set `CHECK_CMD` in `.githooks/pre-push`. If the project has integration or e2e
-   suites, put them in `CHECK_CMD` too.
-7. Put `git config core.hooksPath .githooks` in the project's install step.
-8. Run `/cluedoc init` after the project has its first code. The command writes the
-   first papers to `.cluedoc/`. It also adds a sync block to `AGENTS.md`.
-9. Replace `README.md` with a README for the new project.
-10. Delete `docs/performance-card.md`. The card measures the template, not the new
-    project.
-
-The template itself holds no `.cluedoc/` papers. Papers about the template would be
-wrong for each new repository. The template's `README.md` describes the template, so
-it is wrong for each new repository too.
-
-If the install step does not run `git config core.hooksPath .githooks`, run it once in
-each clone.
-
-Give the ruleset these settings:
-
-- Require a pull request before a merge.
-- If the project adds a CI workflow, require its job as a status check.
-- Allow the squash method and the merge-commit method.
-- Do not require an up-to-date branch. After each release, `main` holds a merge
-  commit that `staging` lacks.
-
-GitHub applies a ruleset to a private repository only on a paid plan. On a free plan,
-the ruleset has no effect, and nothing protects `staging` and `main`. After step 3,
-check the rules that GitHub applies to each branch:
-
-    gh api "repos/{owner}/{repo}/rules/branches/staging" --jq '[.[].type]'
-    gh api "repos/{owner}/{repo}/rules/branches/main" --jq '[.[].type]'
-
-If a command fails or prints `[]`, the ruleset has no effect. Stop, and tell the user.
-The user can make the repository public or move to a paid plan.
+A repository made from this template needs a setup once. Until it is complete, the
+rules above about protected branches and hooks do not hold. The steps are in
+`docs/agents/setup.md`. Read that file when the user asks for the setup.
 
 <!-- cluedoc:start -->
 ## Documentation (Cluedoc)
