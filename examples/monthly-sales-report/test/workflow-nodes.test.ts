@@ -136,15 +136,19 @@ describe('a node run', () => {
     ]);
   });
 
-  it('fails at an exit that the flow does not have, if the types did not stop it', async () => {
+  it.each([
+    ['an unknown exit', exit('typo', null), { ok: 'end' }, 'typo'],
+    ['plain data from a node with several exits', 5, { ok: 'end' }, null],
+    ['an exit from a node with one target', exit('ok', null), 'end', 'ok'],
+  ])('fails at %s, if the types did not stop it', async (_, returned, targets, taken) => {
     class Wrong {
       declare run: (input: unknown, ctx: WorkflowContext) => Promise<unknown>;
       async a() {
-        return exit('typo', null);
+        return returned;
       }
     }
-    NodeWorkflow<never>({ name: 'x', description: 'x', input: z.object({}), version: 1, permissions: [], flow: { start: 'a', a: { ok: 'end' } } as never })(Wrong);
-    await expect(new Wrong().run({}, recorder().ctx)).rejects.toMatchObject({ code: 'non_retryable', details: { node: 'a', exit: 'typo' } });
+    NodeWorkflow<never>({ name: 'x', description: 'x', input: z.object({}), version: 1, permissions: [], flow: { start: 'a', a: targets } as never })(Wrong);
+    await expect(new Wrong().run({}, recorder().ctx)).rejects.toMatchObject({ code: 'non_retryable', details: { node: 'a', exit: taken } });
   });
 });
 

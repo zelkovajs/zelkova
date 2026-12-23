@@ -37,6 +37,17 @@ export const wrongData: EdgeFlow = { start: 'load', load: { withSupplier: 'draft
 // @ts-expect-error -- the flow does not have the node `draft`.
 export const missingNode: EdgeFlow = { start: 'load', load: { withSupplier: 'supplier', salesOnly: 'draft' }, supplier: 'draft' };
 
+class OptionalParameter {
+  async load() {
+    return { rows: [1] };
+  }
+  async draft(data?: { text: string }) {
+    return data?.text ?? '';
+  }
+}
+// @ts-expect-error -- `draft` can run without data, but it does not take the data of `load`.
+export const wrongOptional: FlowOf<OptionalParameter, Input, string> = { start: 'load', load: 'draft', draft: 'end' };
+
 // Option 2: a node reads the output of an earlier node by its name.
 interface ByReference<W> extends NodeContext<Input> {
   // @ts-expect-error -- the loop of `first` and `second` below makes this type refer to itself.

@@ -30,7 +30,7 @@ type Fn = (...args: never[]) => unknown;
 /** The nodes of a workflow class: each public method except `run`. */
 type NodeName<W> = { [K in keyof W]: K extends 'run' ? never : W[K] extends Fn ? K : never }[keyof W] & string;
 /** The data that a node takes: its first parameter. */
-type Taken<M> = M extends Fn ? (Parameters<M> extends [infer D, ...unknown[]] ? D : unknown) : never;
+type Taken<M> = M extends Fn ? (Parameters<M> extends [] ? unknown : Parameters<M>[0]) : never;
 type Returned<M> = M extends Fn ? Awaited<ReturnType<M>> : never;
 /** Each node that takes the data `D`. `end` takes only the result of the run. */
 type Target<W, O, D> = { [K in NodeName<W>]: [D] extends [Taken<W[K]>] ? K : never }[NodeName<W>] | ([D] extends [O] ? 'end' : never);
