@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 
 import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
@@ -15,7 +16,7 @@ import type { ReloginRuleSource, Relogins } from '../runtime/index.js';
 import { checkCron } from '../scheduler/index.js';
 import type { ManagedSchedules } from '../scheduler/index.js';
 import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
-import { createSessionFileKeys, filterStorageState, isBrowserAdapter, openSessionFile, SESSION_FILE_FORMAT } from '@zelkovajs/adapter-kit/contracts';
+import { createSessionFileKeys, encodeSessionTicket, filterStorageState, isBrowserAdapter, openSessionFile, SESSION_FILE_FORMAT } from '@zelkovajs/adapter-kit/contracts';
 import type {
   BrowserConnectionConfig,
   BrowserDriver,
@@ -58,6 +59,9 @@ export const CONNECTION_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
  * different computer before the upload. No setting changes it.
  */
 export const SESSION_FILE_TTL_MS = 30 * 60_000;
+
+/** The version of this package. The command of a session file runs `@zelkovajs/adapter-browser` of the same version (#913). */
+const ZELKOVA_VERSION = (createRequire(import.meta.url)('../../package.json') as { version: string }).version;
 /** How long a new login view waits for an old view of the same person to close. */
 const OWN_VIEW_WAIT_MS = 10_000;
 const OWN_VIEW_RETRY_MS = 250;
@@ -663,7 +667,8 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
 
     async createSessionFileKey(caller, name) {
       if (caller.via.kind !== 'session') sessionRequired();
-      await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
+      const row = await rowOf(name);
+      await requireOwnerOrAdmin(caller, row, `browser-connection:${name}`);
       const { publicKey, privateKey } = createSessionFileKeys();
       // The row of a session file key in `browser_upload_codes` holds the hash of its public key.
       const hash = createHash('sha256').update(Buffer.from(publicKey, 'base64url')).digest();
@@ -686,7 +691,9 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           .execute();
         await audit(tx, caller.accountId, 'session-file-key.create', name, { expiresAt: expiresAt.toISOString() });
       });
-      return { publicKey, expiresAt: expiresAt.toISOString() };
+      const ticket = encodeSessionTicket({ connection: name, url: publicUrl, publicKey, loginUrl: row.login_url, origins: [...row.origins], expiresAt: expiresAt.toISOString() });
+      const command = `npx -y @zelkovajs/adapter-browser@${ZELKOVA_VERSION} login --ticket ${ticket}`;
+      return { publicKey, expiresAt: expiresAt.toISOString(), ticket, command };
     },
 
     async uploadSessionFile(caller, name, file) {

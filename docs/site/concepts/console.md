@@ -1024,16 +1024,22 @@ your computer**. The owner and a person with `zelkova:adapters` can use both.
 
 ### Log in on your computer
 
-1. Open the page of the connection.
-2. Click **Log in on your computer**.
-3. Copy the command from the dialog, and run it on your computer. Log in to the site in
-   the browser that it opens.
-4. Choose the file that the command wrote in **Upload a session file**.
-5. Delete the file from your computer.
+1. On the page of the connection, click **Log in on your computer**. Then click
+   **Copy the command**.
+2. Paste the command into a terminal on your computer, and press Enter. Chrome opens.
+   Log in to the site, then press Enter in the terminal.
+3. Drop the file that the command printed into the dialog. The dialog shows the result
+   of the session check.
 
-The command encrypts the file to a one-time key of the instance. The file works for one upload to this
-connection in the next 30 minutes. The console reads the file only in memory. The
-command sends no request to the instance, so it also works behind an identity proxy.
+The command is `npx -y @zelkovajs/adapter-browser@<version> login --ticket zks1_…`,
+with the version of the instance. The command encrypts the file to a one-time key of
+the instance. The file works for one upload to this connection in the next 30 minutes.
+After the upload or the expiry, the instance deletes the key, so a leftover file is
+useless.
+
+The console reads the file only in memory. The dialog and **Upload a session file** on
+the page take a dropped file or a chosen file. The command sends no request to the
+instance, so it also works behind an identity proxy.
 
 ### Log in in the console
 

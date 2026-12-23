@@ -263,16 +263,24 @@ instance, so it also works behind an identity proxy, for example Google Cloud IA
 owner of the connection or an administrator can do this. Do these steps:
 
 1. On the page of the connection in the console, click **Log in on your computer**.
-2. Copy the command from the dialog, and run it on your own computer.
-3. Log in to the site in the Chromium window that opens. Give the 2FA code if the
-   site asks for it. Then press Enter in the terminal.
-4. On the page of the connection, choose the file in **Upload a session file**.
-5. Delete the file from your computer.
+   Then click **Copy the command**.
+2. Paste the command into a terminal on your own computer, and press Enter. Chrome
+   opens. Log in to the site, and give the 2FA code if the site asks for it. Then
+   press Enter in the terminal.
+3. Drop the file that the command printed into the dialog. The dialog shows the result
+   of the session check.
 
-The command line holds a one-time public key of the instance. The command encrypts the
+The command runs through `npx`, so it needs Node.js 24 and no installation. It starts
+the installed Google Chrome or Chromium with a new, temporary profile. At the end, it
+closes Chrome and deletes the profile. By default, it writes the file to the
+`Downloads` folder.
+
+The command holds a ticket of the instance. The ticket holds the connection, the login
+URL, the origins and a one-time public key, but no secret. The command encrypts the
 session to that key, so only the instance can read the file. The file works for one
 upload to this connection, in the next 30 minutes. After the upload or the expiry, the
-instance deletes its key. A copy of the file is then useless.
+instance deletes its key. A copy of the file is then useless, so you do not have to
+delete it.
 
 - The command keeps only the allowed origins before the encryption.
 - The command writes the file with the mode `0600`. It refuses a path that exists.
@@ -285,21 +293,20 @@ instance deletes its key. A copy of the file is then useless.
 [The zelkova-browser command](../reference/zelkova-browser.md) states its options and
 its exit codes.
 
-### Use the installed Chrome
+### Choose the browser
 
-Some sites refuse a sign-in in the Chromium of `playwright-core`. Then use the installed
-Google Chrome with `--channel chrome`, or give the path of a browser program with
-`--executable-path`. `--browser-arg` adds one launch argument to the browser. [The
-zelkova-browser command](../reference/zelkova-browser.md) states each flag. Add the
-flag to the command line from the console, for example `--channel chrome`.
+The command finds the installed Google Chrome or Chromium. If it finds no browser, give
+the path of a browser program with `--executable-path`. `--browser-arg` adds one
+argument to the browser. [The zelkova-browser command](../reference/zelkova-browser.md)
+states each flag. Add the flag to the command from the console.
 
-Some sites, for example Google, refuse a sign-in also in Chrome that `playwright-core`
-starts. Then start Chrome yourself, and connect the command to it with `--cdp-url`.
-[Use a browser that you started](../reference/zelkova-browser.md#use-a-browser-that-you-started)
-states the steps and the security rules.
+In a special case, start Chrome yourself, and connect the command to it with
+`--cdp-url`. [Use a browser that you
+started](../reference/zelkova-browser.md#use-a-browser-that-you-started) states the
+steps and the security rules.
 
 The command starts each browser with the Chromium sandbox. On Ubuntu 23.10 and later,
-the Chromium of `playwright-core` cannot start with the sandbox. Use `--channel chrome`
+a Chromium without an AppArmor profile cannot start with the sandbox. Use Google Chrome
 there. [The Chromium sandbox](../reference/zelkova-browser.md#the-chromium-sandbox)
 states each limit.
 

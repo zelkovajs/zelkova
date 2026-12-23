@@ -7,7 +7,7 @@ sources:
   - packages/adapter-browser/src/login.ts  # the command zelkova-browser login
   - packages/adapter-browser/src/install-chromium.ts  # the install commands of the Chromium build
   - packages/adapter-browser/test/adapter.test.ts  # the conformance suite, the allowed origins, the session, the downloads and the errors of a call
-  - packages/adapter-browser/test/login.test.ts  # the arguments, a scripted login to a session file, and --cdp-url
+  - packages/adapter-browser/test/login.test.ts  # the arguments, the ticket, the Chrome start, a scripted login to a session file, and --cdp-url
   - packages/adapter-browser/test/worker-idle.test.ts  # the idle close and the maximum age of the worker connection (#806, #807)
   - packages/adapter-browser/test/worker-reconnect.test.ts  # the one reconnect at newContext (#807)
   - packages/adapter-browser/test/worker-unanswered.test.ts  # the limit on the wait for newContext (#870)
@@ -141,36 +141,38 @@ After the cancel, Chromium closes its connection to the filter proxy. The proxy 
 
 ### The command line login
 
-The command `zelkova-browser login` runs on the computer of the person. It sends no request to the instance (#887). The console command line gives it the login address, the origins and a one-time public key. #912 removed the upload code mode and `--identity-proxy`, so the command needs each session file flag.
+The command `zelkova-browser login` runs on the computer of the person. It sends no request to the instance. The console gives one command with one ticket. The ticket holds the connection, the instance URL, the login address, the origins, a one-time public key and the expiry, with a checksum. It holds no secret.
 
 ```mermaid
 sequenceDiagram
     participant U as Person
     participant P as Console
     participant C as Command
-    participant B as Local Chromium
+    participant B as Installed Chrome
     U->>P: Log in on your computer
-    P-->>U: the command line with a one-time public key
-    U->>C: run the command line
-    C->>C: check the key, the origins and the path
-    C->>B: open a headed window at the login address
+    P-->>U: npx ... login --ticket with the instance version
+    U->>C: run the command
+    C->>C: check the ticket, the expiry, the origins and the path
+    C->>B: start with a new profile and a debugging port, then connect over CDP
     U->>B: log in, with 2FA if the site asks
     U->>C: press Enter
     C->>B: read the session
     C->>C: keep the allowed origins, encrypt, write the file with 0600
-    C->>B: close the window
-    U->>P: upload the file
+    C->>B: stop the browser, delete the profile
+    U->>P: drop the file into the dialog
 ```
 
-The command refuses a path that exists. It keeps no plain copy of the session in a file, and no output holds a cookie. It keeps `--url`, because its output names the console where the person uploads the file. It refuses plain HTTP to a different computer.
+The command checks the ticket before it starts the browser. A cut or changed copy fails on the checksum. A bad public key fails with a message that states the expected form of the key. An expired ticket fails before the sign-in. The command refuses a path that exists and a path without the JSON extension. By default, it writes the file to the Downloads folder. It keeps no plain copy of the session in a file after its end, and no output holds a cookie. It refuses plain HTTP to a different computer.
 
-The flags of the person choose the login browser (#805). `--channel` or `--executable-path` chooses an installed browser, for example Google Chrome, and each `--browser-arg` adds one launch argument. `--no-device-bound-sessions` turns off the Chrome features of device-bound session credentials (DBSC) in the constant `DEVICE_BOUND_SESSION_FEATURES`. A bound session needs a key on the login computer, so the session copy on the worker expires. No value from the instance chooses the browser or an argument. Chromium uses only the last `--disable-features` switch and the last `--enable-features` switch. So `launchOptions` merges the lists of each name with the list of `playwright-core` into one switch. The login view of the console does not use these options, because it runs in the browser of the worker.
+The command starts the installed Google Chrome or Chromium as a normal process. It does not use the browser start of `playwright-core`, because some sign-in pages refuse that browser. It looks in `PATH` on Linux, in the Applications folders on macOS and in the program folders on Windows. Without a browser, it names `--executable-path` and `--cdp-url`. The browser gets a temporary profile and a debugging port that Chrome chooses on 127.0.0.1. It also gets a basic password store, so it does not wait for a keyring. The command reads the address of the port from the standard error of the browser. At the end, also after an error, the command stops the process and deletes the profile.
 
-With `--cdp-url`, the command starts no browser (#896). It connects to a Chrome that the person started, with `chromium.connectOverCDP`, because some sites refuse a sign-in in a browser that `playwright-core` starts. The address must be on `localhost`, `127.0.0.1` or `[::1]`, because the debugging port gives full control of the browser. The command opens its own context with `newContext`, so it does not read the default profile. `browser.close()` then removes only that context and disconnects. The launch flags do not work together with `--cdp-url`.
+The flags of the person choose the login browser (#805). `--executable-path` chooses a browser program, and each `--browser-arg` adds one argument. `--no-device-bound-sessions` turns off the Chrome features of device-bound session credentials (DBSC) in the constant `DEVICE_BOUND_SESSION_FEATURES`. A bound session needs a key on the login computer, so the session copy on the worker expires. No value from the instance chooses the browser or an argument. Chromium uses only the last `--disable-features` switch, so `browserArgs` merges each list with the DBSC features into one switch. The login view of the console does not use these options, because it runs in the browser of the worker.
 
-The login browser can open any page, so `launchOptions` sets `chromiumSandbox: true` for each browser (#830). Without it, `playwright-core` adds `--no-sandbox`. The command refuses a `--browser-arg` that holds the text `sandbox` or `single-process`. If the launch error holds the sandbox text of `playwright-core` or of Chromium, the command gives a sandbox error. It does not try again without the sandbox. On Ubuntu 23.10 and later, AppArmor blocks the sandbox of the Chromium of `playwright-core`. Google Chrome with `--channel chrome` has its own AppArmor profile and works.
+With `--cdp-url`, the command starts no browser (#896). It connects to a Chrome that the person started, with `chromium.connectOverCDP`. The address must be on `localhost`, `127.0.0.1` or `[::1]`, because the debugging port gives full control of the browser. The command opens its own context with `newContext`, so it does not read the default profile. `browser.close()` then removes only that context and disconnects. The start flags do not work together with `--cdp-url`.
 
-If Chromium does not start, the command and `startTestWorker` give the same install commands. Each command names the exact version of `playwright-core`, one for npm and one for pnpm.
+The login browser can open any page, so the command adds no argument that turns off the sandbox (#830). The command refuses a `--browser-arg` that holds the text `sandbox` or `single-process`. If the browser stops before its port opens and its error text names the sandbox, the command gives a sandbox error. It does not try again without the sandbox. On Ubuntu 23.10 and later, AppArmor blocks the sandbox of a Chromium without an AppArmor profile. Google Chrome has its own AppArmor profile and works.
+
+If Chromium is not on the computer, `startTestWorker` gives the install commands. Each command names the exact version of `playwright-core`, one for npm and one for pnpm.
 
 ## Conclusion
 

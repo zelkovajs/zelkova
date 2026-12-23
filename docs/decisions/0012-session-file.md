@@ -115,6 +115,26 @@ command keeps `--url`, because its output names the console where the person upl
 the file. The table `browser_upload_codes` stays, because it holds the single-use row of
 each session file key. `UPLOAD_CODE_TTL_MS` is gone.
 
+## Later: one ticket and a normal browser process (#913)
+
+A first real use on Linux needed six manual steps, and a copy of the long command line
+lost a part of the key. So #913 changed the flow to three steps:
+
+- The console gives one command:
+  `npx -y @zelkovajs/adapter-browser@<version> login --ticket zks1_…`.
+- The ticket is base64url JSON with a SHA-256 checksum of 4 bytes. The JSON holds the
+  connection, the instance URL, the public key, the login URL, the origins and the expiry. The checksum
+  finds a cut copy. It is not a signature. The ticket holds no secret. A ticket from a
+  different person can name a different key and URL, as the old flags could. So a
+  person copies the command only from their own console.
+- The command checks the ticket before the sign-in, so an expired ticket fails early.
+- The command starts the installed Chrome as a normal process with a temporary profile
+  and `--remote-debugging-port=0`. Then it connects over CDP. Some sign-in pages refused
+  the browser that `playwright-core` starts. The port is open on `127.0.0.1` only for the
+  time of the login. At the end, the command stops Chrome and deletes the profile.
+- The command writes a `.json` file to the `Downloads` folder by default. The dialog of
+  the console takes a dropped file, and shows the result of the session check.
+
 ## Not checked
 
 - A real site and a real identity proxy. The tests use a fake driver of the instance

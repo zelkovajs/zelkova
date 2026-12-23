@@ -1,4 +1,6 @@
-import { sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
+import { readFileSync } from 'node:fs';
+
+import { readSessionTicket, sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
 import type { BrowserDriver, SessionFile } from '@zelkovajs/adapter-kit/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -70,6 +72,7 @@ async function startBrowser(settings: BrowserSettingsInput = {}): Promise<void> 
     declarations: DECLARATIONS,
     settings,
     instanceId: 'test-instance',
+    publicUrl: 'https://zelkova.example.test/',
     clock,
     out: () => {},
   });
@@ -314,6 +317,22 @@ describe('the session file (#887)', () => {
     expect(response.statusCode, response.body).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: 'invalid_input', details: { reason: 'session_file' } } });
   };
+
+  it('the key comes with a ticket of the connection and the command of the instance version (#913)', async () => {
+    const response = await call('POST', '/v1/browser-connections/portal/session-file-keys', { cookie: h.alice.cookie });
+    expect(response.statusCode, response.body).toBe(201);
+    const issued = response.json() as { publicKey: string; expiresAt: string; ticket: string; command: string };
+    const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(issued.command).toBe(`npx -y @zelkovajs/adapter-browser@${version} login --ticket ${issued.ticket}`);
+    expect(readSessionTicket(issued.ticket)).toEqual({
+      connection: 'portal',
+      url: 'https://zelkova.example.test',
+      publicKey: issued.publicKey,
+      loginUrl: 'https://portal.example.test/login',
+      origins: ['https://portal.example.test'],
+      expiresAt: issued.expiresAt,
+    });
+  });
 
   it('a file works once, the instance deletes the key after the upload, and the admin entry names the method', async () => {
     await setOwner(h.bob.id);

@@ -650,7 +650,7 @@ The console takes the type of the wait from the core contracts with `import type
 
 - The API answers an empty list to a member who owns no connection. The page then names `zelkova:adapters`.
 - The login section shows two ways side by side, each with its help text (#912). The console has no upload code dialog.
-- "Log in on your computer" creates a one-time public key (#887). A dialog shows the command line with `--session-file`, the public key, the login address and the origins. "Upload a session file" is a file field. The page reads the file in memory and sends it with `PUT .../session-file`. The mutation has `gcTime: 0`. A file that is not JSON sends nothing.
+- "Log in on your computer" creates a one-time public key and a ticket (#887). A dialog shows the command from the reply, with the version of the instance and the ticket. The dialog stays open for the upload. It takes a dropped file or a chosen file, and shows the result of the session check in place. "Upload a session file" on the page takes a file in the same way. The page reads the file in memory and sends it with `PUT .../session-file`. The mutation has `gcTime: 0`. A file that is not JSON sends nothing.
 - "Log out" opens a confirmation that names the connection, then sends `DELETE .../session`.
 - Each admin form sends `PATCH` with one field. With `zelkova:accounts`, the owner field is a select of the active people. Without it, the field takes an account ID.
 - The page shows "The check does not run" when a check setting has no owner or a suspended owner. It also shows it when `check.paused` is `true` (#607). Then a suspension of the owner paused the check record, and the reactivation did not turn it on. A save of the check setting turns it on again.

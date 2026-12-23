@@ -471,6 +471,29 @@ Put the limit of a rolling restart in the notes too:
   answers its request with `404`. Use **Log in with a session file** on an older
   instance until each instance runs the new version.
 
+### The ticket of the session file login (#913)
+
+The command `zelkova-browser login` takes one ticket in place of the console values.
+Before 1.0, a minor version holds this change. Put these items under "Breaking
+changes" in the notes of the release that holds #913, next to the #912 part:
+
+- `zelkova-browser login` takes `--ticket <ticket>` and no connection name. The flags
+  `--url`, `--public-key`, `--login-url`, `--origin` and `--channel` are gone. A command
+  with one of them prints the usage and exits with `2`.
+- `--session-file` is optional, and its path must end in `.json`. The default path is
+  in the `Downloads` folder.
+- The command starts the installed Google Chrome or Chromium as a normal process, not
+  the Chromium of `playwright-core`. Without an installed browser, give
+  `--executable-path` or `--cdp-url`.
+- The reply of `POST /v1/browser-connections/{name}/session-file-keys` and
+  `IssuedSessionFileKey` of `@zelkovajs/core/contracts` add the fields `ticket` and
+  `command`.
+
+Put the limit of a rolling restart in the notes too:
+
+- The console of an older instance shows the old command line. The new command
+  refuses it. Copy the command from a new instance.
+
 ## A later release
 
 Before the tag push, add a trusted publisher to each package that a maintainer

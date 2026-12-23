@@ -854,7 +854,7 @@ export const en = {
   'connections.loginHereHelp': 'Open the screen of the site in the console, and log in there. Zelkova saves the session when the login is complete.',
   'connections.loginOnComputer': 'Log in on your computer',
   'connections.loginOnComputerHelp':
-    'Copy a command, and run it on your computer. Log in to the site in the browser that it opens. The command writes an encrypted session file. Then upload the file here.',
+    'Copy a command, and run it on your computer. Log in to the site in the browser that it opens. The command writes an encrypted session file. Then drop the file here.',
   'connections.logOut': 'Log out',
   'connections.logOutTitle': 'Log out {name}?',
   'connections.logOutText': 'Zelkova deletes the session of {name}. The status becomes Needs login, and each run that uses {name} waits until a person logs in again.',
@@ -880,10 +880,11 @@ export const en = {
   'connections.loginDone': 'The login is complete. Zelkova saved the session.',
   'connections.fileTitle': 'Session file for {name}',
   'connections.fileText':
-    'Run the command on your computer, and log in to the site in the browser that it opens. The command writes an encrypted file. Upload the file on this page before {time}. The file works for one upload.',
+    'Copy the command, and run it in a terminal on your computer. Chrome opens. Log in to the site, then press Enter in the terminal. The command writes an encrypted file and shows its path. Drop the file here before {time}. The file works for one upload.',
   'connections.fileUpload': 'Upload a session file',
   'connections.fileNotJson': 'The file is not a session file. Choose the file that the command wrote.',
-  'connections.fileUploaded': 'Zelkova saved the session from the file. Delete the file from your computer now.',
+  'connections.fileDrop': 'Drop the file here, or choose it.',
+  'connections.fileUploaded': 'The session check passed. Zelkova saved the session from the file.',
   'loginView.title': 'Log in to {name}',
   'loginView.help': 'Click the screen, then type. Each click and each key goes to the site. Zelkova saves the session when the site shows that you are logged in.',
   'loginView.connecting': 'Zelkova opens the site…',
