@@ -350,7 +350,7 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   });
   // The admin methods of identity, for the People page, check each permission through access management.
   identity.attachAccess(access);
-  const browser = createBrowser({ store, logger, access, declarations: BROWSER_CONNECTIONS, instanceId: 'console-test', out: () => {} });
+  const browser = createBrowser({ store, logger, access, declarations: BROWSER_CONNECTIONS, instanceId: 'console-test', publicUrl: url, out: () => {} });
   // No browser worker runs. A fake driver passes the session check of each upload (#412).
   for (const { name } of BROWSER_CONNECTIONS) {
     browser.drivers.set(name, {

@@ -140,22 +140,23 @@ Do these steps as the owner:
 
 ## 7. Alice logs in with the command line
 
-The CLI login opens a Chromium window on the computer of the command. Install that
-Chromium once, at the root of the repository:
-
-    pnpm --filter @zelkovajs/adapter-browser exec playwright-core install chromium
+The CLI login starts the installed Google Chrome or Chromium on the computer of the
+command. If the command does not find it, add `--executable-path` with the path of a
+browser program.
 
 Do these steps as Alice:
 
 1. Open the page of `supplier-portal`, and click **Log in on your computer**.
-2. Copy the command from the dialog. Run it at the root of the repository, with
-   `node packages/adapter-browser/dist/cli.js` in place of `zelkova-browser`.
-3. In the Chromium window, log in with the user name, the password and the one-time
+2. Copy the command from the dialog. Run it at the root of the repository. Use
+   `node packages/adapter-browser/dist/cli.js` in place of
+   `npx -y @zelkovajs/adapter-browser@<version>`.
+3. In the Chrome window, log in with the user name, the password and the one-time
    code of step 2.
 4. Press Enter in the terminal.
-5. On the page of `supplier-portal`, choose the file in **Upload a session file**.
+5. Drop the file that the command printed into the dialog.
 
 - [ ] The command prints the path of the file, and the window closes.
+- [ ] The dialog shows that the session check passed.
 - [ ] The page of the connection shows the status **Active**.
 - [ ] Upload the same file again. The page shows an error. The file works only once.
 - [ ] **Logs** shows the admin entry `browser.session-saved` with

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
-import { sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
+import { readSessionTicket, sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
 import { chromium } from 'playwright';
 import { ulid } from 'ulid';
 import type { Browser, BrowserContext, Page } from 'playwright';
@@ -3256,7 +3257,7 @@ describe('console in the browser: browser connections', () => {
     expect(tab.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('an administrator gets the command line of a session file, and uploads the file; the page keeps no copy (#887)', async () => {
+  it('an administrator gets the command of a session file, drops the file into the dialog, and sees the session check; the page keeps no copy (#887, #913)', async () => {
     await expire('portal');
     const { page, problems } = await signedIn(instance.alice);
     await page.goto('/connections/portal');
@@ -3265,25 +3266,38 @@ describe('console in the browser: browser connections', () => {
     const dialog = page.getByRole('dialog', { name: 'Session file for portal' });
     await dialog.waitFor();
     const command = await dialog.getByLabel('Command', { exact: true }).inputValue();
-    const publicKey = /--public-key (\S+)/.exec(command)?.[1];
-    expect(command).toBe(
-      `zelkova-browser login portal --url ${instance.url} --session-file portal-session.json --public-key ${publicKey} ` +
-        '--login-url https://portal.example.test/login --origin https://portal.example.test',
-    );
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    const ticket = /--ticket (\S+)$/.exec(command)?.[1];
+    const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(command).toBe(`npx -y @zelkovajs/adapter-browser@${version} login --ticket ${ticket}`);
+    const { publicKey, ...values } = readSessionTicket(ticket!);
+    expect(values).toMatchObject({ connection: 'portal', url: instance.url, loginUrl: 'https://portal.example.test/login', origins: ['https://portal.example.test'] });
 
+    /** Drops a file on the zone of the dialog, as a person drops it from the file manager. */
+    const drop = async (text: string): Promise<void> => {
+      // The test code has no DOM types, so the page runs the script as a text.
+      const data = await page.evaluateHandle(
+        `(() => { const transfer = new DataTransfer(); transfer.items.add(new File([${JSON.stringify(text)}], 'portal-session-20261223-101112.json', { type: 'application/json' })); return transfer; })()`,
+      );
+      await dialog.locator('[data-session-file-drop]').dispatchEvent('drop', { dataTransfer: data });
+    };
     // A file that is not JSON sends nothing.
-    const upload = page.getByLabel('Upload a session file');
-    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from('not json') });
-    await page.locator('[data-connection-notice]').getByText('The file is not a session file.', { exact: false }).waitFor();
+    await drop('not json');
+    await dialog.locator('[data-session-file-result]').getByText('The file is not a session file.', { exact: false }).waitFor();
 
-    const file = sealSessionFile(SESSION, publicKey!, 'portal');
-    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
-    await page.locator('[data-connection-notice]').getByText('Delete the file from your computer now.', { exact: false }).waitFor();
+    const file = sealSessionFile(SESSION, publicKey, 'portal');
+    await drop(JSON.stringify(file));
+    // The dialog stays open, and shows the result of the session check.
+    await dialog.locator('[data-session-file-result]').getByText('The session check passed.', { exact: false }).waitFor();
     await page.locator('[data-browser-status="active"]').waitFor();
     expect(await page.content()).not.toContain(file.ciphertext);
 
-    // The second upload of the same file fails.
+    // The second upload of the same file fails, and the dialog shows the error.
+    await drop(JSON.stringify(file));
+    await dialog.getByText('The session file does not match a valid key of this connection.', { exact: false }).waitFor();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    // The page also takes the file without the dialog.
+    const upload = page.getByLabel('Upload a session file');
     await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
     await page.getByText('The session file does not match a valid key of this connection.', { exact: false }).waitFor();
     expect(problems).toEqual([]);

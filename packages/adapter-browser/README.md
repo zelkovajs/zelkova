@@ -17,11 +17,11 @@ The guide "Automate a website" of the Zelkova documentation states how to write 
 
 ## The command line login
 
-The command `zelkova-browser login` lets a person log in to the site on their own
-computer. The console gives the full command line. The command opens Chromium at the
-login page and writes the session to an encrypted session file. It sends no request
-to the instance. The person then uploads the file in the console. `--channel`,
-`--executable-path` and `--browser-arg` choose the login browser and its arguments.
+The command `zelkova-browser login --ticket <ticket>` lets a person log in to the site
+on their own computer. The console gives the full command. The command starts the
+installed Chrome at the login page and writes the session to an encrypted session
+file. It sends no request to the instance. The person then drops the file into the
+console. `--executable-path` and `--browser-arg` choose the login browser and its arguments.
 `--no-device-bound-sessions` turns off device-bound session credentials (DBSC) in it.
 The guide "Automate a website" states the steps.
 

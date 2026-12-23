@@ -163,7 +163,7 @@ through the API:
 | `PATCH /v1/browser-connections/<name>` | Sets the owner and the check setting. It needs `zelkova:adapters` in a session. The code declares the origins, so a body with `origins` gets `400 invalid_input`. |
 | `PUT /v1/browser-connections/<name>/session` | Saves a new session: the Playwright `storageState` JSON. The session check of the adapter runs first. The status becomes `active`. |
 | `DELETE /v1/browser-connections/<name>/session` | Logs the connection out. The status becomes `needs-login`. |
-| `POST /v1/browser-connections/<name>/session-file-keys` | Creates a one-time public key for a session file. |
+| `POST /v1/browser-connections/<name>/session-file-keys` | Creates a one-time public key and a ticket for a session file. |
 | `PUT /v1/browser-connections/<name>/session-file` | Saves a new session from an encrypted session file. The session check of the adapter runs first. |
 | `GET /v1/browser-connections/<name>/login-view` | Opens the WebSocket of the login view in the console. It needs a session and the `Origin` of the console. [Log in in the console](./console.md#log-in-in-the-console) states the view. |
 
@@ -191,7 +191,9 @@ the session to an encrypted file. The person uploads the file in the console, wi
 session:
 
 - `POST .../session-file-keys` makes an X25519 key pair. The instance keeps the private
-  key encrypted. The reply holds the public key.
+  key encrypted. The reply holds the public key, the expiry, the `ticket` of
+  `zelkova-browser login --ticket` and the `command` with the version of the instance.
+  The ticket holds no secret.
 - The file works for one `PUT .../session-file` of one connection, for 30 minutes. After
   the upload or the expiry, the instance deletes the private key.
 - A file of a different connection, or of a used or expired key, gets

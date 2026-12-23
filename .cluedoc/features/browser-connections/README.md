@@ -153,10 +153,10 @@ sequenceDiagram
     participant K as Command
     C->>I: POST .../session-file-keys
     I->>I: an X25519 key pair, the private key encrypted in browser_upload_keys
-    I-->>C: the public key
-    P->>K: the command line with the public key
+    I-->>C: the public key and a ticket
+    P->>K: the command with the ticket
     K->>K: log in, keep the allowed origins, encrypt, write the file with 0600
-    P->>C: choose the file
+    P->>C: drop the file into the dialog
     C->>I: PUT .../session-file
     I->>I: mark the code used, decrypt, then the check of an upload
     I->>I: delete the private key
@@ -166,6 +166,7 @@ sequenceDiagram
 - The key works for one upload of one connection, for `SESSION_FILE_TTL_MS`: 30 minutes. A wrong connection does not use the key. A changed file uses it.
 - After the upload, the module deletes the private key. With no lease or no worker, the key and the code stay valid. The retention job deletes a key at its next run after the expiry.
 - The encryption is X25519, HKDF-SHA256 and AES-256-GCM of `node:crypto`. The associated data holds the connection name.
+- The ticket holds the connection, the public URL, the public key, the login address, the origins and the expiry, with a checksum of four bytes. It holds no secret. The reply also holds the command, with the version of the instance.
 
 ### The check of an upload
 

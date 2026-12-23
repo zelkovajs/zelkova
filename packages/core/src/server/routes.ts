@@ -697,7 +697,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
   },
   'POST /browser-connections/:name/session-file-keys': {
     summary:
-      'Create a one-time X25519 public key for a session file of the command `zelkova-browser login --session-file`. The instance keeps the private key encrypted, for one upload to this connection, for 30 minutes.',
+      'Create a one-time X25519 public key and the ticket of the command `zelkova-browser login --ticket`. The instance keeps the private key encrypted, for one upload to this connection, for 30 minutes.',
     session: true,
     params: browserConnectionParams,
     status: 201,

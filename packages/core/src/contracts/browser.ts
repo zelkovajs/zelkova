@@ -28,6 +28,10 @@ export interface BrowserConnectionList {
 export interface IssuedSessionFileKey {
   publicKey: string;
   expiresAt: Timestamp;
+  /** The ticket of `zelkova-browser login --ticket` (#913): the connection, the instance URL, the key, the login URL, the origins and the expiry. */
+  ticket: string;
+  /** The command line of the login, with the `@zelkovajs/adapter-browser` version of the instance. */
+  command: string;
 }
 
 /** The prefix of the name of a re-login wait. `ctx.waitForInput` refuses a name with it. */
