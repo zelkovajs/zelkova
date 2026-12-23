@@ -337,7 +337,8 @@ async function startBrowser(
   const stop = async (): Promise<void> => {
     await browser?.close().catch(() => {});
     const running = child;
-    if (running !== null && running.exitCode === null && running.signalCode === null) {
+    // A process that did not spawn has no pid, and it gives no exit event.
+    if (running !== null && running.pid !== undefined && running.exitCode === null && running.signalCode === null) {
       await new Promise((resolve) => running.once('exit', resolve).kill());
     }
     // A helper process of the browser can write to the profile a moment after the exit.
