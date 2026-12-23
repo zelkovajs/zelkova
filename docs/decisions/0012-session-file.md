@@ -101,6 +101,40 @@ so the person can sign in on one computer and upload on a different one. That mo
 a file can take more than 10 minutes. The key of a session file lives 30 minutes. A
 copy of the file that stays on a disk is useless after that time.
 
+## Later: the session file replaces the upload code (#912)
+
+The session file mode covers each case of the upload code mode. It also works when the
+command cannot reach the instance, for example behind GCP IAP. The upload code mode
+saved only the upload of the file. It also sent a full session with only the upload
+code as its protection. The command encrypts a session file, and the file is useless after one upload
+or after its expiry.
+
+So #912 removed the upload code mode: the route `POST .../upload-codes`, the
+`Zelkova-Upload-Code` header, the prompt for the code and `--identity-proxy`. The
+command keeps `--url`, because its output names the console where the person uploads
+the file. The table `browser_upload_codes` stays, because it holds the single-use row of
+each session file key. `UPLOAD_CODE_TTL_MS` is gone.
+
+## Later: one ticket and a normal browser process (#913)
+
+A first real use on Linux needed six manual steps, and a copy of the long command line
+lost a part of the key. So #913 changed the flow to three steps:
+
+- The console gives one command:
+  `npx -y @zelkovajs/adapter-browser@<version> login --ticket zks1_…`.
+- The ticket is base64url JSON with a SHA-256 checksum of 4 bytes. The JSON holds the
+  connection, the instance URL, the public key, the login URL, the origins and the expiry. The checksum
+  finds a cut copy. It is not a signature. The ticket holds no secret. A ticket from a
+  different person can name a different key and URL, as the old flags could. So a
+  person copies the command only from their own console.
+- The command checks the ticket before the sign-in, so an expired ticket fails early.
+- The command starts the installed Chrome as a normal process with a temporary profile
+  and `--remote-debugging-port=0`. Then it connects over CDP. Some sign-in pages refused
+  the browser that `playwright-core` starts. The port is open on `127.0.0.1` only for the
+  time of the login. At the end, the command stops Chrome and deletes the profile.
+- The command writes a `.json` file to the `Downloads` folder by default. The dialog of
+  the console takes a dropped file, and shows the result of the session check.
+
 ## Not checked
 
 - A real site and a real identity proxy. The tests use a fake driver of the instance

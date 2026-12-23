@@ -252,106 +252,61 @@ docker run --rm --network host --shm-size 1g \
 Then set `browser.workerUrl` to `ws://127.0.0.1:3000/`, and give the instance the same
 `ZELKOVA_BROWSER_WORKER_SECRET`.
 
-## Log in with the command line
+## Log in on your computer
 
-A person logs in to the site on their own computer. The command `zelkova-browser login`
-then sends the session to the instance. This is the CLI login. The owner of the
-connection or an administrator can do this. Do these steps:
+The page of a connection in the console shows two ways to log in: **Log in here** and
+**Log in on your computer**. [Log in in the console](#log-in-in-the-console) below
+states the first way. With the second way, a person logs in to the site on their own
+computer. The command `zelkova-browser login` writes the session to an encrypted file,
+and the person uploads the file in the console. The command sends no request to the
+instance, so it also works behind an identity proxy, for example Google Cloud IAP. The
+owner of the connection or an administrator can do this. Do these steps:
 
-1. Create an upload code for the connection on the Connections page of the console.
-   The page shows the code once. The code is valid for 10 minutes.
-2. Run the command on your own computer:
+1. On the page of the connection in the console, click **Log in on your computer**.
+   Then click **Copy the command**.
+2. Paste the command into a terminal on your own computer, and press Enter. Chrome
+   opens. Log in to the site, and give the 2FA code if the site asks for it. Then
+   press Enter in the terminal.
+3. Drop the file that the command printed into the dialog. The dialog shows the result
+   of the session check.
 
-   ```sh
-   npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com
-   ```
+The command runs through `npx`, so it needs Node.js 24 and no installation. It starts
+the installed Google Chrome or Chromium with a new, temporary profile. At the end, it
+closes Chrome and deletes the profile. By default, it writes the file to the
+`Downloads` folder.
 
-3. Paste the upload code, and press Enter. The terminal does not show the code.
-4. Log in to the site in the Chromium window that opens. Give the 2FA code if the
-   site asks for it.
-5. Press Enter in the terminal.
-
-The command sends the session of the allowed origins, closes the window and prints
-the new status. The instance runs `isLoggedIn` on the session before it saves it. If
-the check fails, the stored session does not change. Then create a new code, and log
-in again.
-
-If the browser holds no session of the site, the command does not send it. It asks
-you to log in and press Enter again. If no browser context is free, the command asks
-you to press Enter to send again.
-In this mode, the command keeps no copy of the session in a file. [The zelkova-browser
-command](../reference/zelkova-browser.md) states its options and its exit codes.
-
-### An instance behind an identity proxy
-
-An identity proxy, for example Google Cloud IAP, can protect the instance. The proxy
-refuses a request that has no sign-in of the proxy. Then add `--identity-proxy` to the
-command:
-
-```sh
-npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com --identity-proxy
-```
-
-The command then opens the instance URL in Chromium before the login to the site. Sign
-in to the proxy in that window, and press Enter in the terminal. Then do steps 4 and 5
-above in the second window.
-
-- The command sends the proxy cookies only to the origin of the instance URL.
-- The command keeps the proxy cookies only in memory. No file, no error and no output
-  line holds them.
-- The proxy sign-in uses a separate browser context. So the session of the site does
-  not hold the proxy cookies.
-
-A redirect, `401` or `403` that is not an error of Zelkova possibly comes from a proxy.
-For such a reply, the error of the command names `--identity-proxy`. With the flag, the
-error asks you to sign in to the proxy again.
-
-### Log in with a session file
-
-In some setups, the identity proxy refuses the command also with `--identity-proxy`.
-The login view of the console can also fail, for example on a site that refuses an
-automated browser. Then use a session file. The command sends no request to the
-instance. It writes the session to an encrypted file, and you upload the file in the
-console. Do these steps:
-
-1. On the page of the connection in the console, click **Log in with a session file**.
-2. Copy the command from the dialog, and run it on your own computer.
-3. Log in to the site in the Chromium window that opens. Then press Enter in the
-   terminal.
-4. On the page of the connection, choose the file in **Upload a session file**.
-5. Delete the file from your computer.
-
-The command line holds a one-time public key of the instance. The command encrypts the
+The command holds a ticket of the instance. The ticket holds the connection, the login
+URL, the origins and a one-time public key, but no secret. The command encrypts the
 session to that key, so only the instance can read the file. The file works for one
 upload to this connection, in the next 30 minutes. After the upload or the expiry, the
-instance deletes its key. A copy of the file is then useless.
+instance deletes its key. A copy of the file is then useless, so you do not have to
+delete it.
 
 - The command keeps only the allowed origins before the encryption.
 - The command writes the file with the mode `0600`. It refuses a path that exists.
+- If the browser holds no session of the site, the command writes no file. It asks
+  you to log in and press Enter again.
 - The console reads the file only in memory. It keeps no copy.
 - The instance runs `isLoggedIn` on the session before it saves it, as for each login.
+  If the check fails, the stored session does not change.
 
-The flags `--channel`, `--executable-path`, `--browser-arg` and
-`--no-device-bound-sessions` work in this mode too.
+[The zelkova-browser command](../reference/zelkova-browser.md) states its options and
+its exit codes.
 
-### Use the installed Chrome
+### Choose the browser
 
-Some sites refuse a sign-in in the Chromium of `playwright-core`. Then use the installed
-Google Chrome with `--channel chrome`, or give the path of a browser program with
-`--executable-path`. `--browser-arg` adds one launch argument to the browser. [The
-zelkova-browser command](../reference/zelkova-browser.md) states each flag.
+The command finds the installed Google Chrome or Chromium. If it finds no browser, give
+the path of a browser program with `--executable-path`. `--browser-arg` adds one
+argument to the browser. [The zelkova-browser command](../reference/zelkova-browser.md)
+states each flag. Add the flag to the command from the console.
 
-```sh
-npx @zelkovajs/adapter-browser login portal --url https://zelkova.example.com --channel chrome
-```
-
-Some sites, for example Google, refuse a sign-in also in Chrome that `playwright-core`
-starts. Then start Chrome yourself, and connect the command to it with `--cdp-url`.
-[Use a browser that you started](../reference/zelkova-browser.md#use-a-browser-that-you-started)
-states the steps and the security rules.
+In a special case, start Chrome yourself, and connect the command to it with
+`--cdp-url`. [Use a browser that you
+started](../reference/zelkova-browser.md#use-a-browser-that-you-started) states the
+steps and the security rules.
 
 The command starts each browser with the Chromium sandbox. On Ubuntu 23.10 and later,
-the Chromium of `playwright-core` cannot start with the sandbox. Use `--channel chrome`
+a Chromium without an AppArmor profile cannot start with the sandbox. Use Google Chrome
 there. [The Chromium sandbox](../reference/zelkova-browser.md#the-chromium-sandbox)
 states each limit.
 
@@ -363,7 +318,7 @@ browser worker does not have the key, so the site ends the session on the worker
 a short time. Then add `--no-device-bound-sessions` to the command. The command then
 turns off the Chrome features of DBSC in the login browser.
 
-These options apply only to the command line login. The login view of the console uses
+These options apply only to the command. The login view of the console uses
 the browser of the browser worker.
 
 ## Log in in the console
@@ -373,7 +328,7 @@ on the browser worker, so the person needs no browser of their own. Only the own
 a person with `zelkova:adapters` can open it. Only one person at a time can have the
 login view of a connection open.
 
-Open the page of the connection, and click **Log in in the console**. Then log in to
+Open the page of the connection, and click **Log in here**. Then log in to
 the site with the user name, the password and the one-time code. When the session
 check passes, Zelkova saves the session. [Log in in the
 console](../concepts/console.md#log-in-in-the-console) states the view.
@@ -382,7 +337,7 @@ console](../concepts/console.md#log-in-in-the-console) states the view.
 
 A site can end a session at any time. When the session check fails in a step, the run
 opens a re-login wait. The run waits until a person saves a new session with the login
-view or the CLI login. Then the step runs again, and the run continues.
+view or a session file. Then the step runs again, and the run continues.
 
 At the change to `expired`, the owner gets one re-login notice in each linked chat
 service. The console Inbox of the owner also shows the wait. [A session that expires
@@ -419,7 +374,7 @@ Zelkova applies these rules to each browser connection:
 - **The context limit.** `maxContexts` limits the live browser contexts of a
   connection across all instances. Many sites end the other sessions of one account.
 - **The access to the login view.** Only the owner of the connection and a person
-  with `zelkova:adapters` can open the login view or create an upload code. Each start
+  with `zelkova:adapters` can open the login view or create a session file key. Each start
   and each end of the login view writes an admin entry.
 - **Downloads.** A download stops at `browser.maxDownloadBytes`. The worker keeps no
   copy of a file.

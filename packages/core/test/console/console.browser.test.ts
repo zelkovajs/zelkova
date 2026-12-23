@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
-import { sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
+import { readSessionTicket, sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
 import { chromium } from 'playwright';
 import { ulid } from 'ulid';
 import type { Browser, BrowserContext, Page } from 'playwright';
@@ -3133,12 +3134,14 @@ describe('console in the browser: browser connections', () => {
     await row.getByRole('link', { name: 'portal' }).click();
     await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
     await page.locator('[data-connection-expired]').getByText('The session of portal expired at', { exact: false }).waitFor();
-    // The owner logs out and creates an upload code. Only an administrator changes the owner and the check setting.
-    expect(await page.getByRole('button', { name: 'Log in with the command line' }).count()).toBe(1);
+    // The owner sees two ways to log in, and logs out. Only an administrator changes the owner and the check setting.
+    // "Log in here" opens the login view (#417). "Log in on your computer" opens the session file dialog (#912).
+    expect(await page.locator('[data-login-way="here"]').getByRole('link', { name: 'Log in here' }).getAttribute('href')).toBe('/connections/portal/login');
+    expect(await page.locator('[data-login-way="computer"]').getByRole('button', { name: 'Log in on your computer' }).count()).toBe(1);
+    expect(await page.locator('[data-login-way]').count()).toBe(2);
+    expect(await page.getByText('upload code', { exact: false }).count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Log out' }).count()).toBe(1);
     expect(await page.getByRole('button', { name: 'Save the owner' }).count()).toBe(0);
-    // The owner also opens the login view (#417).
-    expect(await page.getByRole('link', { name: 'Log in in the console' }).getAttribute('href')).toBe('/connections/portal/login');
 
     // The Inbox lists the expired connection with a link to its login view.
     await navLinks(page).getByText('Inbox', { exact: true }).click();
@@ -3223,48 +3226,24 @@ describe('console in the browser: browser connections', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('an administrator creates an upload code, it shows once, and no later network response holds it; a log out needs a confirmation', async () => {
+  it('an administrator sees the two ways to log in and no upload code; a log out needs a confirmation (#912)', async () => {
     const tab = await newTab();
     const { page } = tab;
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    const bodies: Promise<string>[] = [];
-    let recording = false;
-    page.on('response', (response) => {
-      if (recording && new URL(response.url()).pathname.startsWith('/v1/')) bodies.push(response.text().catch(() => ''));
-    });
-    page.on('response', (response) => {
-      if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/browser-connections/portal/upload-codes') recording = true;
+    const posts: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST') posts.push(new URL(request.url()).pathname);
     });
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
     await page.goto('/connections/portal');
     await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
-
-    await page.getByRole('button', { name: 'Log in with the command line' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Upload code for portal' });
-    await dialog.waitFor();
-    expect(await dialog.getByText('The console does not show it again.', { exact: false }).count()).toBe(1);
-    const code = await dialog.getByLabel('Upload code', { exact: true }).inputValue();
-    expect(code).toMatch(/^zbu_[A-Za-z0-9_-]+$/);
-    expect(await dialog.getByLabel('Command', { exact: true }).inputValue()).toBe(`zelkova-browser login portal --url ${instance.url}`);
-    await dialog.getByRole('button', { name: 'Copy the upload code' }).click();
-    await expect.poll(() => page.evaluate('navigator.clipboard.readText()')).toBe(code);
-    await dialog.getByRole('button', { name: 'Close' }).click();
-    await expect.poll(() => page.getByRole('dialog').count()).toBe(0);
-    expect(await page.content()).not.toContain(code);
-
-    // A reload and the list refresh read the connection again. No response holds the code.
-    await page.reload();
-    await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
-    await page.goto('/connections');
-    await page.locator('[data-browser-connection="portal"]').waitFor();
-    expect(await page.content()).not.toContain(code);
-    expect(bodies.length).toBeGreaterThan(0);
-    for (const body of await Promise.all(bodies)) expect(body).not.toContain(code.slice('zbu_'.length));
+    expect(await page.getByRole('link', { name: 'Log in here' }).count()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Log in on your computer' }).count()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Log in with the command line' }).count()).toBe(0);
+    expect(await page.getByText('upload code', { exact: false }).count()).toBe(0);
 
     // The log out needs a confirmation that names the connection. Cancel changes nothing.
-    await page.goto('/connections/portal');
     await page.getByRole('button', { name: 'Log out' }).click();
     const confirm = page.getByRole('dialog', { name: 'Log out portal?' });
     await confirm.waitFor();
@@ -3274,37 +3253,51 @@ describe('console in the browser: browser connections', () => {
     await page.getByRole('dialog', { name: 'Log out portal?' }).getByRole('button', { name: 'Log out portal' }).click();
     await page.locator('[data-browser-status="needs-login"]').waitFor();
     expect(await instance.browser.connections.get(alice, 'portal')).toMatchObject({ status: 'needs-login', session: null });
+    expect(posts.filter((path) => path.endsWith('/upload-codes'))).toEqual([]);
     expect(tab.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('an administrator gets the command line of a session file, and uploads the file; the page keeps no copy (#887)', async () => {
+  it('an administrator gets the command of a session file, drops the file into the dialog, and sees the session check; the page keeps no copy (#887, #913)', async () => {
     await expire('portal');
     const { page, problems } = await signedIn(instance.alice);
     await page.goto('/connections/portal');
     await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
-    await page.getByRole('button', { name: 'Log in with a session file' }).click();
+    await page.getByRole('button', { name: 'Log in on your computer' }).click();
     const dialog = page.getByRole('dialog', { name: 'Session file for portal' });
     await dialog.waitFor();
     const command = await dialog.getByLabel('Command', { exact: true }).inputValue();
-    const publicKey = /--public-key (\S+)/.exec(command)?.[1];
-    expect(command).toBe(
-      `zelkova-browser login portal --url ${instance.url} --session-file portal-session.json --public-key ${publicKey} ` +
-        '--login-url https://portal.example.test/login --origin https://portal.example.test',
-    );
-    await dialog.getByRole('button', { name: 'Close' }).click();
+    const ticket = /--ticket (\S+)$/.exec(command)?.[1];
+    const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(command).toBe(`npx -y @zelkovajs/adapter-browser@${version} login --ticket ${ticket}`);
+    const { publicKey, ...values } = readSessionTicket(ticket!);
+    expect(values).toMatchObject({ connection: 'portal', url: instance.url, loginUrl: 'https://portal.example.test/login', origins: ['https://portal.example.test'] });
 
+    /** Drops a file on the zone of the dialog, as a person drops it from the file manager. */
+    const drop = async (text: string): Promise<void> => {
+      // The test code has no DOM types, so the page runs the script as a text.
+      const data = await page.evaluateHandle(
+        `(() => { const transfer = new DataTransfer(); transfer.items.add(new File([${JSON.stringify(text)}], 'portal-session-20261223-101112.json', { type: 'application/json' })); return transfer; })()`,
+      );
+      await dialog.locator('[data-session-file-drop]').dispatchEvent('drop', { dataTransfer: data });
+    };
     // A file that is not JSON sends nothing.
-    const upload = page.getByLabel('Upload a session file');
-    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from('not json') });
-    await page.locator('[data-connection-notice]').getByText('The file is not a session file.', { exact: false }).waitFor();
+    await drop('not json');
+    await dialog.locator('[data-session-file-result]').getByText('The file is not a session file.', { exact: false }).waitFor();
 
-    const file = sealSessionFile(SESSION, publicKey!, 'portal');
-    await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
-    await page.locator('[data-connection-notice]').getByText('Delete the file from your computer now.', { exact: false }).waitFor();
+    const file = sealSessionFile(SESSION, publicKey, 'portal');
+    await drop(JSON.stringify(file));
+    // The dialog stays open, and shows the result of the session check.
+    await dialog.locator('[data-session-file-result]').getByText('The session check passed.', { exact: false }).waitFor();
     await page.locator('[data-browser-status="active"]').waitFor();
     expect(await page.content()).not.toContain(file.ciphertext);
 
-    // The second upload of the same file fails.
+    // The second upload of the same file fails, and the dialog shows the error.
+    await drop(JSON.stringify(file));
+    await dialog.getByText('The session file does not match a valid key of this connection.', { exact: false }).waitFor();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    // The page also takes the file without the dialog.
+    const upload = page.getByLabel('Upload a session file');
     await upload.setInputFiles({ name: 'portal-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
     await page.getByText('The session file does not match a valid key of this connection.', { exact: false }).waitFor();
     expect(problems).toEqual([]);
@@ -3373,13 +3366,13 @@ describe('console in the browser: the login view', () => {
       async openLoginView(_state, viewport) {
         const context = await browser.newContext({ viewport });
         contexts.push(context);
-        // The site of the connection: a form with two fields, and at /long a page that is longer than the view.
+        // The site of the connection: a form with two fields, a password field and a text, and at /long a page that is longer than the view.
         await context.route('**/*', (route) =>
           route.fulfill({
             contentType: 'text/html',
             body: route.request().url().endsWith('/long')
               ? '<div style="height: 3000px">Long</div>'
-              : '<form><input id="user" autocomplete="off"><input id="note" autocomplete="off"></form>',
+              : '<p id="hint">ID A-7</p><p id="other">Code 4411</p><form><input id="user" autocomplete="off"><input id="note" autocomplete="off"><input id="pass" type="password" autocomplete="off"></form>',
           }),
         );
         const page = await context.newPage();
@@ -3411,7 +3404,7 @@ describe('console in the browser: the login view', () => {
   it('the owner clicks and types in the view, an input method gives Korean text, and the saved session opens the connection page', async () => {
     const { page, problems } = await signedIn(instance.bob);
     await page.goto('/connections/crm-web');
-    await page.getByRole('link', { name: 'Log in in the console' }).click();
+    await page.getByRole('link', { name: 'Log in here' }).click();
     await page.getByRole('heading', { name: 'Log in to crm-web', level: 1 }).waitFor();
     await page.locator('[data-login-view-size]').getByText('Screen size:', { exact: false }).waitFor();
     const site = sites.at(-1)!;
@@ -3485,6 +3478,75 @@ describe('console in the browser: the login view', () => {
     await forward.click();
     await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/long');
     await expect.poll(() => url.inputValue(), slow).toBe('https://crm.example.test/long');
+
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => site.isClosed(), slow).toBe(true);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('Ctrl+V and the Paste button fill the fields of the site, also after a click on Back; Ctrl+C and the Copy button copy the selected text (#910)', async () => {
+    await instance.browser.connections.logOut(alice, 'crm-web');
+    const { page, problems } = await signedIn(instance.bob);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const slow = { timeout: 10_000 };
+    await page.goto('/connections/crm-web/login');
+    await page.locator('[data-login-view-size]').waitFor();
+    const site = sites.at(-1)!;
+    const clipboard = (text: string) => page.evaluate(`navigator.clipboard.writeText(${JSON.stringify(text)})`);
+
+    // Ctrl+V or Cmd+V in the view.
+    await clickField(page, site, '#user');
+    await expect.poll(() => site.evaluate('document.activeElement?.id'), slow).toBe('user');
+    await clipboard('ada-7');
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect.poll(() => site.inputValue('#user'), slow).toBe('ada-7');
+    // The Paste button.
+    await clickField(page, site, '#pass');
+    await expect.poll(() => site.evaluate('document.activeElement?.id'), slow).toBe('pass');
+    await clipboard('pw 안녕');
+    await page.getByRole('button', { name: 'Paste' }).click();
+    await expect.poll(() => site.inputValue('#pass'), slow).toBe('pw 안녕');
+
+    // After a click on Back, Ctrl+V still goes to the focused field of the site.
+    await site.goto('https://crm.example.test/long');
+    const back = page.getByRole('button', { name: 'Back', exact: true });
+    await expect.poll(() => back.isDisabled(), slow).toBe(false);
+    await back.click();
+    await expect.poll(() => site.url(), slow).toBe('https://crm.example.test/');
+    await site.locator('#user').waitFor();
+    await site.focus('#user');
+    await clipboard('after-back');
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect.poll(() => site.inputValue('#user'), slow).toBe('after-back');
+    // Also after a click on the URL bar.
+    await page.getByRole('textbox', { name: 'The URL of the page' }).click();
+    await site.focus('#pass');
+    await clipboard('after-url');
+    await page.keyboard.press('ControlOrMeta+V');
+    await expect.poll(() => site.inputValue('#pass'), slow).toBe('after-url');
+
+    // Ctrl+C or Cmd+C copies the selected text of the page.
+    const select = (id: string) =>
+      site.evaluate(`document.activeElement?.blur(); document.getSelection().selectAllChildren(document.getElementById('${id}'))`);
+    await select('hint');
+    await page.getByRole('textbox', { name: 'The keys for crm-web' }).focus();
+    await page.keyboard.press('ControlOrMeta+C');
+    await expect.poll(() => page.evaluate('navigator.clipboard.readText()'), slow).toBe('ID A-7');
+    // The Copy button.
+    await select('other');
+    await page.getByRole('button', { name: 'Copy' }).click();
+    await expect.poll(() => page.evaluate('navigator.clipboard.readText()'), slow).toBe('Code 4411');
+    // A password field gives no text, and the view says so.
+    await site.evaluate("document.querySelector('#pass').focus(); document.querySelector('#pass').select()");
+    expect(await site.evaluate('document.activeElement?.id')).toBe('pass');
+    await page.getByRole('button', { name: 'Copy' }).click();
+    await page.locator('[data-login-view-clip]').getByText('The page gave no text.', { exact: false }).waitFor(slow);
+    expect(await page.evaluate('navigator.clipboard.readText()')).toBe('Code 4411');
+
+    // Without the permission, the browser refuses the read of the clipboard, and the view says so.
+    await page.context().clearPermissions();
+    await page.getByRole('button', { name: 'Paste' }).click();
+    await page.locator('[data-login-view-clip]').getByText('use Ctrl+V or Cmd+V', { exact: false }).waitFor(slow);
 
     await page.getByRole('button', { name: 'Cancel' }).click();
     await expect.poll(() => site.isClosed(), slow).toBe(true);

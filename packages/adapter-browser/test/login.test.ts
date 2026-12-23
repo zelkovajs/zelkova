@@ -1,37 +1,34 @@
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { createRequire } from 'node:module';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
-import { configureAdapter, createSessionFileKeys, openSessionFile } from '@zelkovajs/adapter-kit/contracts';
-import type { BrowserConnectionAdapter, SessionFile } from '@zelkovajs/adapter-kit/contracts';
+import { configureAdapter, createSessionFileKeys, encodeSessionTicket } from '@zelkovajs/adapter-kit/contracts';
+import type { BrowserConnectionAdapter, SessionFile, SessionTicket } from '@zelkovajs/adapter-kit/contracts';
 import { ZelkovaModule, defineRoles } from '@zelkovajs/core';
 import type { AccountId, Caller } from '@zelkovajs/core/contracts';
 import { startTestInstance } from '@zelkovajs/core/testing';
 import type { TestInstance } from '@zelkovajs/core/testing';
 import { chromium } from 'playwright-core';
-import type { Browser, LaunchOptions, Page } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { BrowserAdapter } from '../src/index.js';
 import type { BrowserAdapterConfig } from '../src/index.js';
-import { DEVICE_BOUND_SESSION_FEATURES, launchOptions, main } from '../src/login.js';
-import type { LoginOptions } from '../src/login.js';
+import { DEVICE_BOUND_SESSION_FEATURES, browserArgs, defaultSessionFile, findChrome, main } from '../src/login.js';
+import type { StartedBrowser } from '../src/login.js';
 import { startSite } from './support/site.js';
 import type { FakeSite } from './support/site.js';
 import { freePort, hasChromium, startLocalWorker } from './support/worker.js';
 import type { LocalWorker } from './support/worker.js';
 
-// The tests of the CLI login (#412). The
-// command `zelkova-browser login` runs against `startTestInstance`, a local browser
-// worker and a fake site on 127.0.0.1. A headless Chromium and a scripted login take
-// the place of the person.
+// The tests of the CLI login (#412). Since #913, the command reads one ticket of the console,
+// and starts Chrome as a normal process. The command `zelkova-browser login` runs against
+// `startTestInstance`, a local browser worker and a fake site on 127.0.0.1. The Chromium of
+// playwright-core is the "installed" Chrome, and a scripted login takes the place of the person.
 
 /** The origin of the fake site. */
 let portal = 'http://127.0.0.1:9';
@@ -45,314 +42,220 @@ class PortalAdapter {
 }
 const Portal = PortalAdapter as unknown as new (config: BrowserAdapterConfig) => BrowserConnectionAdapter;
 
+/** A valid ticket of a key that the instance did not make. */
+const ticketOf = (changes: Partial<SessionTicket> = {}): string =>
+  encodeSessionTicket({
+    connection: 'portal',
+    url: 'https://zelkova.example.test',
+    publicKey: createSessionFileKeys().publicKey,
+    loginUrl: 'https://portal.test/login',
+    origins: ['https://portal.test'],
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    ...changes,
+  });
+
+/** A path of a new file. */
+const newPath = (): string => join(tmpdir(), `zelkova-no-file-${process.pid}-${Math.random()}.json`);
+
+/** The arguments of the Chromium of playwright-core in a test: no window, and no sandbox, because AppArmor can block it. */
+const TEST_BROWSER_ARGS = ['--headless=new', '--no-sandbox'];
+
 describe('zelkova-browser login: the arguments', () => {
   const streams = () => {
     const text = { out: '', err: '' };
     return { text, streams: { out: (t: string) => (text.out += t), err: (t: string) => (text.err += t), in: new PassThrough() } };
   };
+  /** Runs the command, and fails the test if the command starts a browser. */
+  const runWithout = async (args: string[]) => {
+    const { text, streams: s } = streams();
+    const exit = await main(args, s, {
+      started: () => {
+        throw new Error('The command started a browser.');
+      },
+    });
+    return { exit, text };
+  };
 
   it('prints the usage and exits with 2 for wrong arguments', async () => {
+    const ticket = ['--ticket', 'zks1_a.b'];
     for (const args of [
       [],
       ['login'],
-      ['login', 'portal'],
-      ['login', 'portal', '--url'],
-      ['logout', 'portal', '--url', 'https://z.test'],
-      ['login', 'portal', '--url', 'https://z.test', '--identity-proxy', '--identity-proxy'],
-      ['login', 'portal', '--url', 'https://z.test', '--proxy'],
-      ['login', 'portal', '--url', '--identity-proxy'],
-      ['login', 'portal', '--url', 'https://z.test', '--channel', 'chrome', '--executable-path', '/usr/bin/chrome'],
-      ['login', 'portal', '--url', 'https://z.test', '--channel', 'chrome', '--channel', 'msedge'],
-      ['login', 'portal', '--url', 'https://z.test', '--browser-arg'],
-      ['login', 'portal', '--url', 'https://z.test', '--no-device-bound-sessions', '--no-device-bound-sessions'],
-      // The session file mode needs each of its flags, and it has no identity proxy.
-      ['login', 'portal', '--url', 'https://z.test', '--session-file', 'a.json'],
-      ['login', 'portal', '--url', 'https://z.test', '--session-file', 'a.json', '--public-key', 'k', '--login-url', 'https://p.test/'],
-      ['login', 'portal', '--url', 'https://z.test', '--session-file', 'a.json', '--public-key', 'k', '--login-url', 'https://p.test/', '--origin', 'https://p.test', '--identity-proxy'],
-      ['login', 'portal', '--url', 'https://z.test', '--session-file', 'a.json', '--session-file', 'b.json', '--public-key', 'k', '--login-url', 'https://p.test/', '--origin', 'https://p.test'],
-      // With --cdp-url, the command starts no browser, so it refuses each launch flag (#896).
-      ['login', 'portal', '--url', 'https://z.test', '--cdp-url', 'http://127.0.0.1:9222', '--channel', 'chrome'],
-      ['login', 'portal', '--url', 'https://z.test', '--cdp-url', 'http://127.0.0.1:9222', '--executable-path', '/usr/bin/chrome'],
-      ['login', 'portal', '--url', 'https://z.test', '--cdp-url', 'http://127.0.0.1:9222', '--browser-arg', '--lang=de'],
-      ['login', 'portal', '--url', 'https://z.test', '--cdp-url', 'http://127.0.0.1:9222', '--no-device-bound-sessions'],
-      ['login', 'portal', '--url', 'https://z.test', '--cdp-url', 'http://127.0.0.1:9222', '--cdp-url', 'http://127.0.0.1:9223'],
+      ['login', '--ticket'],
+      ['logout', ...ticket],
+      ['login', 'portal', ...ticket],
+      ['login', ...ticket, '--ticket', 'zks1_c.d'],
+      ['login', ...ticket, '--browser-arg'],
+      ['login', ...ticket, '--no-device-bound-sessions', '--no-device-bound-sessions'],
+      ['login', ...ticket, '--session-file', 'a.json', '--session-file', 'b.json'],
+      // The flags of the console values are gone (#913).
+      ['login', ...ticket, '--url', 'https://z.test'],
+      ['login', ...ticket, '--public-key', 'k'],
+      ['login', ...ticket, '--origin', 'https://p.test'],
+      ['login', ...ticket, '--channel', 'chrome'],
+      // With --cdp-url, the command starts no browser, so it refuses each start flag (#896).
+      ['login', ...ticket, '--cdp-url', 'http://127.0.0.1:9222', '--executable-path', '/usr/bin/chrome'],
+      ['login', ...ticket, '--cdp-url', 'http://127.0.0.1:9222', '--browser-arg', '--lang=de'],
+      ['login', ...ticket, '--cdp-url', 'http://127.0.0.1:9222', '--no-device-bound-sessions'],
+      ['login', ...ticket, '--cdp-url', 'http://127.0.0.1:9222', '--cdp-url', 'http://127.0.0.1:9223'],
     ]) {
-      const { text, streams: s } = streams();
-      expect(await main(args, s)).toBe(2);
-      expect(text.err).toContain('Usage: zelkova-browser login <connection> --url <instance URL> [--identity-proxy]');
+      const { exit, text } = await runWithout(args);
+      expect(exit).toBe(2);
+      expect(text.err).toContain('Usage: zelkova-browser login --ticket <ticket from the console>');
       expect(text.err).toContain('[--no-device-bound-sessions]');
     }
   });
 
-  it('refuses plain http to a different computer before it asks for the code', async () => {
-    const { text, streams: s } = streams();
-    expect(await main(['login', 'portal', '--url', 'http://zelkova.example.test'], s)).toBe(1);
-    expect(text.err).toBe('The instance URL must use https. Plain http is only for localhost.\n');
+  it('refuses a bad ticket with a clear message before it starts the browser (#913)', async () => {
+    const good = ticketOf();
+    for (const [ticket, message] of [
+      ['zks9_abc.def', 'The ticket must start with zks1_.'],
+      [good.slice(0, -3), 'The ticket is not complete, or it changed.'],
+      [good.slice(0, 60), 'The ticket is not complete, or it changed.'],
+      [ticketOf({ publicKey: 'not-a-key' }), 'The public key in the ticket is not valid. The key must be 59 base64url characters of an X25519 SPKI key.'],
+      [ticketOf({ expiresAt: new Date(Date.now() - 1000).toISOString() }), 'The ticket expired at'],
+      [ticketOf({ url: 'http://zelkova.example.test' }), 'The instance URL must use https. Plain http is only for localhost.'],
+      [ticketOf({ origins: ['https://other.test'] }), 'The login URL of the ticket must be on one of the origins.'],
+    ] as const) {
+      const { exit, text } = await runWithout(['login', '--ticket', ticket, '--session-file', newPath()]);
+      expect(exit).toBe(1);
+      expect(text.err).toContain(message);
+    }
   });
 
-  it('refuses a --cdp-url off this computer before it asks for the code (#896)', async () => {
+  it('refuses a --session-file without .json and a path that exists, before it starts the browser, and keeps the file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'zelkova-session-file-'));
+    try {
+      const path = join(dir, 'exists.json');
+      await writeFile(path, 'old');
+      const exists = await runWithout(['login', '--ticket', ticketOf(), '--session-file', path]);
+      expect(exists.exit).toBe(1);
+      expect(exists.text.err).toBe(`The file ${path} exists. Give a path of a new file.\n`);
+      expect(await readFile(path, 'utf8')).toBe('old');
+      const plain = await runWithout(['login', '--ticket', ticketOf(), '--session-file', join(dir, 'portal-session')]);
+      expect(plain.exit).toBe(1);
+      expect(plain.text.err).toBe('The --session-file must end in .json.\n');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a --cdp-url off this computer before it opens the browser (#896)', async () => {
     for (const address of ['http://192.168.1.5:9222', 'ws://chrome.example.test:9222/devtools/browser/x', 'https://127.0.0.1:9222', 'not a URL']) {
-      const { text, streams: s } = streams();
-      const launch = () => Promise.reject(new Error('The command started a browser.'));
-      expect(await main(['login', 'portal', '--url', 'https://z.test', '--cdp-url', address], s, { launch })).toBe(1);
+      const { exit, text } = await runWithout(['login', '--ticket', ticketOf(), '--session-file', newPath(), '--cdp-url', address]);
+      expect(exit).toBe(1);
       expect(text.err).toBe('The --cdp-url must be an http or ws address on localhost, 127.0.0.1 or [::1].\n');
     }
   });
 
-  it('reads the code with hidden input on a terminal, and gives the terminal back', async () => {
-    const { text, streams: s } = streams();
-    const modes: boolean[] = [];
-    Object.assign(s.in, { isTTY: true, setRawMode: (mode: boolean) => modes.push(mode) });
-    const headers: string[] = [];
-    const refuse: typeof fetch = async (_url, init) => {
-      headers.push(new Headers(init?.headers).get('zelkova-upload-code') ?? '');
-      return new Response(JSON.stringify({ error: { code: 'unauthenticated', message: 'The upload code is not valid. Create a new code.' } }), { status: 401 });
-    };
-    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test'], s, { fetch: refuse });
-    // A typo, a backspace, then Enter.
-    s.in.write('zbu_abcx\u007f\r');
-    expect(await exit).toBe(1);
-    expect(modes).toEqual([true, false]);
-    expect(headers).toEqual(['zbu_abc']);
-    expect(text.err).not.toContain('zbu_abc');
-    // The server message also asks for a new code. The command states the instruction once.
-    expect(text.err.endsWith('The upload code is not valid. Create a new upload code on the Connections page, and run the command again.\n')).toBe(true);
-    expect(text.err.match(/create a new/gi)).toHaveLength(1);
-  });
-
-  it('follows no redirect, and names --identity-proxy for a refusal of a server in front of the instance', async () => {
-    const { text, streams: s } = streams();
-    const redirects: RequestInit['redirect'][] = [];
-    const proxy: typeof fetch = async (_url, init) => {
-      redirects.push(init?.redirect);
-      return new Response(null, { status: 302, headers: { location: 'https://sign-in.example.test/' } });
-    };
-    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test'], s, { fetch: proxy });
-    s.in.write('zbu_abc\n');
-    expect(await exit).toBe(1);
-    expect(redirects).toEqual(['manual']);
-    expect(text.err).toContain('The instance answered with the status 302. If an identity proxy protects the instance, run the command with --identity-proxy, and sign in to the proxy.\n');
-  });
-
-  it('asks for a new code after a gateway error of the PUT, because the instance possibly used the code', async () => {
-    const { text, streams: s } = streams();
-    const gateway: typeof fetch = async (_url, init) =>
-      init?.method === 'PUT'
-        ? new Response('<html>Gateway Timeout</html>', { status: 504 })
-        : new Response(JSON.stringify({ name: 'portal', status: 'needs_login', loginUrl: 'about:blank', origins: ['https://portal.test'], inUse: true }));
-    const page = { goto: async () => null };
-    const context = { newPage: async () => page, storageState: async () => ({ cookies: [{ name: 'sid', value: 'x', domain: 'portal.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' }], origins: [] }) };
-    const browser = { newContext: async () => context, close: async () => {} } as unknown as Browser;
-    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test'], s, { fetch: gateway, launch: async () => browser });
-    s.in.write('zbu_abc\n\n');
-    expect(await exit).toBe(1);
-    expect(text.err).toContain('The instance answered with the status 504. Create a new upload code on the Connections page, and run the command again.\n');
-  });
-
-  describe('the session file mode (#887)', () => {
-    const cookie = 'cookie-value-5d1e';
-    const page = { goto: async () => null };
-    const context = {
-      newPage: async () => page,
-      storageState: async () => ({
-        cookies: [
-          { name: 'sid', value: cookie, domain: 'portal.test', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' },
-          { name: 'other', value: 'tracker', domain: 'tracker.test', path: '/', expires: -1, httpOnly: false, secure: true, sameSite: 'Lax' },
-        ],
-        origins: [],
-      }),
-    };
-    const browser = { newContext: async () => context, close: async () => {} } as unknown as Browser;
-    const noRequest: typeof fetch = () => Promise.reject(new Error('The file mode sent a request.'));
-    let dir: string;
-    beforeAll(async () => {
-      dir = await mkdtemp(join(tmpdir(), 'zelkova-session-file-'));
-    });
-    afterAll(() => rm(dir, { recursive: true, force: true }));
-
-    const runFile = async (path: string, publicKey: string, origins = ['https://portal.test']) => {
-      const { text, streams: s } = streams();
-      const flags = ['--session-file', path, '--public-key', publicKey, '--login-url', 'https://portal.test/login', ...origins.flatMap((o) => ['--origin', o])];
-      const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test', ...flags], s, { fetch: noRequest, launch: async () => browser });
-      s.in.write('\n');
-      return { exit: await exit, text };
-    };
-
-    it('writes the encrypted session of the allowed origins with the mode 0600, and sends no request', async () => {
-      const keys = createSessionFileKeys();
-      const path = join(dir, 'portal.json');
-      const { exit, text } = await runFile(path, keys.publicKey);
-      expect(text.err).not.toContain('failed');
-      expect(exit).toBe(0);
-      expect((await stat(path)).mode & 0o777).toBe(0o600);
-      const raw = await readFile(path, 'utf8');
-      // The file holds no cookie value as plain text, and no output line holds the session.
-      expect(raw).not.toContain(cookie);
-      expect(`${text.out}${text.err}`).not.toContain(cookie);
-      expect(text.out).toContain('Delete the file after the upload.');
-      const state = openSessionFile(JSON.parse(raw) as SessionFile, keys.privateKey, 'portal') as { cookies: Array<{ value: string }> };
-      expect(state.cookies.map((c) => c.value)).toEqual([cookie]);
-      expect(() => openSessionFile(JSON.parse(raw) as SessionFile, keys.privateKey, 'crm-web')).toThrow();
-      expect(() => openSessionFile(JSON.parse(raw) as SessionFile, createSessionFileKeys().privateKey, 'portal')).toThrow();
-    });
-
-    it('refuses a path that exists before it opens the browser, and keeps the file', async () => {
-      const path = join(dir, 'exists.json');
-      await writeFile(path, 'old');
-      const { exit, text } = await runFile(path, createSessionFileKeys().publicKey);
-      expect(exit).toBe(1);
-      expect(text.err).toBe(`The file ${path} exists. Give a path of a new file.\n`);
-      expect(await readFile(path, 'utf8')).toBe('old');
-    });
-
-    it('refuses a public key that is not an X25519 key, and a login URL off the origins', async () => {
-      expect((await runFile(join(dir, 'a.json'), 'not-a-key')).text.err).toContain('The public key is not valid.');
-      const off = await runFile(join(dir, 'b.json'), createSessionFileKeys().publicKey, ['https://other.test']);
-      expect(off.exit).toBe(1);
-      expect(off.text.err).toContain('The --login-url must be on one of the origins.');
-    });
-  });
-
-  /** Runs the command up to the launch, and returns the launch options. By default, the launch fails. */
-  async function launchedWith(
-    flags: string[],
-    launch: (options: LaunchOptions) => Promise<Browser> = () => Promise.reject(new Error('no browser')),
-  ): Promise<{ options: LaunchOptions | undefined; err: string; launches: number }> {
-    let launches = 0;
-    const { text, streams: s } = streams();
-    let options: LaunchOptions | undefined;
-    const connection: typeof fetch = async () =>
-      new Response(JSON.stringify({ name: 'portal', status: 'needs_login', loginUrl: 'https://portal.test/login', origins: ['https://portal.test'], inUse: true }));
-    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test', ...flags], s, {
-      fetch: connection,
-      launch: (given) => {
-        options = given;
-        launches += 1;
-        return launch(given);
-      },
-    });
-    s.in.write('zbu_abc\n');
-    expect(await exit).toBe(1);
-    return { options, err: text.err, launches };
-  }
-
-  it('launches a headed Chromium of playwright-core with the sandbox and no argument of its own by default', async () => {
-    expect((await launchedWith([])).options).toEqual({ headless: false, chromiumSandbox: true });
-  });
-
-  it('refuses a launch argument that turns off a part of the Chromium sandbox', async () => {
+  it('refuses a browser argument that turns off a part of the Chromium sandbox', async () => {
     for (const arg of ['--no-sandbox', '--disable-setuid-sandbox', '-no-sandbox', '--disable-features=NetworkServiceSandbox', '--single-process']) {
-      const { text, streams: s } = streams();
-      let launched = false;
-      const exit = await main(['login', 'portal', '--url', 'https://z.test', '--channel', 'chrome', '--browser-arg', '--lang=de', '--browser-arg', arg], s, {
-        fetch: () => Promise.reject(new Error('no request')),
-        launch: () => {
-          launched = true;
-          return Promise.reject(new Error('no browser'));
-        },
-      });
+      const { exit, text } = await runWithout(['login', '--ticket', ticketOf(), '--browser-arg', '--lang=de', '--browser-arg', arg]);
       expect(exit).toBe(2);
-      expect(launched).toBe(false);
       expect(text.err).toBe(`The command does not start the browser with the argument ${arg}, because the browser must use the Chromium sandbox.\n`);
     }
   });
 
-  it('gives a sandbox error when the browser cannot start with the sandbox, and does not start it without the sandbox', async () => {
-    // The start of the message of playwright-core 1.65.1 on Ubuntu 24.04 without an AppArmor profile.
-    const failure = new Error('browserType.launch: Target page, context or browser has been closed\nBrowser logs:\nChromium sandboxing failed!\n');
-    for (const flags of [[], ['--channel', 'chrome']]) {
-      const { options, err, launches } = await launchedWith(flags, () => Promise.reject(failure));
-      expect(launches).toBe(1);
-      expect(options!.chromiumSandbox).toBe(true);
-      expect(err).toContain('The browser cannot start with the Chromium sandbox on this computer, and the command does not start it without the sandbox.');
-      expect(err).not.toContain('install chromium');
+  it.runIf(process.platform === 'linux')('names --executable-path and --cdp-url when it finds no Chrome', async () => {
+    const path = process.env['PATH'];
+    process.env['PATH'] = '';
+    try {
+      const { exit, text } = await runWithout(['login', '--ticket', ticketOf(), '--session-file', newPath()]);
+      expect(exit).toBe(1);
+      expect(text.err).toContain('The command cannot find Google Chrome or Chromium on this computer.');
+      expect(text.err).toContain('--executable-path');
+      expect(text.err).toContain('--cdp-url');
+    } finally {
+      process.env['PATH'] = path;
     }
   });
 
-  it.skipIf(!hasChromium())('starts the Chromium of playwright-core without --no-sandbox, or gives the sandbox error', async () => {
-    // A computer without a usable sandbox, for example Ubuntu 23.10 and later, gives the
-    // error. Each other computer starts Chromium with the sandbox.
-    let commandLine: string[] | undefined;
-    const { err } = await launchedWith([], async (given) => {
-      const browser = await chromium.launch({ ...given, headless: true, channel: 'chromium' });
-      try {
-        const page = await browser.newPage();
-        await page.goto('chrome://version');
-        commandLine = (await page.textContent('#command_line'))!.split(' ');
-      } finally {
-        await browser.close();
-      }
-      throw new Error('stop after the check');
-    });
-    if (commandLine === undefined) expect(err).toContain('The browser cannot start with the Chromium sandbox on this computer');
-    else expect(commandLine).not.toContain('--no-sandbox');
+  it.runIf(process.platform !== 'win32')('gives the sandbox error or the stop error when the browser exits before its debugging port opens', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'zelkova-browser-exit-'));
+    try {
+      const script = async (name: string, body: string): Promise<string> => {
+        const path = join(dir, name);
+        await writeFile(path, `#!/bin/sh\n${body}\n`);
+        await chmod(path, 0o755);
+        return path;
+      };
+      // The text of Chromium on Ubuntu 24.04 without an AppArmor profile.
+      const sandbox = await script('sandbox', "echo '[0101/000000.000000:FATAL:zygote_host_impl_linux.cc(132)] No usable sandbox!' >&2; exit 1");
+      const failed = await runWithout(['login', '--ticket', ticketOf(), '--session-file', newPath(), '--executable-path', sandbox]);
+      expect(failed.exit).toBe(1);
+      expect(failed.text.err).toContain('The browser cannot start with the Chromium sandbox on this computer, and the command does not start it without the sandbox.');
+      const other = await script('other', 'exit 3');
+      const stopped = await runWithout(['login', '--ticket', ticketOf(), '--session-file', newPath(), '--executable-path', other]);
+      expect(stopped.exit).toBe(1);
+      expect(stopped.text.err).toBe(`The browser at ${other} stopped before the login. Close each window of it, and run the command again.\n`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
-  it('gives the channel, the executable path and each launch argument of the flags to the launch', async () => {
-    const chrome = await launchedWith(['--channel', 'chrome', '--browser-arg', '--lang=de', '--browser-arg', '--window-size=800,600']);
-    expect(chrome.options).toEqual({ headless: false, chromiumSandbox: true, channel: 'chrome', args: ['--lang=de', '--window-size=800,600'] });
-    expect(chrome.err).toContain('The command cannot start the browser of --channel or --executable-path.');
-    expect(chrome.err).not.toContain('install chromium');
-    expect((await launchedWith(['--executable-path', '/opt/chrome/chrome'])).options).toEqual({ headless: false, chromiumSandbox: true, executablePath: '/opt/chrome/chrome' });
-  });
-
-  it('turns off DBSC with --no-device-bound-sessions, and merges each --disable-features list into one switch', async () => {
-    const off = (await launchedWith(['--no-device-bound-sessions'])).options!;
-    expect(off.args).toHaveLength(1);
-    expect(off.args![0]).toMatch(/^--disable-features=.*HttpsUpgrades.*,EnableBoundSessionCredentials,DeviceBoundSessions$/);
-
-    const merged = (await launchedWith(['--browser-arg', '--disable-features=Foo,Bar', '--no-device-bound-sessions', '--browser-arg', '--lang=de', '--browser-arg', '--disable-features=Baz'])).options!;
-    expect(merged.args).toHaveLength(2);
-    expect(merged.args![0]).toBe('--lang=de');
-    expect(merged.args![1]!.slice('--disable-features='.length).split(',')).toEqual(
-      expect.arrayContaining([...DEVICE_BOUND_SESSION_FEATURES, 'Foo', 'Bar', 'Baz', 'HttpsUpgrades']),
-    );
-
-    const enabled = (await launchedWith(['--browser-arg', '--enable-features=Qux'])).options!;
-    expect(enabled.args).toEqual(['--enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies,Qux']);
-  });
-
-  it('gives the install commands of the Chromium build of its playwright-core when Chromium does not start', async () => {
-    const { text, streams: s } = streams();
-    const { version } = createRequire(import.meta.url)('playwright-core/package.json') as { version: string };
-    const connection: typeof fetch = async () =>
-      new Response(JSON.stringify({ name: 'portal', status: 'needs_login', loginUrl: 'https://portal.test/login', origins: ['https://portal.test'], inUse: true }));
-    const exit = main(['login', 'portal', '--url', 'https://zelkova.example.test'], s, { fetch: connection, launch: () => Promise.reject(new Error('no Chromium')) });
-    s.in.write('zbu_abc\n');
-    expect(await exit).toBe(1);
-    expect(text.err).toContain(
-      `The command cannot start Chromium. Run "npx playwright-core@${version} install chromium". In a pnpm project, run "pnpm dlx playwright-core@${version} install chromium". Then run the command again.\n`,
-    );
+  it('gives an error when the browser at --executable-path does not start', async () => {
+    const { exit, text } = await runWithout(['login', '--ticket', ticketOf(), '--session-file', newPath(), '--executable-path', join(tmpdir(), 'no-such-chrome')]);
+    expect(exit).toBe(1);
+    expect(text.err).toContain(`The command cannot start the browser at ${join(tmpdir(), 'no-such-chrome')}.`);
   });
 });
 
-// Chromium uses only the last `--disable-features` switch. The merged switch must keep
-// each feature that playwright-core turns off.
-describe.skipIf(!hasChromium())('zelkova-browser login: the launch of Chromium', () => {
-  async function lastFeatures(options: LaunchOptions, switchName: '--disable-features=' | '--enable-features='): Promise<string[]> {
-    // The headless shell has no chrome://version page, so the test uses the full Chromium.
-    // This test checks only the features. A computer without a usable sandbox, for
-    // example Ubuntu 23.10 and later, cannot start Chromium with the sandbox.
-    const browser = await chromium.launch({ ...options, channel: 'chromium', headless: true, chromiumSandbox: false });
-    try {
-      const page = await browser.newPage();
-      await page.goto('chrome://version');
-      const switches = (await page.textContent('#command_line'))!.split(' ').filter((arg) => arg.startsWith(switchName));
-      return switches.at(-1)!.slice(switchName.length).split(',');
-    } finally {
-      await browser.close();
-    }
-  }
+describe('zelkova-browser login: the browser and the file (#913)', () => {
+  it('finds the installed Chrome or Chromium on Linux, macOS and Windows', () => {
+    const at = (paths: string[]) => (path: string) => paths.includes(path);
+    expect(findChrome('linux', { PATH: '/usr/local/bin:/usr/bin' }, at(['/usr/bin/chromium', '/usr/bin/google-chrome']))).toBe('/usr/bin/google-chrome');
+    expect(findChrome('linux', { PATH: '/usr/local/bin:/usr/bin' }, at(['/usr/bin/chromium-browser']))).toBe('/usr/bin/chromium-browser');
+    expect(findChrome('darwin', { HOME: '/Users/ada' }, at(['/Users/ada/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']))).toBe(
+      '/Users/ada/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    );
+    expect(findChrome('darwin', { HOME: '/Users/ada' }, at(['/Applications/Chromium.app/Contents/MacOS/Chromium']))).toBe('/Applications/Chromium.app/Contents/MacOS/Chromium');
+    const windows = { PROGRAMFILES: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\ada\\AppData\\Local' };
+    expect(findChrome('win32', windows, at(['C:\\Users\\ada\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe']))).toBe(
+      'C:\\Users\\ada\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe',
+    );
+    expect(findChrome('linux', { PATH: '/usr/bin' }, at([]))).toBeUndefined();
+    expect(findChrome('win32', {}, () => true)).toBeUndefined();
+  });
 
-  it('keeps the features of playwright-core, and turns off DBSC and the features of the person', async () => {
-    const disabled = await lastFeatures({}, '--disable-features=');
-    const enabled = await lastFeatures({}, '--enable-features=');
-    expect(disabled.length).toBeGreaterThan(0);
-    expect(enabled.length).toBeGreaterThan(0);
-    const browserArgs = ['--disable-features=Foo', '--enable-features=Qux'];
-    const options = launchOptions({ connection: 'portal', url: 'https://z.test', proxy: false, browserArgs, deviceBoundSessions: false });
-    expect(await lastFeatures(options, '--disable-features=')).toEqual(expect.arrayContaining([...disabled, ...DEVICE_BOUND_SESSION_FEATURES, 'Foo']));
-    expect(await lastFeatures(options, '--enable-features=')).toEqual(expect.arrayContaining([...enabled, 'Qux']));
+  it.skipIf(!hasChromium() || process.platform !== 'linux')('finds a Chromium in a directory of PATH on this computer', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'zelkova-path-'));
+    try {
+      await symlink(chromium.executablePath(), join(dir, 'chromium'));
+      await writeFile(join(dir, 'google-chrome'), 'not a program');
+      expect(findChrome('linux', { PATH: `${join(dir, 'none')}:${dir}` })).toBe(join(dir, 'chromium'));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes the file to the Downloads folder by default, with .json at the end', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'zelkova-home-'));
+    try {
+      const now = new Date('2026-12-23T10:11:12.345Z');
+      expect(defaultSessionFile('portal', home, now, '/work')).toBe(join('/work', 'portal-session-20261223-101112.json'));
+      await mkdir(join(home, 'Downloads'));
+      const path = defaultSessionFile('portal', home, now, '/work');
+      expect(path).toBe(join(home, 'Downloads', 'portal-session-20261223-101112.json'));
+      expect(path.endsWith('.json')).toBe(true);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('starts the browser with a new profile, a debugging port and the arguments of the person', () => {
+    expect(browserArgs({ browserArgs: [], deviceBoundSessions: true }, '/tmp/p')).toEqual([
+      '--user-data-dir=/tmp/p',
+      '--remote-debugging-port=0',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--password-store=basic',
+      '--use-mock-keychain',
+      'about:blank',
+    ]);
+    const args = browserArgs({ browserArgs: ['--disable-features=Foo,Bar', '--lang=de', '--disable-features=Baz'], deviceBoundSessions: false }, '/tmp/p', ['--headless=new']);
+    expect(args.slice(6, -1)).toEqual(['--headless=new', '--lang=de', `--disable-features=Foo,Bar,Baz,${DEVICE_BOUND_SESSION_FEATURES.join(',')}`]);
+    expect(args.join(' ')).not.toContain('sandbox');
+    expect(browserArgs({ browserArgs: ['--disable-features=Foo'], deviceBoundSessions: true }, '/tmp/p')).toContain('--disable-features=Foo');
   });
 });
 
@@ -399,201 +302,132 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
   });
 
   const modules = () => instance.app.modules()!;
-  const newCode = async (): Promise<string> =>
-    (await modules().access.scope(() => modules().browser.connections.createUploadCode(owner, 'portal'))).code;
   const status = async (): Promise<string> => (await modules().access.scope(() => modules().browser.connections.get(owner, 'portal'))).status;
+  let files = 0;
+  /** A new ticket of the instance, as the console API gives it, and a new path in the test directory. */
+  const ticketFlags = async (): Promise<{ path: string; flags: string[] }> => {
+    const path = join(dir, `portal-session-${(files += 1)}.json`);
+    const issued = await modules().access.scope(() => modules().browser.connections.createSessionFileKey(owner, 'portal'));
+    return { path, flags: ['--ticket', issued.ticket, '--session-file', path] };
+  };
+  /** Uploads the file as the console does. */
+  const uploadFile = async (path: string) =>
+    modules().access.scope(async () => modules().browser.connections.uploadSessionFile(owner, 'portal', JSON.parse(await readFile(path, 'utf8'))));
+  /** True when a browser answers at the debugging address. */
+  const answers = (cdpUrl: string): Promise<boolean> =>
+    fetch(`${cdpUrl.replace(/^ws:/, 'http:').replace(/\/devtools\/.*$/, '')}/json/version`).then(
+      () => true,
+      () => false,
+    );
 
   /**
-   * Runs the command with a headless Chromium. When the command asks for Enter, `login`
-   * runs on the page of the command, and the test presses Enter.
+   * Runs the command with the Chromium of playwright-core as the installed Chrome. When the
+   * command asks for Enter, `login` runs on the page of the command, and the test presses Enter.
+   * With `end`, the input ends at the first prompt. With `SIGINT`, the command gets the signal there.
    */
-  async function run(
-    code: string,
-    login: (page: Page) => Promise<void>,
-    options: Pick<LoginOptions, 'fetch'> = {},
-    proxy: { url?: string; flag?: boolean; signIn?: (page: Page) => Promise<void> } = {},
-  ) {
+  async function run(login: ((page: Page) => Promise<void>) | 'end' | 'SIGINT', extra: string[] = [], signals = new EventEmitter()) {
+    const { path, flags } = await ticketFlags();
     const input = new PassThrough();
     const text = { out: '', err: '' };
-    let browser: Browser | null = null;
+    let started: StartedBrowser | null = null;
     let prompts = 0;
     const err = (t: string): void => {
       text.err += t;
-      if (t.startsWith('Paste the upload code')) input.write(`${code}\n`);
-      if (t.startsWith('Sign in to the identity proxy')) {
-        const page = browser!.contexts()[0]!.pages()[0]!;
-        void proxy.signIn!(page).then(() => input.write('\n'));
-      } else if (t.includes('press Enter here') || t.includes('Press Enter to send')) {
+      if (t.includes('press Enter here')) {
         prompts += 1;
-        const page = browser!.contexts().at(-1)!.pages()[0]!;
+        if (login === 'end') {
+          input.end();
+          return;
+        }
+        if (login === 'SIGINT') {
+          signals.emit('SIGINT');
+          return;
+        }
+        const page = started!.browser.contexts()[0]!.pages().find((p) => p.url().startsWith(site.origin))!;
         void login(page).then(() => input.write('\n'));
       }
     };
-    const args = ['login', 'portal', '--url', proxy.url ?? instance.url, ...(proxy.flag === true ? ['--identity-proxy'] : [])];
-    const exit = await main(args, { out: (t) => (text.out += t), err, in: input }, {
-      launch: async () => (browser = await chromium.launch({ headless: true })),
-      ...options,
+    const exit = await main(['login', ...flags, '--executable-path', chromium.executablePath(), ...extra], { out: (t) => (text.out += t), err, in: input }, {
+      testBrowserArgs: TEST_BROWSER_ARGS,
+      started: (browser) => (started = browser),
+      signals,
     });
-    return { exit, text, prompts, browser: browser as Browser | null };
+    return { exit, text, prompts, path, started: started as StartedBrowser | null };
   }
 
-  it('a scripted login sends the session, the status is active, and the admin entry names the creator of the code', async () => {
+  /** The command stopped its browser and deleted the profile. */
+  async function expectStopped(started: StartedBrowser | null): Promise<void> {
+    expect(started).not.toBeNull();
+    expect(started!.browser.isConnected()).toBe(false);
+    expect(await answers(started!.cdpUrl)).toBe(false);
+    await expect(stat(started!.profile)).rejects.toThrow();
+  }
+
+  it('writes a file that the upload of the console saves (#887, #913)', async () => {
     expect(await status()).toBe('needs-login');
-    const code = await newCode();
-    const result = await run(code, async (page) => {
+    let commandLine: string[] = [];
+    const result = await run(async (page) => {
+      // The browser is a normal process with the profile and the port of the command.
+      const version = await page.context().newPage();
+      await version.goto('chrome://version');
+      commandLine = (await version.textContent('#command_line'))!.split(' ');
+      await version.close();
       await page.goto(`${site.origin}/sign-in`);
-    });
+    }, ['--no-device-bound-sessions', '--browser-arg', '--disable-features=Foo']);
     expect(result.text.err).not.toContain('failed');
     expect(result.exit).toBe(0);
-    expect(result.text.out).toBe('The status of portal is active.\n');
-    expect(await status()).toBe('active');
-    // The command closed its browser.
-    expect(result.browser?.isConnected()).toBe(false);
-    // The stored session is the session of the login.
-    const { state } = await modules().browser.sessions.read('portal');
-    expect(state?.cookies.map((cookie) => cookie['value'])).toEqual([site.lastCookie]);
+    expect(result.started!.cdpUrl).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\//);
+    expect(commandLine).toContain(`--user-data-dir=${result.started!.profile}`);
+    expect(commandLine).toContain('--remote-debugging-port=0');
+    expect(commandLine).not.toContain('--enable-automation');
+    const disabled = commandLine.filter((arg) => arg.startsWith('--disable-features=')).at(-1)!;
+    expect(disabled.slice('--disable-features='.length).split(',')).toEqual(expect.arrayContaining(['Foo', ...DEVICE_BOUND_SESSION_FEATURES]));
+    await expectStopped(result.started);
 
-    await modules().logger.flush();
-    const logs = await modules().access.scope(() => modules().logger.query(owner, { limit: 200 }));
-    const saved = logs.items.find((item) => item.meta?.['action'] === 'browser.session-saved');
-    expect(saved).toMatchObject({ kind: 'admin', accountId: owner.accountId, meta: { target: 'portal', via: 'cli' } });
-    // No output line and no log entry holds the code or the cookie.
-    const all = `${result.text.out}${result.text.err}${JSON.stringify(logs.items)}`;
-    expect(all).not.toContain(code);
-    expect(all).not.toContain(site.lastCookie!);
-  });
-
-  it('a session that fails the check is invalid_input, and the stored session and the status stay', async () => {
-    const before = await modules().browser.sessions.read('portal');
-    expect(await status()).toBe('active');
-    const code = await newCode();
-    // The browser holds a cookie of the site that the site does not know.
-    const result = await run(code, (page) => page.context().addCookies([{ name: 'sid', value: 'not-a-session', url: site.origin }]));
-    expect(result.exit).toBe(1);
-    expect(result.text.err).toContain('The session did not pass the session check of the connection.');
-    expect(result.text.err).toContain('Create a new upload code on the Connections page');
-    expect(result.text.out).toBe('');
-    expect(await status()).toBe('active');
-    expect(await modules().browser.sessions.read('portal')).toEqual(before);
-    expect(result.text.err).not.toContain(code);
-  });
-
-  it('an Enter before the login sends nothing, and the command asks again', async () => {
-    const code = await newCode();
-    let logins = 0;
-    const result = await run(code, async (page) => {
-      // The first Enter comes before the login.
-      if ((logins += 1) === 2) await page.goto(`${site.origin}/sign-in`);
-    });
-    expect(result.exit).toBe(0);
-    expect(result.prompts).toBe(2);
-    expect(result.text.err).toContain('The browser holds no session of the site.');
-    expect(await status()).toBe('active');
-  });
-
-  it('stops before it opens the browser for a connection that the code no longer declares', async () => {
-    const code = await newCode();
-    const unused: typeof fetch = async (url, init) => {
-      const reply = await fetch(url, init);
-      return new Response(JSON.stringify({ ...((await reply.json()) as object), inUse: false }), { status: reply.status });
-    };
-    const result = await run(code, async () => {}, { fetch: unused });
-    expect(result.exit).toBe(1);
-    expect(result.text.err).toContain('The code of the application no longer declares the connection portal.');
-    expect(result.browser).toBeNull();
-  });
-
-  it('after 503, it asks for Enter and sends again; a used code gets 401', async () => {
-    const code = await newCode();
-    let puts = 0;
-    const flaky: typeof fetch = async (url, init) => {
-      if (init?.method === 'PUT' && (puts += 1) === 1) {
-        const body = { error: { code: 'source_unavailable', message: 'No browser context is free.', details: { reason: 'context_limit' } } };
-        return new Response(JSON.stringify(body), { status: 503, headers: { 'content-type': 'application/json' } });
-      }
-      return fetch(url, init);
-    };
-    const result = await run(code, (page) => page.goto(`${site.origin}/sign-in`).then(() => {}), { fetch: flaky });
-    expect(result.exit).toBe(0);
-    expect(result.prompts).toBe(2);
-    expect(result.text.err).toContain('No browser context is free.\nPress Enter to send the session again: ');
-    expect(puts).toBe(2);
-
-    const again = await run(code, async () => {});
-    expect(again.exit).toBe(1);
-    expect(again.text.err.endsWith('The upload code is not valid. Create a new upload code on the Connections page, and run the command again.\n')).toBe(true);
-    expect(again.text.err.match(/create a new/gi)).toHaveLength(1);
-    // The GET failed, so the command opened no browser.
-    expect(again.browser).toBeNull();
-  });
-
-  it('passes an identity proxy with --identity-proxy, and keeps the proxy cookie out of the session', async () => {
-    const proxy = await startProxy(instance.url);
-    try {
-      // Without the flag, the proxy refuses the command, and the command opens no browser.
-      const refused = await run(await newCode(), async () => {}, {}, { url: proxy.origin });
-      expect(refused.exit).toBe(1);
-      expect(refused.text.err).toContain('run the command with --identity-proxy');
-      expect(refused.browser).toBeNull();
-      expect(proxy.forwarded).toBe(0);
-
-      // With the flag and no proxy sign-in, the error asks for the sign-in, not for the flag.
-      const early = await run(await newCode(), async () => {}, {}, { url: proxy.origin, flag: true, signIn: async () => {} });
-      expect(early.exit).toBe(1);
-      expect(early.text.err).toContain('The identity proxy refused the request. Sign in to the proxy in the browser window before you press Enter');
-      expect(proxy.forwarded).toBe(0);
-
-      const code = await newCode();
-      const result = await run(code, (page) => page.goto(`${site.origin}/sign-in`).then(() => {}), {}, {
-        url: proxy.origin,
-        flag: true,
-        signIn: (page) => page.goto(`${proxy.origin}/__proxy/sign-in`).then(() => {}),
-      });
-      expect(result.exit).toBe(0);
-      expect(result.text.out).toBe('The status of portal is active.\n');
-      // The GET and the PUT went through the proxy.
-      expect(proxy.forwarded).toBe(2);
-      // The site and the proxy share the host 127.0.0.1. The session holds only the cookie of the site.
-      const { state } = await modules().browser.sessions.read('portal');
-      expect(state?.cookies.map((cookie) => `${cookie['name']}=${cookie['value']}`)).toEqual([`sid=${site.lastCookie}`]);
-      expect(`${result.text.out}${result.text.err}`).not.toContain(proxy.token);
-    } finally {
-      await proxy.close();
-    }
-  });
-
-  it('the session file mode writes a file that the upload of the console saves, with no request of the command (#887)', async () => {
-    await modules().access.scope(() => modules().browser.connections.logOut(owner, 'portal'));
-    const key = await modules().access.scope(() => modules().browser.connections.createSessionFileKey(owner, 'portal'));
-    const path = join(dir, 'portal-session.json');
-    const input = new PassThrough();
-    const text = { out: '', err: '' };
-    let browser: Browser | null = null;
-    const err = (t: string): void => {
-      text.err += t;
-      if (t.includes('press Enter here')) {
-        const page = browser!.contexts().at(-1)!.pages()[0]!;
-        void page.goto(`${site.origin}/sign-in`).then(() => input.write('\n'));
-      }
-    };
-    const args = ['login', 'portal', '--url', instance.url, '--session-file', path, '--public-key', key.publicKey, '--login-url', `${site.origin}/login`, '--origin', site.origin];
-    const exit = await main(args, { out: (t) => (text.out += t), err, in: input }, {
-      launch: async () => (browser = await chromium.launch({ headless: true })),
-      fetch: () => Promise.reject(new Error('The file mode sent a request.')),
-    });
-    expect(text.err).not.toContain('failed');
-    expect(exit).toBe(0);
-    const raw = await readFile(path, 'utf8');
+    expect(result.text.out).toBe(`The command wrote the encrypted session of portal to ${result.path}. Drop the file into the dialog in the console at ${new URL(instance.url).href}.\n`);
+    expect((await stat(result.path)).mode & 0o777).toBe(0o600);
+    const raw = await readFile(result.path, 'utf8');
     expect(raw).not.toContain(site.lastCookie!);
+    expect((JSON.parse(raw) as SessionFile).connection).toBe('portal');
 
-    const saved = await modules().access.scope(() => modules().browser.connections.uploadSessionFile(owner, 'portal', JSON.parse(raw)));
+    const saved = await uploadFile(result.path);
     expect(saved.status).toBe('active');
     const { state } = await modules().browser.sessions.read('portal');
     expect(state?.cookies.map((cookie) => cookie['value'])).toEqual([site.lastCookie]);
     await modules().logger.flush();
     const logs = await modules().access.scope(() => modules().logger.query(owner, { limit: 200 }));
     expect(logs.items.find((item) => item.meta?.['via'] === 'session-file')).toMatchObject({ kind: 'admin', accountId: owner.accountId, meta: { action: 'browser.session-saved', target: 'portal' } });
-    expect(JSON.stringify(logs.items)).not.toContain(site.lastCookie!);
+    expect(`${result.text.out}${result.text.err}${JSON.stringify(logs.items)}`).not.toContain(site.lastCookie!);
+  });
+
+  it('an Enter before the login writes nothing, and the command asks again', async () => {
+    let logins = 0;
+    const result = await run(async (page) => {
+      // The first Enter comes before the login.
+      if ((logins += 1) === 2) await page.goto(`${site.origin}/sign-in`);
+    });
+    expect(result.exit).toBe(0);
+    expect(result.prompts).toBe(2);
+    expect(result.text.err).toContain('The browser holds no session of the site.');
+    expect((await uploadFile(result.path)).status).toBe('active');
+  });
+
+  it('stops the browser and deletes the profile after a failed sign-in, and writes no file', async () => {
+    const result = await run('end');
+    expect(result.exit).toBe(1);
+    expect(result.text.err).toContain('The standard input ended.');
+    await expectStopped(result.started);
+    await expect(stat(result.path)).rejects.toThrow();
+  });
+
+  it('stops the browser and deletes the profile at Ctrl+C, and then leaves the signals to Node', async () => {
+    const signals = new EventEmitter();
+    const result = await run('SIGINT', [], signals);
+    expect(result.exit).toBe(1);
+    expect(result.text.err).toContain('The login stopped.');
+    await expectStopped(result.started);
+    await expect(stat(result.path)).rejects.toThrow();
+    expect(['SIGINT', 'SIGTERM', 'SIGHUP'].map((signal) => signals.listenerCount(signal))).toEqual([0, 0, 0]);
   });
 
   describe('with --cdp-url, a browser that the person started (#896)', () => {
@@ -645,12 +479,11 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
      * Runs the command with `--cdp-url`. At the prompt of the login, the person signs in on
      * the page of the command, and stores a value on the site and on a different origin.
      */
-    async function runWithCdp(flags: string[], code = '') {
+    async function runWithCdp(flags: string[]) {
       const input = new PassThrough();
       const text = { out: '', err: '' };
       const err = (t: string): void => {
         text.err += t;
-        if (t.startsWith('Paste the upload code')) input.write(`${code}\n`);
         if (t.includes('press Enter here')) {
           void withPerson(async (browser) => {
             const page = browser.contexts().flatMap((context) => context.pages()).find((p) => p.url().startsWith(site.origin))!;
@@ -661,8 +494,10 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
           }).then(() => input.write('\n'));
         }
       };
-      const exit = await main(['login', 'portal', '--url', instance.url, '--cdp-url', address, ...flags], { out: (t) => (text.out += t), err, in: input }, {
-        launch: () => Promise.reject(new Error('The command started a browser.')),
+      const exit = await main(['login', ...flags, '--cdp-url', address], { out: (t) => (text.out += t), err, in: input }, {
+        started: () => {
+          throw new Error('The command started a browser.');
+        },
       });
       return { exit, text };
     }
@@ -685,30 +520,21 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
       });
     }
 
-    it('the upload code mode sends the session of the allowed origins, and leaves the browser open', async () => {
-      const { exit, text } = await runWithCdp([], await newCode());
-      expect(text.err).not.toContain('failed');
-      expect(exit).toBe(0);
-      expect(text.out).toBe('The status of portal is active.\n');
-      await expectOnlyTheSite();
-    });
-
-    it('the session file mode writes the session of the allowed origins, and leaves the browser open', async () => {
+    it('writes the session of the allowed origins, and leaves the browser open', async () => {
       await modules().access.scope(() => modules().browser.connections.logOut(owner, 'portal'));
-      const key = await modules().access.scope(() => modules().browser.connections.createSessionFileKey(owner, 'portal'));
-      const path = join(dir, 'portal-cdp-session.json');
-      const { exit, text } = await runWithCdp(['--session-file', path, '--public-key', key.publicKey, '--login-url', `${site.origin}/login`, '--origin', site.origin]);
+      const { path, flags } = await ticketFlags();
+      const { exit, text } = await runWithCdp(flags);
       expect(text.err).not.toContain('failed');
       expect(exit).toBe(0);
-      const saved = await modules().access.scope(async () => modules().browser.connections.uploadSessionFile(owner, 'portal', JSON.parse(await readFile(path, 'utf8'))));
-      expect(saved.status).toBe('active');
+      expect((await uploadFile(path)).status).toBe('active');
       await expectOnlyTheSite();
     });
 
     it('gives an error with the steps when no browser listens at the address', async () => {
       const closed = await freePort();
       const err = { text: '' };
-      const args = ['login', 'portal', '--url', instance.url, '--cdp-url', `http://127.0.0.1:${closed}`, '--session-file', join(dir, 'none.json'), '--public-key', createSessionFileKeys().publicKey, '--login-url', `${site.origin}/login`, '--origin', site.origin];
+      const { flags } = await ticketFlags();
+      const args = ['login', ...flags, '--cdp-url', `http://127.0.0.1:${closed}`];
       expect(await main(args, { out: () => {}, err: (t) => (err.text += t), in: new PassThrough() })).toBe(1);
       expect(err.text).toBe(
         `The command cannot connect to the browser at http://127.0.0.1:${closed}/. Start Chrome with --remote-debugging-port and a new, empty --user-data-dir. Then run the command again.\n`,
@@ -716,50 +542,3 @@ describe.skipIf(!hasChromium())('zelkova-browser login, against a test instance'
     });
   });
 });
-
-/**
- * A fake identity proxy on 127.0.0.1 in front of `target`. It passes on only a request
- * with its cookie. It sends each other request to its login page. The page
- * `/__proxy/sign-in` sets the cookie, as a sign-in does.
- */
-async function startProxy(target: string) {
-  const token = randomBytes(8).toString('hex');
-  const proxy = { origin: '', token, forwarded: 0, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
-  const server = createServer((req, res) => {
-    const path = new URL(req.url ?? '/', 'http://proxy').pathname;
-    if (path === '/__proxy/sign-in') {
-      res.writeHead(302, { location: '/__proxy/signed-in', 'set-cookie': `proxy_auth=${token}; Path=/; HttpOnly; SameSite=Lax` }).end();
-      return;
-    }
-    if (path === '/__proxy/login') {
-      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Proxy</title><a href="/__proxy/sign-in">Sign in</a>');
-      return;
-    }
-    if (!(req.headers.cookie ?? '').split(/;\s*/).includes(`proxy_auth=${token}`)) {
-      res.writeHead(302, { location: '/__proxy/login' }).end();
-      return;
-    }
-    if (path === '/__proxy/signed-in') {
-      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Proxy</title><p>Signed in.</p>');
-      return;
-    }
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      proxy.forwarded += 1;
-      const headers: Record<string, string> = {};
-      for (const name of ['content-type', 'zelkova-upload-code']) {
-        const value = req.headers[name];
-        if (typeof value === 'string') headers[name] = value;
-      }
-      void fetch(new URL(req.url ?? '/', target), { method: req.method, headers, ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}) })
-        .then(async (reply) => {
-          res.writeHead(reply.status, { 'content-type': reply.headers.get('content-type') ?? 'text/plain' }).end(Buffer.from(await reply.arrayBuffer()));
-        })
-        .catch(() => res.writeHead(502).end());
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  proxy.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return proxy;
-}

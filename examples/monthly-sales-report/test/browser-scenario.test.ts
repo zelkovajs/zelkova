@@ -7,7 +7,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { chromium } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { filterStorageState } from '@zelkovajs/adapter-kit/contracts';
+import { filterStorageState, sealSessionFile } from '@zelkovajs/adapter-kit/contracts';
 import { startTestWorker } from '@zelkovajs/adapter-browser/testing';
 import type { FakeSite, TestWorker } from '@zelkovajs/adapter-browser/testing';
 import { FileSystemAdapter, ZelkovaModule, defineRoles } from '@zelkovajs/core';
@@ -87,18 +87,17 @@ async function storedSession(): Promise<{ sid: unknown; version: number }> {
 }
 
 /**
- * Logs in to the portal as `zelkova-browser login` does: the person creates an upload
- * code, the command reads the connection with the code, the person logs in with the
- * one-time code in a browser, and the command sends the session of the allowed origins.
- * The browser is headless, so the test needs no display. Returns the answer of the `PUT`.
+ * Logs in to the portal as `zelkova-browser login --session-file` does: the console creates
+ * a one-time key, the person logs in in a browser, the command encrypts the session of the
+ * allowed origins to the key, and the console uploads the file. The browser is headless,
+ * so the test needs no display. Returns the answer of the upload.
  */
 async function cliLogin(session: Session) {
-  const created = await send(session, 'POST', `${CONNECTION}/upload-codes`);
+  const created = await send(session, 'POST', `${CONNECTION}/session-file-keys`);
   expect(created.status).toBe(201);
-  const headers = { 'Zelkova-Upload-Code': created.body.code as string };
-  const read = await fetch(`${instance.url}${CONNECTION}`, { headers });
+  const read = await send(session, 'GET', CONNECTION);
   expect(read.status).toBe(200);
-  const connection = (await read.json()) as { loginUrl: string; origins: string[] };
+  const connection = read.body as { loginUrl: string; origins: string[] };
 
   const browser = await chromium.launch({ headless: true });
   try {
@@ -112,12 +111,7 @@ async function cliLogin(session: Session) {
     await page.click('#submit');
     await page.locator('#logout').waitFor({ timeout: 10_000 });
     const state = filterStorageState(await context.storageState({ indexedDB: true }), connection.origins);
-    const sent = await fetch(`${instance.url}${CONNECTION}/session`, {
-      method: 'PUT',
-      headers: { ...headers, 'content-type': 'application/json' },
-      body: JSON.stringify(state),
-    });
-    return { status: sent.status, body: await sent.json() };
+    return await send(session, 'PUT', `${CONNECTION}/session-file`, sealSessionFile(state, created.body.publicKey as string, 'supplier-portal'));
   } finally {
     await browser.close();
   }
@@ -192,7 +186,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))('milestone 7 scenario: w
     expect(seoul.format(record.next_due_at!)).toBe('07:00');
   });
 
-  it('step 2: Alice logs in with an upload code, as zelkova-browser login does', async () => {
+  it('step 2: Alice logs in with a session file, as zelkova-browser login does', async () => {
     const saved = await cliLogin(alice);
     expect(saved.status).toBe(200);
     expect(saved.body).toMatchObject({ name: 'supplier-portal', status: 'active', session: { updatedBy: aliceId } });

@@ -1,4 +1,4 @@
-import type { AccountId, BrowserConnection, Caller, IssuedSessionFileKey, IssuedUploadCode } from '../contracts/index.js';
+import type { AccountId, BrowserConnection, Caller, IssuedSessionFileKey } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 import type { BrowserSessions, StorageState } from '@zelkovajs/adapter-kit/contracts';
 
@@ -12,7 +12,7 @@ export type { BrowserConnection };
 export interface BrowserConnections {
   /** The connections that the caller owns; each connection for zelkova:adapters in a session. */
   list(caller: Caller): Promise<BrowserConnection[]>;
-  get(caller: Caller | UploadCode, name: string): Promise<BrowserConnection>;
+  get(caller: Caller, name: string): Promise<BrowserConnection>;
   /** zelkova:adapters in a session. Each change writes an admin entry. The owner must be an active person; otherwise invalid_input. */
   setOwner(caller: Caller, name: string, owner: AccountId | null): Promise<BrowserConnection>;
   setCheck(caller: Caller, name: string, check: { cron: string; timezone?: string } | null): Promise<BrowserConnection>;
@@ -27,10 +27,11 @@ export interface BrowserConnections {
   ): Promise<BrowserConnection>;
   /** The owner or zelkova:adapters, in a session. Deletes the session; the status becomes needs-login. */
   logOut(caller: Caller, name: string): Promise<void>;
-  /** The owner or zelkova:adapters, in a session. The code shows once. */
-  createUploadCode(caller: Caller, name: string): Promise<IssuedUploadCode>;
-  /** The CLI login: checks the state on the worker, then saves it. A failed check is `invalid_input`, and nothing changes. */
-  upload(caller: Caller | UploadCode, name: string, state: StorageState): Promise<BrowserConnection>;
+  /**
+   * The owner or zelkova:adapters, in a session. Checks the state on the worker, then saves
+   * it. A failed check is `invalid_input`, and nothing changes.
+   */
+  upload(caller: Caller, name: string, state: StorageState): Promise<BrowserConnection>;
   /**
    * The owner or zelkova:adapters, in a session. Creates a one-time X25519 key pair for a
    * session file (#887), and keeps the private key encrypted. The key lives `SESSION_FILE_TTL_MS`.
@@ -52,7 +53,6 @@ export interface BrowserConnections {
    */
   openLoginView(caller: Caller, name: string, viewport: { width: number; height: number }, signal?: AbortSignal, signedIn?: () => Promise<boolean>): Promise<LoginView>;
 }
-export type UploadCode = { uploadCode: string };
 
 export interface BrowserModule {
   connections: BrowserConnections;

@@ -1019,32 +1019,27 @@ also holds the last check and the check setting. The status is **Needs login**,
 **Active** or **Expired**. Click the name of a connection to open its page. The page of
 an expired connection also shows the time of the expiry.
 
-### Log in with the command line
+The page of a connection shows two ways to log in: **Log in here** and **Log in on
+your computer**. The owner and a person with `zelkova:adapters` can use both.
 
-The owner and a person with `zelkova:adapters` can log a connection in again:
+### Log in on your computer
 
-1. Open the page of the connection.
-2. Click **Log in with the command line**.
-3. Copy the command and the upload code from the dialog.
-4. Run the command on your computer, and type the code when the command asks.
+1. On the page of the connection, click **Log in on your computer**. Then click
+   **Copy the command**.
+2. Paste the command into a terminal on your computer, and press Enter. Chrome opens.
+   Log in to the site, then press Enter in the terminal.
+3. Drop the file that the command printed into the dialog. The dialog shows the result
+   of the session check.
 
-The dialog shows the code only once. The console does not keep it after the dialog
-closes. The code works for one upload in the next 10 minutes.
+The command is `npx -y @zelkovajs/adapter-browser@<version> login --ticket zks1_…`,
+with the version of the instance. The command encrypts the file to a one-time key of
+the instance. The file works for one upload to this connection in the next 30 minutes.
+After the upload or the expiry, the instance deletes the key, so a leftover file is
+useless.
 
-### Log in with a session file
-
-If the command cannot reach the instance, for example behind an identity proxy, use a
-session file:
-
-1. Open the page of the connection.
-2. Click **Log in with a session file**.
-3. Copy the command from the dialog, and run it on your computer. Log in to the site in
-   the browser that it opens.
-4. Choose the file that the command wrote in **Upload a session file**.
-5. Delete the file from your computer.
-
-The command encrypts the file to a one-time key of the instance. The file works for one upload to this
-connection in the next 30 minutes. The console reads the file only in memory.
+The console reads the file only in memory. The dialog and **Upload a session file** on
+the page take a dropped file or a chosen file. The command sends no request to the
+instance, so it also works behind an identity proxy.
 
 ### Log in in the console
 
@@ -1053,12 +1048,12 @@ on the browser worker, so you do not need a browser on your computer. The owner 
 person with `zelkova:adapters` can open it:
 
 1. Open the page of the connection.
-2. Click **Log in in the console**. The **Log in** link of the Inbox and of a run page
+2. Click **Log in here**. The **Log in** link of the Inbox and of a run page
    opens the same view.
 3. Click the screen, then log in to the site. Type the user name, the password and the
    one-time code, as on the site itself.
 
-Each click, each key and each paste goes to the site. Text from an input method, for
+Each click and each key goes to the site. Text from an input method, for
 example Korean, goes to the site when you complete each word. The view checks the
 login after each new page, and at most once every 5 seconds. When the check passes,
 Zelkova saves the session. Each run that waits for the login then continues. The
@@ -1077,6 +1072,17 @@ The URL bar shows the URL of the page on the screen, so you can check the site b
 you type a password. You cannot edit the URL bar. **Back** and **Forward** move the page
 in its own history. The view turns off each button when the page has no history in that
 direction. **Back** and **Forward** also open only the allowed origins.
+
+To paste text, for example from a password manager, click the field on the screen.
+Then press Ctrl+V or Cmd+V, or click **Paste**. The paste goes to the focused field of
+the site, also after a click on the URL bar or on a button of the view. If the browser
+does not let the console read the clipboard, **Paste** shows a message. Then use Ctrl+V or
+Cmd+V.
+
+To copy text from the site, select the text on the screen. Then press Ctrl+C or Cmd+C,
+or click **Copy**. The view copies the selected text of the page, or the selected part
+of a focused field. A password field gives no text, as in a normal browser. The view
+then says that the page gave no text. Zelkova writes no copied or pasted text to a log.
 
 When the page is longer or wider than the screen, the view shows a scrollbar. The
 scrollbar shows the position of the screen on the page. Drag the scrollbar, or use the
@@ -1125,7 +1131,8 @@ The Adapters page links each browser adapter to the page of its connection.
 
 The page reads `GET /v1/browser-connections` and `GET /v1/browser-connections/<name>`.
 It sends `PATCH /v1/browser-connections/<name>`,
-`POST /v1/browser-connections/<name>/upload-codes` and
+`POST /v1/browser-connections/<name>/session-file-keys`,
+`PUT /v1/browser-connections/<name>/session-file` and
 `DELETE /v1/browser-connections/<name>/session`. The login view opens
 `GET /v1/browser-connections/<name>/login-view`.
 

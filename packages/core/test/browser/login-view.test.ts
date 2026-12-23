@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller, LoginViewMessage } from '../../src/contracts/index.js';
 import { browserMigrations, createBrowser } from '../../src/browser/index.js';
-import { LOGIN_VIEW_CHECK_MS } from '../../src/browser/login-view.js';
+import { LOGIN_VIEW_CHECK_MS, LOGIN_VIEW_MAX_TEXT } from '../../src/browser/login-view.js';
 import type { BrowserSettingsInput, RunningBrowser } from '../../src/browser/index.js';
 import type { RunningServer } from '../../src/server/index.js';
 import type { SqlMigration } from '../../src/store/index.js';
@@ -232,6 +232,43 @@ describe('the login view WebSocket', () => {
     await client.closed;
   });
 
+  it('answers each copy with one read of the selection and one copied message, cut to the limit (#910)', async () => {
+    const client = await open(h.alice.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    const page = pages[0]!;
+    const send = (event: unknown) => client.ws.send(JSON.stringify(event));
+    const reads = () => page.calls.filter(([method, params]) => method === 'Runtime.evaluate' && params?.['returnByValue'] === true);
+    const copied = () => client.messages.filter((message) => message.type === 'copied');
+
+    // No read of the selection before a copy of the person.
+    expect(reads()).toHaveLength(0);
+    page.answers['Runtime.evaluate'] = { result: { type: 'string', value: 'ID A-7' } };
+    send({ type: 'copy' });
+    await expect.poll(copied).toEqual([{ type: 'copied', text: 'ID A-7' }]);
+    expect(reads()).toHaveLength(1);
+
+    // No selection gives an empty text.
+    page.answers['Runtime.evaluate'] = { result: { type: 'string', value: '' } };
+    send({ type: 'copy' });
+    await expect.poll(() => copied().length).toBe(2);
+    expect(copied()[1]).toEqual({ type: 'copied', text: '' });
+
+    // A long selection is cut to LOGIN_VIEW_MAX_TEXT.
+    page.answers['Runtime.evaluate'] = { result: { type: 'string', value: 'x'.repeat(LOGIN_VIEW_MAX_TEXT + 5) } };
+    send({ type: 'copy' });
+    await expect.poll(() => copied().length).toBe(3);
+    expect(copied()[2]).toEqual({ type: 'copied', text: 'x'.repeat(LOGIN_VIEW_MAX_TEXT) });
+
+    // A copied message from the console is not an input event. The scroll after it shows that the core read it.
+    send({ type: 'copied', text: 'from the console' });
+    send({ type: 'scroll', x: 0, y: 0 });
+    await expect.poll(() => page.calls.some(([, params]) => params?.['expression'] === 'window.scrollTo(0, 0)')).toBe(true);
+    expect(reads()).toHaveLength(3);
+    expect(copied()).toHaveLength(3);
+    client.ws.close();
+    await client.closed;
+  });
+
   it('sends the URL, the history and the scroll position of the page, and moves the page only in its own history (#885)', async () => {
     const client = await open(h.alice.cookie);
     await expect.poll(() => client.messages[0]?.type).toBe('ready');
@@ -245,9 +282,11 @@ describe('the login view WebSocket', () => {
       ],
     });
 
-    // The first page has no history, so the view sends nothing for Back.
+    const moves = () => page.calls.filter(([method]) => method === 'Page.navigateToHistoryEntry' || method === 'Runtime.evaluate');
+    // The first page has no history, so the view sends nothing for Back. The scroll after it shows that the core read it.
     send({ type: 'back' });
-    await expect.poll(() => page.calls.filter(([method]) => method === 'Page.getNavigationHistory').length).toBeGreaterThan(1);
+    send({ type: 'scroll', x: 0, y: 0 });
+    await expect.poll(() => moves().length).toBe(1);
     page.answers['Page.getNavigationHistory'] = history(1);
     page.navigate();
     await expect
@@ -261,13 +300,12 @@ describe('the login view WebSocket', () => {
     page.frame(Buffer.from('jpeg-2').toString('base64'));
     await expect.poll(() => client.frames.length).toBe(2);
 
-    const moves = () => page.calls.filter(([method]) => method === 'Page.navigateToHistoryEntry' || method === 'Runtime.evaluate');
     send({ type: 'back' });
-    await expect.poll(() => moves().length).toBe(1);
+    await expect.poll(() => moves().length).toBe(2);
     // The last entry has nothing after it, so Forward does nothing. The scroll after it shows that the core read it.
     send({ type: 'forward' });
     send({ type: 'scroll', x: 0, y: 1200 });
-    await expect.poll(() => moves().length).toBe(2);
+    await expect.poll(() => moves().length).toBe(3);
     page.answers['Page.getNavigationHistory'] = history(0);
     send({ type: 'forward' });
     // A URL, a negative position and a script are not input events.
@@ -275,14 +313,51 @@ describe('the login view WebSocket', () => {
     send({ type: 'scroll', x: -1, y: 0 });
     send({ type: 'scroll', x: 0, y: '0); alert(1' });
     send({ type: 'scroll', x: 5, y: 0 });
-    await expect.poll(() => moves().length).toBe(4);
+    await expect.poll(() => moves().length).toBe(5);
     expect(moves()).toEqual([
+      ['Runtime.evaluate', { expression: 'window.scrollTo(0, 0)' }],
       ['Page.navigateToHistoryEntry', { entryId: 11 }],
       ['Runtime.evaluate', { expression: 'window.scrollTo(0, 1200)' }],
       ['Page.navigateToHistoryEntry', { entryId: 12 }],
       ['Runtime.evaluate', { expression: 'window.scrollTo(5, 0)' }],
     ]);
     expect(client.messages.filter((message) => message.type === 'scroll')).toHaveLength(1);
+    client.ws.close();
+    await client.closed;
+  });
+
+  it('reads the history again when Chromium refuses it or still shows the old entry after a navigation (#906)', async () => {
+    const client = await open(h.alice.cookie);
+    await expect.poll(() => client.messages[0]?.type).toBe('ready');
+    const page = pages[0]!;
+    const history = (currentIndex: number) => ({
+      currentIndex,
+      entries: [
+        { id: 11, url: 'https://portal.example.test/login' },
+        { id: 12, url: 'https://portal.example.test/login/code' },
+      ],
+    });
+    const lastPage = () => client.messages.filter((message) => message.type === 'page').at(-1);
+    page.answers['Page.getNavigationHistory'] = history(0);
+    await expect.poll(lastPage).toEqual({ type: 'page', url: 'https://portal.example.test/login', back: false, forward: true });
+
+    // After the navigation event, the first read fails and the second read gives the old entry.
+    const send = page.send.bind(page);
+    let reads = 0;
+    page.send = async (method, params) => {
+      if (method !== 'Page.getNavigationHistory') return send(method, params);
+      reads += 1;
+      if (reads === 1) throw new Error('Not attached to an active page');
+      return reads === 2 ? history(0) : history(1);
+    };
+    page.navigate();
+    await expect.poll(lastPage).toEqual({ type: 'page', url: 'https://portal.example.test/login/code', back: true, forward: false });
+    expect(reads).toBe(3);
+
+    // A navigation that keeps the same history stops after 40 reads in about 2 seconds.
+    page.navigate();
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(reads).toBe(43);
     client.ws.close();
     await client.closed;
   });
@@ -529,7 +604,7 @@ describe('the login view WebSocket', () => {
     expect(await liveLeases()).toBe(0);
   });
 
-  it('no log entry, output line or reply holds a frame, a key or the session', async () => {
+  it('no log entry, output line or reply holds a frame, a key, a copied text or the session', async () => {
     await setOwner(h.bob.id);
     const client = await open(h.bob.cookie);
     await expect.poll(() => client.messages[0]?.type).toBe('ready');
@@ -537,10 +612,14 @@ describe('the login view WebSocket', () => {
     page.frame(Buffer.from(`frame-${MARKER}`).toString('base64'));
     client.ws.send(JSON.stringify({ type: 'text', text: `key-${MARKER}` }));
     await expect.poll(() => page.calls.some(([method]) => method === 'Input.insertText')).toBe(true);
+    // A copied text goes only to the person (#910).
+    page.answers['Runtime.evaluate'] = { result: { type: 'string', value: `copy-${MARKER}` } };
+    client.ws.send(JSON.stringify({ type: 'copy' }));
+    await expect.poll(() => client.messages.some((message) => message.type === 'copied')).toBe(true);
     page.state = sessionWith(MARKER);
     page.navigate();
     await client.closed;
-    expect(JSON.stringify(client.messages)).not.toContain(MARKER);
+    expect(JSON.stringify(client.messages.filter((message) => message.type !== 'copied'))).not.toContain(MARKER);
     await h.logger.flush();
     const logs = await h.access.scope(() => h.logger.query(session(h.alice.id), { limit: 200 }));
     expect(JSON.stringify(logs.items)).not.toContain(MARKER);

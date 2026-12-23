@@ -3,7 +3,7 @@ import type { BrowserStatus } from '@zelkovajs/adapter-kit/contracts';
 import type { AccountId, Timestamp } from './ids.js';
 
 // The types of browser connections that the console reads, so the core contracts hold
-// them. `BrowserConnectionList` and `IssuedUploadCode` are the bodies of
+// them. `BrowserConnectionList` and `IssuedSessionFileKey` are the bodies of
 // `/v1/browser-connections`.
 
 export type { BrowserStatus };
@@ -24,16 +24,14 @@ export interface BrowserConnectionList {
   items: BrowserConnection[];
 }
 
-/** The body of `POST /v1/browser-connections/{name}/upload-codes`. No later reply holds the code. */
-export interface IssuedUploadCode {
-  code: string;
-  expiresAt: Timestamp;
-}
-
 /** The one-time public key of a session file (#887): X25519, SPKI DER as base64url. */
 export interface IssuedSessionFileKey {
   publicKey: string;
   expiresAt: Timestamp;
+  /** The ticket of `zelkova-browser login --ticket` (#913): the connection, the instance URL, the key, the login URL, the origins and the expiry. */
+  ticket: string;
+  /** The command line of the login, with the `@zelkovajs/adapter-browser` version of the instance. */
+  command: string;
 }
 
 /** The prefix of the name of a re-login wait. `ctx.waitForInput` refuses a name with it. */
@@ -61,7 +59,9 @@ export type LoginViewInput =
   /** A move of the relayed page in its history (#885). The console gives no URL. */
   | { type: 'back' | 'forward' }
   /** A drag of a scrollbar: the new scroll position of the page, in CSS pixels (#885). */
-  | { type: 'scroll'; x: number; y: number };
+  | { type: 'scroll'; x: number; y: number }
+  /** A copy of the person: the core answers with `copied` (#910). */
+  | { type: 'copy' };
 
 /**
  * One text message of the login view WebSocket, from the core to the console. Each
@@ -75,4 +75,9 @@ export type LoginViewMessage =
   /** The URL of the relayed page, and its history in each direction (#885). */
   | { type: 'page'; url: string; back: boolean; forward: boolean }
   /** The scroll position and the size of the relayed page, in CSS pixels (#885). */
-  | { type: 'scroll'; x: number; y: number; width: number; height: number };
+  | { type: 'scroll'; x: number; y: number; width: number; height: number }
+  /**
+   * The answer to a `copy` event: the selected text of the page (#910). The text is empty
+   * if nothing is selected or if the focused field is a password field.
+   */
+  | { type: 'copied'; text: string };

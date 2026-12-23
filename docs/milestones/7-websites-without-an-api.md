@@ -140,32 +140,27 @@ Do these steps as the owner:
 
 ## 7. Alice logs in with the command line
 
-The CLI login opens a Chromium window on the computer of the command. Install that
-Chromium once, at the root of the repository:
-
-    pnpm --filter @zelkovajs/adapter-browser exec playwright-core install chromium
+The CLI login starts the installed Google Chrome or Chromium on the computer of the
+command. If the command does not find it, add `--executable-path` with the path of a
+browser program.
 
 Do these steps as Alice:
 
-1. Open the page of `supplier-portal`, and click **Log in with the command line**.
-2. Copy the upload code. The dialog shows it only once.
-3. Run the command at the root of the repository:
-
-       node packages/adapter-browser/dist/cli.js login supplier-portal --url http://localhost:8080
-
-4. Paste the code, and press Enter.
-5. In the Chromium window, log in with the user name, the password and the one-time
+1. Open the page of `supplier-portal`, and click **Log in on your computer**.
+2. Copy the command from the dialog. Run it at the root of the repository. Use
+   `node packages/adapter-browser/dist/cli.js` in place of
+   `npx -y @zelkovajs/adapter-browser@<version>`.
+3. In the Chrome window, log in with the user name, the password and the one-time
    code of step 2.
-6. Press Enter in the terminal.
+4. Press Enter in the terminal.
+5. Drop the file that the command printed into the dialog.
 
-- [ ] The terminal does not show the code.
-- [ ] The command prints `The status of supplier-portal is active.`, and the window
-      closes.
+- [ ] The command prints the path of the file, and the window closes.
+- [ ] The dialog shows that the session check passed.
 - [ ] The page of the connection shows the status **Active**.
-- [ ] Run the command again, and paste the same code. The command prints an error
-      and opens no window. The code works only once.
-- [ ] **Logs** shows the admin entry `browser.session-saved` with `via: 'cli'` and the
-      account of Alice. No entry holds the code or a cookie.
+- [ ] Upload the same file again. The page shows an error. The file works only once.
+- [ ] **Logs** shows the admin entry `browser.session-saved` with
+      `via: 'session-file'` and the account of Alice. No entry holds a cookie.
 
 ## 8. The nightly report downloads the supplier file
 

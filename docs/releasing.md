@@ -1,8 +1,8 @@
 # Releasing to npm
 
-This page states how a release of Zelkova goes to the public npm registry. The
-Releases section of `AGENTS.md` states the steps on GitHub: the release pull request,
-the merge commit, the tag and the GitHub release.
+This page states how a release of Zelkova goes to the public npm registry.
+`docs/agents/releases.md` states the steps on GitHub: the release pull request, the
+merge commit, the tag and the GitHub release.
 
 The workflow `.github/workflows/release.yml` runs when a `v*` tag arrives. It has three
 jobs:
@@ -303,8 +303,8 @@ release. A note about a version or about `staging` can become wrong at the relea
 ## The release notes
 
 The body of the release pull request and the GitHub release hold the release notes.
-The Releases section of `AGENTS.md` states the four groups: breaking changes, added,
-changed and fixed.
+`docs/agents/releases.md` states the four groups: breaking changes, added, changed
+and fixed.
 
 These rules apply to a breaking change to the four public interfaces: the `/v1` API,
 the identity contract of a console, `@zelkovajs/core/contracts` and
@@ -426,6 +426,73 @@ The other limits apply only to the `database` secret store:
 - A delete on an older instance keeps that value in the table `secrets`. The next
   `zelkova migrate` then adds the deleted secret back.
 - So do not put or delete a secret until each instance runs the new version.
+
+### The drop of `secret_refs.kind` (#886)
+
+The migration `202612220000_store_drop-secret-refs-kind` drops the column
+`secret_refs.kind`. No code of `0.13.0` reads or writes that column. So a rolling
+restart from `0.13.x` is safe.
+
+An instance before `0.13.0` reads and writes the column. After the migration, its
+secret list, its put and its delete fail. Put this limit in the notes of the release
+that holds #886:
+
+- Upgrade from `0.13.x` with a rolling restart.
+- Before an upgrade from an earlier version, stop each old instance. Then run
+  `zelkova migrate`, and start the new instances.
+
+### The removal of the upload code mode (#912)
+
+The session file mode (#887) replaces the upload code mode of `zelkova-browser login`.
+Before 1.0, a minor version holds this change. Put these items under "Breaking
+changes" in the notes of the release that holds #912:
+
+- `POST /v1/browser-connections/{name}/upload-codes` is gone, and it answers `404`.
+  A client creates a session file key with
+  `POST /v1/browser-connections/{name}/session-file-keys` in its place.
+- `GET /v1/browser-connections/{name}` and `PUT /v1/browser-connections/{name}/session`
+  take no `Zelkova-Upload-Code` header. A request with only that header gets `401`.
+  `PUT .../session` needs a session of the owner or of a person with
+  `zelkova:adapters`.
+- `IssuedUploadCode` of `@zelkovajs/core/contracts` is gone.
+- `zelkova-browser login` needs `--session-file`, `--public-key`, `--login-url` and
+  `--origin`. Without them, it prints the usage and exits with `2`. It asks for no
+  upload code. The flag `--identity-proxy` is gone.
+- The console has no upload code dialog and no button **Log in with the command
+  line**. The page of a connection shows **Log in here** and **Log in on your
+  computer**.
+
+The table `browser_upload_codes` stays. The session file keys use it for their
+single-use row. A later release can rename it.
+
+Put the limit of a rolling restart in the notes too:
+
+- The console of an older instance still shows the upload code dialog. A new instance
+  answers its request with `404`. Use **Log in with a session file** on an older
+  instance until each instance runs the new version.
+
+### The ticket of the session file login (#913)
+
+The command `zelkova-browser login` takes one ticket in place of the console values.
+Before 1.0, a minor version holds this change. Put these items under "Breaking
+changes" in the notes of the release that holds #913, next to the #912 part:
+
+- `zelkova-browser login` takes `--ticket <ticket>` and no connection name. The flags
+  `--url`, `--public-key`, `--login-url`, `--origin` and `--channel` are gone. A command
+  with one of them prints the usage and exits with `2`.
+- `--session-file` is optional, and its path must end in `.json`. The default path is
+  in the `Downloads` folder.
+- The command starts the installed Google Chrome or Chromium as a normal process, not
+  the Chromium of `playwright-core`. Without an installed browser, give
+  `--executable-path` or `--cdp-url`.
+- The reply of `POST /v1/browser-connections/{name}/session-file-keys` and
+  `IssuedSessionFileKey` of `@zelkovajs/core/contracts` add the fields `ticket` and
+  `command`.
+
+Put the limit of a rolling restart in the notes too:
+
+- The console of an older instance shows the old command line. The new command
+  refuses it. Copy the command from a new instance.
 
 ## A later release
 

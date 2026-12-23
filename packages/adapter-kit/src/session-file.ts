@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 
 import type { StorageState } from './browser.js';
@@ -41,6 +41,73 @@ export function sessionFilePublicKey(text: string): KeyObject {
   const key = createPublicKey({ key: Buffer.from(text, 'base64url'), format: 'der', type: 'spki' });
   if (key.asymmetricKeyType !== 'x25519') throw new Error('The key is not an X25519 public key.');
   return key;
+}
+
+/** The start of a session ticket (#913). */
+export const SESSION_TICKET_PREFIX = 'zks1_';
+
+/**
+ * The values of the command `zelkova-browser login --ticket` (#913). The console gives them
+ * in one ticket. No value is a secret: the public key only encrypts the session file.
+ */
+export interface SessionTicket {
+  connection: string;
+  /** The public URL of the instance. */
+  url: string;
+  /** The one-time public key of the instance, SPKI DER as base64url. */
+  publicKey: string;
+  loginUrl: string;
+  origins: string[];
+  /** The expiry of the key, as an ISO 8601 time. */
+  expiresAt: string;
+}
+
+/** The first 4 bytes of the SHA-256 of the body. A cut or changed copy of the ticket then fails. */
+function ticketChecksum(body: string): string {
+  return createHash('sha256').update(body).digest().subarray(0, 4).toString('base64url');
+}
+
+/** The text of a ticket: the prefix, the base64url JSON of the values, a dot and the checksum. Each character is safe in a shell. */
+export function encodeSessionTicket(ticket: SessionTicket): string {
+  const values = [ticket.connection, ticket.url, ticket.publicKey, ticket.loginUrl, ticket.origins, ticket.expiresAt];
+  const body = Buffer.from(JSON.stringify(values), 'utf8').toString('base64url');
+  return `${SESSION_TICKET_PREFIX}${body}.${ticketChecksum(body)}`;
+}
+
+/** The message for a public key that is not valid. It states the expected form. */
+export const SESSION_TICKET_KEY_ERROR = 'The public key in the ticket is not valid. The key must be 59 base64url characters of an X25519 SPKI key.';
+
+/**
+ * The values of a ticket. The message of each error is for the person, and it holds no
+ * part of the ticket.
+ * @throws {Error} for a text that is not a ticket, a cut or changed copy, a bad public key or an expired ticket.
+ */
+export function readSessionTicket(text: string, now: Date = new Date()): SessionTicket {
+  const again = 'Copy the command from the console again.';
+  if (!text.startsWith(SESSION_TICKET_PREFIX)) throw new Error(`The ticket must start with ${SESSION_TICKET_PREFIX}. ${again}`);
+  const parts = text.slice(SESSION_TICKET_PREFIX.length).split('.');
+  if (parts.length !== 2 || ticketChecksum(parts[0]!) !== parts[1]) throw new Error(`The ticket is not complete, or it changed. ${again}`);
+  let values: unknown;
+  try {
+    values = JSON.parse(Buffer.from(parts[0]!, 'base64url').toString('utf8'));
+  } catch {
+    values = null;
+  }
+  const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string');
+  const valid = Array.isArray(values) && values.length === 6 && strings([...values.slice(0, 4), values[5]]) && strings(values[4]) && !Number.isNaN(Date.parse(values[5] as string));
+  if (!valid) {
+    throw new Error(`The ticket does not hold the values of a session file. ${again}`);
+  }
+  const [connection, url, publicKey, loginUrl, origins, expiresAt] = values as [string, string, string, string, string[], string];
+  try {
+    sessionFilePublicKey(publicKey);
+  } catch {
+    throw new Error(SESSION_TICKET_KEY_ERROR);
+  }
+  if (Date.parse(expiresAt) <= now.getTime()) {
+    throw new Error(`The ticket expired at ${new Date(expiresAt).toISOString()}. For a new command, click "Log in on your computer" in the console again.`);
+  }
+  return { connection, url, publicKey, loginUrl, origins, expiresAt };
 }
 
 function rawOf(key: KeyObject): Buffer {

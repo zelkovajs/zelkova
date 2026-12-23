@@ -700,15 +700,15 @@ const SCHEMAS: Json = {
     },
   },
   BrowserConnectionList: list('BrowserConnection'),
-  UploadCode: {
-    type: 'object',
-    required: ['code', 'expiresAt'],
-    properties: { code: { type: 'string', description: 'The code. No later reply holds it.' }, expiresAt: timestamp },
-  },
   SessionFileKey: {
     type: 'object',
-    required: ['publicKey', 'expiresAt'],
-    properties: { publicKey: { type: 'string', description: 'The X25519 public key, SPKI DER as base64url.' }, expiresAt: timestamp },
+    required: ['publicKey', 'expiresAt', 'ticket', 'command'],
+    properties: {
+      publicKey: { type: 'string', description: 'The X25519 public key, SPKI DER as base64url.' },
+      expiresAt: timestamp,
+      ticket: { type: 'string', description: 'The ticket of `zelkova-browser login --ticket`. It holds no secret.' },
+      command: { type: 'string', description: 'The command line of the login, with the `@zelkovajs/adapter-browser` version of the instance.' },
+    },
   },
   OpenApiDocument: { type: 'object', description: 'An OpenAPI 3.1 document.' },
 };

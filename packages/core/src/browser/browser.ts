@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 
 import { sql } from 'kysely';
 import type { Selectable } from 'kysely';
@@ -15,7 +16,7 @@ import type { ReloginRuleSource, Relogins } from '../runtime/index.js';
 import { checkCron } from '../scheduler/index.js';
 import type { ManagedSchedules } from '../scheduler/index.js';
 import type { EncContext, StoreConnection, StoreContribution, SystemStore, Transaction } from '../store/index.js';
-import { createSessionFileKeys, filterStorageState, isBrowserAdapter, openSessionFile, SESSION_FILE_FORMAT } from '@zelkovajs/adapter-kit/contracts';
+import { createSessionFileKeys, encodeSessionTicket, filterStorageState, isBrowserAdapter, openSessionFile, SESSION_FILE_FORMAT } from '@zelkovajs/adapter-kit/contracts';
 import type {
   BrowserConnectionConfig,
   BrowserDriver,
@@ -39,8 +40,8 @@ import type { BrowserSettingsInput } from './settings.js';
 import type { BrowserConnection, BrowserConnections, BrowserModule } from './types.js';
 
 // The browser module. This file holds the
-// connection records, the sessions, the port of the browser adapters, the upload codes
-// and the check of an upload, the rule of the re-login wait, the re-login notice, the
+// connection records, the sessions, the port of the browser adapters, the session file
+// keys and the check of an upload, the rule of the re-login wait, the re-login notice, the
 // session check on a schedule and the login view (#417).
 
 export const BROWSER_MODULE = 'browser';
@@ -53,19 +54,18 @@ export const browserContribution: StoreContribution = {
 
 /** The pattern of a connection name. It has no `_`, because `connections:<name>` must match the permission pattern. */
 export const CONNECTION_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
-/** The prefix of an upload code. */
-export const UPLOAD_CODE_PREFIX = 'zbu_';
-/** The life of an upload code. No setting changes it. */
-export const UPLOAD_CODE_TTL_MS = 10 * 60_000;
 /**
  * The life of the key of a session file (#887). The person can move the file to a
- * different computer before the upload, so it is longer than an upload code.
+ * different computer before the upload. No setting changes it.
  */
 export const SESSION_FILE_TTL_MS = 30 * 60_000;
+
+/** The version of this package. The command of a session file runs `@zelkovajs/adapter-browser` of the same version (#913). */
+const ZELKOVA_VERSION = (createRequire(import.meta.url)('../../package.json') as { version: string }).version;
 /** How long a new login view waits for an old view of the same person to close. */
 const OWN_VIEW_WAIT_MS = 10_000;
 const OWN_VIEW_RETRY_MS = 250;
-/** How long an upload code row stays after its expiry. */
+/** How long a session file key row in `browser_upload_codes` stays after its expiry. */
 const UPLOAD_CODE_PURGE_MS = 24 * 60 * 60_000;
 
 /** One browser connection that the application module declares. */
@@ -299,10 +299,6 @@ function badFile(): never {
   );
 }
 
-function badCode(): never {
-  throw new ZelkovaError('unauthenticated', 'The upload code is not valid. Create a new code.', { reason: 'upload_code' });
-}
-
 function sessionRequired(): never {
   throw new ZelkovaError('permission_denied', 'This action needs a caller that signed in with a session.', { reason: 'session_required' });
 }
@@ -412,48 +408,6 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
   const requireOwnerOrAdmin = async (caller: Caller, row: ConnectionRow, attempt: string): Promise<void> => {
     if (row.owner_id !== null && row.owner_id === caller.accountId) return;
     await access.scope(() => access.require(caller, [ADAPTERS_PERMISSION], { attempt }));
-  };
-
-  /**
-   * Checks an upload code for the connection. With `consume`, it marks the code used first,
-   * so a second use fails also after an error.
-   * @returns the account that created the code.
-   * @throws {ZelkovaError} `unauthenticated` for a code that is unknown, used, expired, of a
-   *   different connection, or of a creator that lost the right.
-   */
-  const checkCode = async (code: string, name: string, consume: boolean): Promise<AccountId> => {
-    if (typeof code !== 'string' || !code.startsWith(UPLOAD_CODE_PREFIX)) badCode();
-    const hash = createHash('sha256').update(code, 'utf8').digest();
-    const now = clock.now();
-    const row = consume
-      ? await store.db
-          .updateTable('browser_upload_codes')
-          .set({ used_at: now })
-          .where('code_hash', '=', hash)
-          .where('used_at', 'is', null)
-          .returning(['connection', 'created_by', 'expires_at', 'used_at'])
-          .executeTakeFirst()
-      : await store.db
-          .selectFrom('browser_upload_codes')
-          .select(['connection', 'created_by', 'expires_at', 'used_at'])
-          .where('code_hash', '=', hash)
-          .where('used_at', 'is', null)
-          .executeTakeFirst();
-    if (row === undefined || row.connection !== name || row.expires_at.getTime() <= now.getTime()) badCode();
-    const creator = row.created_by as AccountId;
-    const account = await store.db.selectFrom('accounts').select(['kind', 'status']).where('id', '=', creator).executeTakeFirst();
-    if (account?.status !== 'active') badCode();
-    const connection = await rowOf(name);
-    if (connection.owner_id === creator) return creator;
-    // The right of an administrator comes from the system role, which a session caller holds.
-    if (await holdsAdapters({ accountId: creator, accountKind: account.kind, via: { kind: 'session' } })) return creator;
-    return badCode();
-  };
-
-  /** Makes a used upload code valid again, after an upload that got no lease or no worker. */
-  const restoreCode = async (code: string): Promise<void> => {
-    const hash = createHash('sha256').update(code, 'utf8').digest();
-    await store.db.updateTable('browser_upload_codes').set({ used_at: null }).where('code_hash', '=', hash).execute();
   };
 
   /**
@@ -667,13 +621,9 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       return (await query.execute()).map(viewOf);
     },
 
-    async get(who, name) {
-      if ('uploadCode' in who) {
-        await checkCode(who.uploadCode, name, false);
-        return viewOf(await rowOf(name));
-      }
+    async get(caller, name) {
       const row = await rowOf(name);
-      await requireOwnerOrAdmin(who, row, `browser-connection:${name}`);
+      await requireOwnerOrAdmin(caller, row, `browser-connection:${name}`);
       return viewOf(row);
     },
 
@@ -708,55 +658,19 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
       });
     },
 
-    async createUploadCode(caller, name) {
+    async upload(caller, name, state) {
       if (caller.via.kind !== 'session') sessionRequired();
       await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
-      const code = `${UPLOAD_CODE_PREFIX}${randomBytes(32).toString('base64url')}`;
-      const now = clock.now();
-      const expiresAt = new Date(now.getTime() + UPLOAD_CODE_TTL_MS);
-      await store.transaction(async (tx) => {
-        await tx
-          .insertInto('browser_upload_codes')
-          .values({
-            code_hash: createHash('sha256').update(code, 'utf8').digest(),
-            connection: name,
-            created_by: caller.accountId,
-            expires_at: expiresAt,
-            used_at: null,
-            purge_after: new Date(expiresAt.getTime() + UPLOAD_CODE_PURGE_MS),
-          })
-          .execute();
-        await audit(tx, caller.accountId, 'upload-code.create', name, { expiresAt: expiresAt.toISOString() });
-      });
-      return { code, expiresAt: expiresAt.toISOString() };
-    },
-
-    async upload(who, name, state) {
-      let actor: AccountId;
-      let code: string | null = null;
-      if ('uploadCode' in who) {
-        code = who.uploadCode;
-        // The code is used before anything else, so a second request cannot use it.
-        actor = await checkCode(code, name, true);
-      } else {
-        if (who.via.kind !== 'session') sessionRequired();
-        await requireOwnerOrAdmin(who, await rowOf(name), `browser-connection:${name}`);
-        actor = who.accountId;
-      }
-      const checked = await checkUpload(name, parseState(state), actor).catch(async (error: unknown) => {
-        // With no lease or no worker, the code stays valid, so the command can send again.
-        if (code !== null && error instanceof ZelkovaError && error.code === 'source_unavailable') await restoreCode(code);
-        throw error;
-      });
-      return viewOf(await saveFromPerson(name, checked, actor, 'cli'));
+      const checked = await checkUpload(name, parseState(state), caller.accountId);
+      return viewOf(await saveFromPerson(name, checked, caller.accountId, 'cli'));
     },
 
     async createSessionFileKey(caller, name) {
       if (caller.via.kind !== 'session') sessionRequired();
-      await requireOwnerOrAdmin(caller, await rowOf(name), `browser-connection:${name}`);
+      const row = await rowOf(name);
+      await requireOwnerOrAdmin(caller, row, `browser-connection:${name}`);
       const { publicKey, privateKey } = createSessionFileKeys();
-      // The code of a session file is its public key. Nobody sends it as an upload code:
-      // `checkCode` hashes only a text with the prefix zbu_.
+      // The row of a session file key in `browser_upload_codes` holds the hash of its public key.
       const hash = createHash('sha256').update(Buffer.from(publicKey, 'base64url')).digest();
       const expiresAt = new Date(clock.now().getTime() + SESSION_FILE_TTL_MS);
       await store.transaction(async (tx) => {
@@ -777,7 +691,9 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
           .execute();
         await audit(tx, caller.accountId, 'session-file-key.create', name, { expiresAt: expiresAt.toISOString() });
       });
-      return { publicKey, expiresAt: expiresAt.toISOString() };
+      const ticket = encodeSessionTicket({ connection: name, url: publicUrl, publicKey, loginUrl: row.login_url, origins: [...row.origins], expiresAt: expiresAt.toISOString() });
+      const command = `npx -y @zelkovajs/adapter-browser@${ZELKOVA_VERSION} login --ticket ${ticket}`;
+      return { publicKey, expiresAt: expiresAt.toISOString(), ticket, command };
     },
 
     async uploadSessionFile(caller, name, file) {
