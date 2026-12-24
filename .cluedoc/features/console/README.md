@@ -190,7 +190,7 @@ The console imports the account and role types from the core contracts with `imp
 
 The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Chat services. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. Each of the two pages reads its other lists only after the schedules, so the member sees one message.
 
-The button "New schedule" opens `/admin/schedules/new`, which holds the create form. After a save or Cancel, the console opens the Schedules page. The Schedules page shows the form only during a change of a schedule.
+The button "New schedule" opens `/admin/schedules/new`, which holds the create form. After a save or Cancel, the console opens the Schedules page. A save that ends after the person left the form does not change the page. The Schedules page shows the form only during a change of a schedule.
 
 ```
  Create a schedule                (/admin/schedules/new)

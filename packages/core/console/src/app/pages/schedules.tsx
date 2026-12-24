@@ -153,10 +153,7 @@ function ScheduleForm({
       if (base === undefined) return api.request<Schedule>(schedulesPath(), { method: 'POST', body });
       return api.request<Schedule>(schedulesPath(base.id), { method: 'PATCH', body: changesOf(base, body) });
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY });
-      onDone();
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY }),
   });
 
   // A 409 of a PATCH asks for a new read: the form takes the values of the schedule again.
@@ -173,7 +170,8 @@ function ScheduleForm({
 
   const submit = (value: unknown): void => {
     if (save.isPending) return;
-    save.mutate(inputOf(draft, value));
+    // This callback runs only while the form shows, so a late save does not move a person who left.
+    save.mutate(inputOf(draft, value), { onSuccess: onDone });
   };
 
   const submitJson = (event: FormEvent<HTMLFormElement>): void => {
@@ -195,7 +193,7 @@ function ScheduleForm({
       <Button type="submit" disabled={pending}>
         {pending ? t('schedules.savePending') : base === undefined ? t('schedules.create') : t('schedules.save')}
       </Button>
-      <Button type="button" variant="outline" onClick={onDone}>
+      <Button type="button" variant="outline" onClick={onDone} disabled={pending}>
         {t('schedules.cancel')}
       </Button>
     </div>

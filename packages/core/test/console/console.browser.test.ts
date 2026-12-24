@@ -2530,6 +2530,7 @@ describe('console in the browser', () => {
     // The save opened the Schedules page.
     expect(new URL(page.url()).pathname).toBe('/admin/schedules');
     expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    expect(await page.getByRole('link', { name: 'New schedule' }).count()).toBe(1);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -2596,6 +2597,37 @@ describe('console in the browser', () => {
     }
     const { rows } = await instance.pg.query('select id from schedules where name = $1', ['left-report']);
     expect(rows).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: the end of a save does not move a person who left the new schedule page', async () => {
+    const id = await serviceAccount('slow-job', 'Slow job', ['reporter']);
+    const { page, problems } = await signedIn(instance.alice);
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route((url) => url.pathname === '/v1/admin/schedules', async (route) => {
+      if (route.request().method() === 'POST') await held;
+      await route.continue();
+    });
+    await page.goto('/admin/schedules/new');
+    await page.getByLabel('Name', { exact: true }).fill('slow-report');
+    await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
+    await page.getByLabel(/^month/).fill('2026-10');
+    await page.getByLabel('Cron expression').fill('0 5 * * *');
+    await page.getByLabel('Run as').selectOption(id);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    // Cancel cannot stop a save that the server already has.
+    await expect.poll(() => page.getByRole('button', { name: 'Cancel', exact: true }).isDisabled()).toBe(true);
+    await navLinks(page).getByText('Runs', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    const saved = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/admin/schedules');
+    release();
+    expect((await saved).status()).toBe(201);
+    // A wrong navigation follows the response at once.
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).pathname).toBe('/runs');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
