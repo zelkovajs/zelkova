@@ -30,8 +30,8 @@ export class LongReport {
 
 @Workflow({ name: 'payroll', description: 'Runs the payroll.', input: z.object({}), version: 1, permissions: ['finance:run'] })
 export class Payroll {
-  async run(): Promise<unknown> {
-    return null;
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    return ctx.section('Pay', async () => null);
   }
 }
 

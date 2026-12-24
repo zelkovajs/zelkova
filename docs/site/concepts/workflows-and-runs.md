@@ -79,7 +79,8 @@ each finished step in it returns its saved result. So do the work of a section i
 - Call `ctx.section` directly in `run()`, not in a function inside it. Give the name as a
   fixed text. If a section does not follow this rule, the instance does not start, and the
   error names the workflow and the section.
-- Do not put a section in a `finally` block. The instance then does not start.
+- If `run()` has sections, do not put a section, a `return` or a `throw` in a `finally`
+  block. The instance then does not start.
 - A name is one line of 1 to 100 characters. The server stores it as plain text, and an
   approver sees it. Do not put data into a name.
 - A section can run again with the same name, for example in a loop.

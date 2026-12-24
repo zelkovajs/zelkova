@@ -59,6 +59,8 @@ class Reader {
 
   /** The variables that hold the context: the parameter of `run()`, and each variable that gets it. */
   private readonly contexts = new Set<string>();
+  /** Each `ctx.section` in the code that the reader did not follow yet. */
+  private readonly unread = new Set<AnyNode>();
 
   constructor(
     private readonly source: string,
@@ -72,7 +74,7 @@ class Reader {
     else if (pattern?.type === 'ObjectPattern') {
       for (const property of pattern.properties) {
         if (property.type === 'RestElement') this.bindContext(property.argument);
-        else if (property.key.type === 'Identifier' && property.key.name === 'section') this.problems.push('`section` comes from a destructured context. Call `ctx.section` directly in run().');
+        else if (this.keyName(property.key, property.computed) === 'section') this.problems.push('`section` comes from a destructured context. Call `ctx.section` directly in run().');
       }
     }
   }
@@ -80,9 +82,17 @@ class Reader {
   /** True if the code uses `ctx.section`. It also finds each variable that gets the context. */
   usesSections(node: AnyNode): boolean {
     if (node.type === 'VariableDeclarator' && node.init && this.isCtx(node.init)) this.bindContext(node.id);
-    if (node.type === 'MemberExpression' && this.isCtx(node.object) && this.memberName(node) === 'section') return true;
-    // Each child is necessary, because a later one can give the context to a variable.
-    return childrenOf(node).map((child) => this.usesSections(child)).includes(true) || this.problems.length > 0;
+    if (node.type === 'AssignmentExpression' && this.isCtx(node.right)) this.bindContext(node.left);
+    if (node.type === 'MemberExpression' && this.isCtx(node.object) && this.memberName(node) === 'section') this.unread.add(node);
+    for (const child of childrenOf(node)) this.usesSections(child);
+    return this.unread.size > 0 || this.problems.length > 0;
+  }
+
+  /** Follows the body of `run()` to its end. Then no section can be left. */
+  read(body: AnyNode): Places {
+    const end = this.join(this.walk(body, new Map([[0, null]])), this.returns);
+    if (this.problems.length === 0) for (const node of this.unread) this.problems.push(`${this.quote(node)} is at a place that the diagram cannot show. Put it in a statement of its own.`);
+    return end;
   }
 
   private either(a: Condition, b: Condition): Condition {
@@ -131,9 +141,12 @@ class Reader {
   }
 
   private memberName(node: AnyNode): string | undefined {
-    if (node.type !== 'MemberExpression') return undefined;
-    if (!node.computed) return node.property.type === 'Identifier' ? node.property.name : undefined;
-    return node.property.type === 'Literal' && typeof node.property.value === 'string' ? node.property.value : undefined;
+    return node.type === 'MemberExpression' ? this.keyName(node.property, node.computed) : undefined;
+  }
+
+  private keyName(key: AnyNode, computed: boolean): string | undefined {
+    if (key.type === 'Identifier') return computed ? undefined : key.name;
+    return key.type === 'Literal' && typeof key.value === 'string' ? key.value : undefined;
   }
 
   /** The code between two positions, without its comments. */
@@ -161,6 +174,13 @@ class Reader {
     return (text + this.slice(at, node.end)).replace(/\s+/g, ' ').trim();
   }
 
+  /** The code of a value before or after an operator. */
+  private operand(node: AnyNode): string {
+    const loose = ['LogicalExpression', 'ConditionalExpression', 'AssignmentExpression', 'SequenceExpression', 'ArrowFunctionExpression'].includes(node.type);
+    const compares = node.type === 'BinaryExpression' && !['+', '-', '*', '/', '%', '**'].includes(node.operator);
+    return loose || compares ? `(${this.text(node)})` : this.text(node);
+  }
+
   private yes(node: Expression): string | null {
     if (node.type === 'Literal') return node.value ? null : 'false';
     if (node.type === 'LogicalExpression' && node.operator === '&&') return [this.yes(node.left), this.yes(node.right)].filter((part) => part !== null).join(' && ') || null;
@@ -170,7 +190,7 @@ class Reader {
 
   private no(node: Expression): string {
     if (node.type === 'UnaryExpression' && node.operator === '!') return this.yes(node.argument) ?? 'true';
-    if (node.type === 'BinaryExpression' && node.operator in OPPOSITE) return `${this.text(node.left)} ${OPPOSITE[node.operator]!} ${this.text(node.right)}`;
+    if (node.type === 'BinaryExpression' && node.operator in OPPOSITE) return `${this.operand(node.left)} ${OPPOSITE[node.operator]!} ${this.operand(node.right)}`;
     const simple = ['Identifier', 'MemberExpression', 'CallExpression', 'Literal'].includes(node.type);
     return simple ? `!${this.text(node)}` : `!(${this.text(node)})`;
   }
@@ -183,6 +203,7 @@ class Reader {
   }
 
   private section(call: CallExpression, places: Places): Places {
+    this.unread.delete(call.callee);
     this.changes += 1;
     const name = this.nameOf(call);
     if (name === undefined || !SECTION_NAME.test(name)) {
@@ -217,7 +238,7 @@ class Reader {
   /** Follows a condition, and gives the places where it is true and where it is false. */
   private test(node: Expression, places: Places): [yes: Places, no: Places] {
     // `a && (await ctx.section(...))` does not start the section if `a` is false.
-    if (node.type === 'LogicalExpression' && node.operator !== '??' && this.holdsSection(node.right)) {
+    if (node.type === 'LogicalExpression' && node.operator !== '??' && (this.holdsSection(node.right) || (node.left.type === 'LogicalExpression' && this.holdsSection(node.left)))) {
       const [yes, no] = this.test(node.left, places);
       const [then, otherwise] = this.test(node.right, node.operator === '&&' ? yes : no);
       return node.operator === '&&' ? [then, this.join(no, otherwise)] : [this.join(yes, then), otherwise];
@@ -234,12 +255,13 @@ class Reader {
 
   /** Follows `left && right`, or `left &&= right`, if a section is in the right part. */
   private shortCircuit(left: AnyNode, right: AnyNode, operator: string, places: Places): Places {
-    const from = this.walk(left, places);
-    if (!this.holdsSection(right)) return this.walk(right, from);
-    const value = this.text(left);
-    const [yes, no] = [this.yes(left as Expression), this.no(left as Expression)];
-    const [go, stay] = operator === '&&' ? [yes, no] : operator === '||' ? [no, yes] : [`${value} == null`, `${value} != null`];
-    return this.join(this.walk(right, when(from, go)), when(from, stay));
+    if (!this.holdsSection(right)) return this.walk(right, this.walk(left, places));
+    if (operator === '??') {
+      const from = this.walk(left, places);
+      return this.join(this.walk(right, when(from, `${this.operand(left)} == null`)), when(from, `${this.operand(left)} != null`));
+    }
+    const [yes, no] = this.test(left as Expression, places);
+    return operator === '&&' ? this.join(this.walk(right, yes), no) : this.join(this.walk(right, no), yes);
   }
 
   /** True if a statement holds no section and no exit to a place outside it. Its own `break` does not change the path. */
@@ -253,23 +275,25 @@ class Reader {
     const before = this.changes;
     const { test, each, body, update, bodyFirst } = options;
     const target: Target = { label, loop: true, plain: true, breaks: NOWHERE, continues: NOWHERE, exits: 0 };
-    const enter = (from: Places): Places => (test ? when(from, this.yes(test)) : when(from, each ?? null));
     // `for (;;)` and `while (true)` end only with a `break` or a `return`.
     const endless = each === undefined && (!test || (test.type === 'Literal' && Boolean(test.value)));
-    const leave = (from: Places): Places => (endless ? NOWHERE : test ? when(from, this.no(test)) : from);
+    /** The places that go into the body, and the places that leave the loop. */
+    const decide = (from: Places): [enter: Places, leave: Places] => {
+      const [yes, no] = test ? this.test(test, from) : [when(from, each ?? null), from];
+      return [yes, endless ? NOWHERE : no];
+    };
     const pass = (from: Places): Places => {
       this.targets.push(target);
       const end = this.walk(body, from);
       this.targets.pop();
-      const next = update ? this.walk(update, this.join(end, target.continues)) : this.join(end, target.continues);
-      return test ? this.walk(test, next) : next;
+      return update ? this.walk(update, this.join(end, target.continues)) : this.join(end, target.continues);
     };
-    const first = test && !bodyFirst ? this.walk(test, places) : places;
-    const once = pass(bodyFirst ? first : enter(first));
+    const [first, skip] = bodyFirst ? [places, NOWHERE] : decide(places);
+    const [once, leaveOnce] = decide(pass(first));
     if (this.unchanged(before, target)) return places;
     // The second pass draws the arrows back. A pass that reached no section does not change the place.
-    const again = pass(enter(new Map([...once].filter(([place]) => !places.has(place) || this.arrows.has(`${place}-${place}`)))));
-    return this.join(bodyFirst ? NOWHERE : leave(first), leave(once), leave(again), target.breaks);
+    const [, leaveAgain] = decide(pass(new Map([...once].filter(([place]) => !places.has(place) || this.arrows.has(`${place}-${place}`)))));
+    return this.join(skip, leaveOnce, leaveAgain, target.breaks);
   }
 
   private exit(node: AnyNode & { type: 'BreakStatement' | 'ContinueStatement' }, places: Places): Places {
@@ -348,13 +372,13 @@ class Reader {
       }
       case 'SwitchStatement': {
         const from = this.walk(node.discriminant, places);
-        const value = this.text(node.discriminant);
+        const value = this.operand(node.discriminant);
         const before = this.changes;
         const target: Target = { label, loop: false, plain: true, breaks: NOWHERE, continues: NOWHERE, exits: 0 };
         this.targets.push(target);
         let after = NOWHERE;
         for (const { test, consequent } of node.cases) {
-          after = this.join(after, when(from, test ? `${value} === ${this.text(test)}` : 'default'));
+          after = this.join(after, when(from, test ? `${value} === ${this.operand(test)}` : 'default'));
           for (const statement of consequent) after = this.walk(statement, after);
         }
         this.targets.pop();
@@ -424,7 +448,7 @@ export function workflowDiagram(run: unknown): { diagram?: WorkflowDiagram; prob
   const reader = new Reader(parsed.code, parsed.comments);
   reader.bindContext(parsed.run.params[1]);
   if (!reader.usesSections(parsed.run.body)) return { problems: [...reader.problems] };
-  const end = reader.join(reader.walk(parsed.run.body, new Map([[0, null]])), reader.returns);
+  const end = reader.read(parsed.run.body);
   const { sections, arrows, problems } = reader;
   if (sections.length === 0 || problems.length > 0) return { problems: [...new Set(problems)] };
   const all = [...arrows.values(), ...[...end].map(([from, condition]) => ({ from, to: sections.length + 1, condition }))];

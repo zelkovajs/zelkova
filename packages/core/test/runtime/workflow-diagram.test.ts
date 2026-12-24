@@ -157,6 +157,45 @@ describe('workflowDiagram', () => {
     expect(arrows(async ({ b }, ctx) => { let v: number | undefined = b; v &&= await ctx.section('A', one); return v; })).toEqual(assigned('v', '!v'));
   });
 
+  it('keeps the two results of a condition apart, if a section is in the condition of a loop', () => {
+    expect(
+      arrows(async ({ b }, ctx) => {
+        while (b < 3 && !(await ctx.section('Review', one))) await ctx.section('Fix', one);
+      }),
+    ).toEqual([
+      'start -> Review if b < 3',
+      "Review -> Fix if !(await 'Review')",
+      'Fix -> Review if b < 3',
+      'start -> end if b >= 3',
+      "Review -> end if await 'Review'",
+      'Fix -> end if b >= 3',
+    ]);
+    expect(
+      arrows(async ({ a }, ctx) => {
+        do await ctx.section('A', one);
+        while (a && (await ctx.section('B', one)));
+      }),
+    ).toEqual(['start -> A', 'A -> B if a', "B -> A if await 'B'", 'A -> end if !a', "B -> end if !(await 'B')"]);
+    expect(arrows(async ({ a }, ctx) => a && (await ctx.section('A', one)) && ctx.section('B', one))).toEqual([
+      'start -> A if a',
+      "A -> B if await 'A'",
+      'B -> end',
+      'start -> end if !a',
+      "A -> end if !(await 'A')",
+    ]);
+  });
+
+  it('keeps the parentheses that a condition needs', () => {
+    const run = new Function('input', 'ctx', `
+      if ((input.x ?? 0) > 3) return ctx.section('A', f);
+      if ((input.a || input.b) === 'x') return ctx.section('B', f);
+      (input.a ? 1 : null) ?? ctx.section('C', f);
+      switch (input.a ?? 'x') { case 'y': ctx.section('D', f); }
+    `);
+    const text = JSON.stringify(workflowDiagram(run).diagram);
+    for (const part of ['(input.x ?? 0) <= 3', "(input.a || input.b) !== 'x'", '(input.a ? 1 : null) == null', "(input.a ?? 'x') === 'y'"]) expect(text).toContain(part);
+  });
+
   it('follows labels, for...in, throw and an error before the first section of a try block', () => {
     expect(
       arrows(async ({ items }, ctx) => {
@@ -212,6 +251,7 @@ describe('workflowDiagram', () => {
 
   it('finds the sections of a variable that gets the context, and of a parameter with a default', () => {
     expect(arrows(async (_input, ctx) => { const c = ctx; await c.section('A', one); })).toEqual(['start -> A', 'A -> end']);
+    expect(arrows(new Function('input', 'ctx', "let c; c = ctx; return c.section('A', f);") as Run)).toEqual(['start -> A', 'A -> end']);
     expect(arrows(async (_input, ctx = {} as WorkflowContext) => ctx.section('A', one))).toEqual(['start -> A', 'A -> end']);
     expect(arrows(async (_input, { step, ...rest }) => rest.section('A', () => step('a', one)))).toEqual(['start -> A', 'A -> end']);
   });
@@ -244,6 +284,14 @@ describe('workflowDiagram', () => {
     ).toEqual({ problems: [] });
   });
 
+  it('gives a problem for a source that it cannot read', () => {
+    class Report {
+      // @ts-expect-error -- JavaScript accepts it in a field, but the parser reads the function alone.
+      run = async (_input: unknown, ctx: WorkflowContext) => ctx.section('Load', async () => new.target);
+    }
+    expect(workflowDiagram(new Report().run).problems).toEqual([expect.stringContaining('cannot read the source')]);
+  });
+
   it('gives no diagram and no problem for code with no section', () => {
     expect(workflowDiagram(async (_input: unknown, ctx: WorkflowContext) => ctx.step('section', one))).toEqual({ problems: [] });
     expect(workflowDiagram(undefined)).toEqual({ problems: [] });
@@ -270,6 +318,10 @@ describe('workflowDiagram', () => {
     ['a section that is not a direct call', async (_, ctx) => { const section = ctx.section; return section('Load', one); }, 'is not a direct call'],
     ['a destructured context', async (_, { section }) => section('Load', one), 'destructured'],
     ['a context that a variable destructures', async (_, ctx) => { const { section } = ctx; return section('Load', one); }, 'destructured'],
+    ['a context that a quoted key destructures', async (_, ctx) => { const { 'section': s } = ctx; return s('Load', one); }, 'destructured'],
+    ['a section in a case', async ({ b }, ctx) => { switch (b) { case await ctx.section('Load', one): return 1; } return 2; }, 'cannot show'],
+    // eslint-disable-next-line no-unsafe-finally -- the reader must refuse this code
+    ['an exit in finally', async ({ a }, ctx) => { await ctx.section('Load', one); try { await one(); } finally { if (a) throw new Error('No.'); } }, 'finally'],
     ['a section in finally', async (_, ctx) => { try { return 1; } finally { await ctx.section('Clean', one); } }, 'finally'],
   ])('names the problem of %s', (_, run, problem) => {
     const { diagram, problems } = workflowDiagram(run);
