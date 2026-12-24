@@ -63,11 +63,7 @@ its value. The console draws the sections of each run as
 [a diagram](./console.md#the-diagram-of-a-run). You write only the names, and the
 diagram shows what the run did:
 
-```ts
-const draft = await ctx.section('Draft report', () =>
-  this.llm.generate('draft-report', { model, instructions, input }),
-);
-```
+<<< ../../../examples/monthly-sales-report/src/workflows/monthly-sales-report.workflow.ts#draft-section
 
 A section can hold steps, waits and model calls. It does not change their names, and it
 does not save the value of the function. After a restart, the function runs again, and

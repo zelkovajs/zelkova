@@ -125,6 +125,7 @@ export class MonthlySalesReport {
       : null;
     // #endregion supplier-step
 
+    // #region draft-section
     // The LLM provider saves each model turn and each tool call as a step, so this call
     // is not inside ctx.step. A call of send_invoice_reminder waits for the approval of
     // the starter, because the call has no `approval` field.
@@ -136,6 +137,7 @@ export class MonthlySalesReport {
         tools: input.sendReminders ? DRAFT_TOOLS : SUMMARY_TOOLS,
       }),
     );
+    // #endregion draft-section
     const body = supplier === null ? draft.text : `${draft.text}\n\n${supplierSection(month, supplier.rows)}`;
 
     // A report approver answers. The analyst who started the run cannot approve it.

@@ -168,6 +168,21 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     expect(run.sections.map(({ name }) => name)).toEqual(['Load sales', 'Draft report', 'Approve']);
   });
 
+  it('shows each section one time after a restart', async () => {
+    const { t } = await testing();
+
+    const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' });
+    await run.restart();
+    expect(run.sections.map(({ name, status }) => [name, status])).toEqual([
+      ['Load sales', 'completed'],
+      ['Draft report', 'completed'],
+      ['Approve', 'waiting'],
+    ]);
+
+    await run.answer({ approve: true }, { as: BOB });
+    expect(run.sections.map(({ name }) => name)).toEqual(['Load sales', 'Draft report', 'Approve', 'Save report']);
+  });
+
   it('refuses a caller without crm:read, and the model gets no call', async () => {
     const { t } = await testing();
 

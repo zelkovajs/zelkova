@@ -390,12 +390,12 @@ The run service gives these reads.
 
 The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. If a lost [data key](../../terms/data-key/README.md) encrypted the result or the error message, the view does not hold that value. The field `lost` names it, so one old run does not fail the run list (#683). A lost question of an open wait shows as an empty question, and `lost` names `wait.question`. The person can still answer the wait (#710). When a run ends, its record gets a purge time 30 days later by default.
 
-**Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. A lost result does not fail the list: the step then has no result and has `lost: ['result']` (#710). It leaves out the steps of the wrapper, such as `$start`, `$finish` and the `$wait:` steps, and the engine's own sleeps and receives.
+**Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. A lost result does not fail the list: the step then has no result and has `lost: ['result']` (#710). It leaves out the steps of the wrapper, such as `$start`, `$finish`, the `$section:` marks and the `$wait:` steps. It also leaves out the engine's own sleeps and receives.
 
 | Status | When |
 | --- | --- |
 | completed | the last attempt saved a result |
-| retrying | the last attempt failed with an error that the step retries, the run is not finished, and no later step, wait or end follows |
+| retrying | the last attempt failed with an error that the step retries, the run is not finished, and no later step, section, wait or end follows |
 | failed | each other failed last attempt. The item holds the error code |
 
 The engine does not save the number of attempts that a step allows. So the status rule above uses the later steps to find the end of the retries. Only the starter and an administrator in a session see the steps. A caller who may answer the wait sees the run, but gets "not_found" for its steps.
