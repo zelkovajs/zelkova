@@ -15,10 +15,14 @@ A workflow reaches data only through declared tools, behind access management. A
 workflow reaches a model only through the LLM provider. Each outside system, such as a
 database or a model vendor, connects through an adapter.
 
+> [!WARNING]
+> Zelkova is a beta version. Before 1.0, a new minor version can introduce breaking
+> changes. Read the [release notes](https://github.com/zelkovajs/zelkova/releases)
+> before you update.
+
 ## Status
 
-Zelkova is in the 0.x version line, before version 1.0. The API can change in each
-minor version until 1.0.
+Zelkova is in the 0.x version line, before version 1.0.
 
 Zelkova does these things now:
 
