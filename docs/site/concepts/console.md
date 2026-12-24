@@ -17,7 +17,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Home | `/home` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer, and the browser connections that you must log in to again |
 | Workflows | `/workflows` | Each workflow with its description and its version |
-| A workflow | `/workflows/<name>` | A form from the input schema of the workflow |
+| A workflow | `/workflows/<name>` | A form from the input schema of the workflow, and the diagram of your latest run of it |
 | Runs | `/runs` | The runs of the person, page by page. With the permission `zelkova:runs-all`, the field **Show** also gives **All runs** and each account. Those lists show the account and the trigger of each run, for example `schedule` |
 | Connections | `/connections`, `/connections/<name>` | The browser connections that you own. A person with `zelkova:adapters` sees each connection. The section [Connections](#connections) states the page |
 | Login view | `/connections/<name>/login` | The screen of the site of a browser connection, for a login in the console. The section [Log in in the console](#log-in-in-the-console) states the page |
@@ -959,6 +959,16 @@ The diagram shows only the path that the run took. A run with no section shows n
 diagram. The page reads the sections again when the status of the run changes. Before the
 end of the run, it also reads them every 15 seconds. The page reads
 `GET /v1/runs/<id>/sections`.
+
+### The diagram on the page of a workflow
+
+The page of a workflow shows the diagram of your latest run of that workflow, below the
+form. The page also shows the start time, the status and the version of that run, with a
+link to the run. If the run used an older version of the workflow, the page says so.
+
+The names of the sections come only from a run. If you have no run of the workflow, or
+the latest run has no section yet, the page shows no diagram. An administrator also sees
+only their own latest run here. The page reads `GET /v1/runs?workflow=<name>&limit=1`.
 
 ## The steps of a run
 

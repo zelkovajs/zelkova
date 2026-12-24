@@ -70,7 +70,7 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
 | `/inbox` | the runs that wait for an answer from the person, and the `expired` [browser connections](../../terms/browser-connection/README.md) that the person must log in to | `GET /v1/runs?waiting=mine`, `GET /v1/browser-connections`, `GET /v1/admin/accounts?status=suspended` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
-| `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
+| `/workflows/<name>` | a form from the input schema, and the diagram of the latest run of the person | `POST /v1/workflows/<name>/runs`, `GET /v1/runs?workflow=<name>&limit=1`, `GET /v1/runs/<id>/sections` |
 | `/runs` | the runs of the person, page by page. For `zelkova:runs-all`, the field "Show" also gives "All runs" and each account, with the columns Account and Trigger (#708) | `GET /v1/runs`, `GET /v1/runs?all=true`, `GET /v1/runs?account=<id>`, `GET /v1/admin/accounts` |
 | `/runs/<id>` | status, times, cancel reason, restricted models, the diagram of the sections, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `GET /v1/runs/<id>/sections`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/connections` | Connections: the browser connections that the person owns, or each one for `zelkova:adapters` | `GET /v1/browser-connections` |
@@ -705,6 +705,7 @@ sequenceDiagram
 - A box names the last 5 waits, and it counts the earlier ones. Approvals of one tool with one status count as one line.
 - A person who may only answer the wait gets no waits from the server, so the boxes show only names and status.
 - A run with no section shows no diagram.
+- The page of a workflow shows the same diagram for the latest run of the person, below the form. It names the version of that run, and it states when the workflow has a different version now.
 
 ### Steps and cancel on the run page
 

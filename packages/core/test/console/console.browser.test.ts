@@ -1053,6 +1053,69 @@ describe('console in the browser', () => {
     expect(approver.problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('workflow page: the diagram comes from the latest run of the person, with its link and its version, and the form stays usable without it', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const diagram = page.getByRole('region', { name: 'Diagram of your latest run' });
+    /** Opens the page of a workflow, and waits until it has read the run and its sections. */
+    const open = (workflow: string) => page.goto(`/workflows/${workflow}`, { waitUntil: 'networkidle' });
+    const read = async (path: string) => ((await (await page.request.get(`${instance.url}${path}`)).json()) as { items: { id: string }[] }).items;
+    const sections = (id: string, name: string) =>
+      instance.executor.engineSteps.set(id, [
+        { name: '$section:1:start', output: { name } },
+        { name: '$section:1:end', output: { ok: true } },
+      ]);
+
+    // Bob has no run of this workflow.
+    expect(await read('/v1/runs?workflow=weekly-digest')).toEqual([]);
+    await open('weekly-digest');
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    expect(await diagram.count()).toBe(0);
+
+    sections(await startFromForm(page), 'Older run');
+    const id = await startFromForm(page);
+    sections(id, 'Load sales');
+    // A newer run of a different account does not replace the run of Bob.
+    sections((await aliceWaitingRun()).id, 'Run of Alice');
+    await open('monthly-sales-report');
+    await diagram.locator('[data-section="Load sales"]').waitFor();
+    expect(await diagram.locator('[data-section]').count()).toBe(1);
+    expect(await diagram.locator('[data-run-status]').getAttribute('data-run-status')).toBe('queued');
+    expect(await diagram.getByText('Version 1', { exact: true }).count()).toBe(1);
+    expect(await diagram.locator('[data-old-version]').count()).toBe(0);
+
+    // The page of a different workflow does not show this run, and its form starts a run.
+    await open('weekly-digest');
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    expect(await diagram.count()).toBe(0);
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.waitForURL(/\/runs\/run_/);
+
+    await instance.pg.query('update runs set workflow_version = 7 where id = $1', [id]);
+    await open('monthly-sales-report');
+    await diagram.getByText('This run used version 7. The current version is 1, so a new run can be different.').waitFor();
+    await diagram.getByRole('link').click();
+    await page.waitForURL(`**/runs/${id}`);
+
+    // The latest run has no section.
+    const last = await startFromForm(page);
+    expect(await read(`/v1/runs/${last}/sections`)).toEqual([]);
+    await open('monthly-sales-report');
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    expect(await diagram.count()).toBe(0);
+    expect(problems).toEqual([]);
+
+    // An error of the run list or of the diagram leaves the form, and the form starts a run.
+    await page.route('**/v1/runs?workflow=*', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+    await open('monthly-sales-report');
+    await page.getByRole('alert').waitFor();
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    await page.unroute('**/v1/runs?workflow=*');
+    await page.route('**/sections', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+    await open('monthly-sales-report');
+    await diagram.getByRole('alert').waitFor();
+    expect(await startFromForm(page)).not.toBe(last);
+  }, BROWSER_TIMEOUT_MS);
+
   it('cancel: a person who may only answer the wait sees no steps and no Cancel button', async () => {
     const { id } = await aliceWaitingRun();
     const { page, problems } = await signedIn(instance.bob);

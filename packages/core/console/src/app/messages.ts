@@ -252,6 +252,9 @@ export const en = {
   'workflow.start': 'Start',
   'workflow.starting': 'Starting…',
   'workflow.back': 'All workflows',
+  'workflow.latestRun': 'Diagram of your latest run',
+  'workflow.latestRun.link': 'Run of {time}',
+  'workflow.latestRun.oldVersion': 'This run used version {version}. The current version is {current}, so a new run can be different.',
 
   'runs.title': 'Runs',
   'runs.none': 'You have no runs.',
