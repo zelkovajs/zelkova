@@ -56,6 +56,36 @@ end and the saved result. The status is `completed`, `failed` or `retrying`. Onl
 starter of the run and an administrator in a session can read the steps. Each other
 caller gets `not_found`, also a person who may answer a wait of the run.
 
+## Sections
+
+A section gives a name to a part of the run. `ctx.section` runs a function and returns
+its value. The console draws the sections of each run as
+[a diagram](./console.md#the-diagram-of-a-run). You write only the names, and the
+diagram shows what the run did:
+
+<<< ../../../examples/monthly-sales-report/src/workflows/monthly-sales-report.workflow.ts#draft-section
+
+A section can hold steps, waits and model calls. It does not change their names, and it
+does not save the value of the function. After a restart, the function runs again, and
+each finished step in it returns its saved result. So do the work of a section in steps.
+
+- A name is one line of 1 to 100 characters. The server stores it as plain text, and an
+  approver sees it. Do not put data into a name.
+- A section can run again with the same name, for example in a loop.
+- Two sections cannot be open at the same time. So a section cannot hold a section, and
+  two sections cannot run in parallel. A section also cannot run inside a step. Each of
+  these mistakes fails with `internal`.
+- The diagram does not show work outside a section. It also does not show a path that the
+  run did not take.
+
+`GET /v1/runs/<id>/sections` returns the sections of a run in order. Each item holds the
+name and the status: `running`, `waiting`, `completed`, `failed` or `cancelled`. For the
+starter and an administrator in a session, it also holds the waits of the section. The
+approval of a tool call names its tool. A person who may answer the open wait gets only
+the names and the status. For each other caller, the run does not exist.
+
+In a test, `run.sections` of the testing module gives the same list.
+
 ## Waits
 
 A run can ask a person a question and wait for the answer. `ctx.waitForInput` opens a
@@ -169,16 +199,18 @@ need a new version:
 
 - a step that you add, remove, rename or move;
 - a wait that you add, remove, rename or move;
+- a section that you add, remove or move;
 - a change to the answer schema of a wait.
 
 A change inside the body of a step does not need a new version. A finished step does
 not run again, so the saved result stays valid.
 
-The example workflow above has `version: 6`. Version 1 had no wait and no step
+The example workflow above has `version: 7`. Version 1 had no wait and no step
 `save-report`, so version 2 added them. Version 3 offers two tools to the model in
 `draft-report`, so its steps changed again. Version 4 adds the step `month` for a run
 without a month. Version 5 drafts with a different model. Version 6 adds the step
-`supplier-report`. If you add a step before `load-sales`, change it to `version: 7`.
+`supplier-report`. Version 7 adds the sections. If you add a step before `load-sales`,
+change it to `version: 8`.
 
 When you deploy the new code, `zelkova migrate` reads the workflows of the
 application. Then it cancels each unfinished run of a workflow version that the new
@@ -202,9 +234,9 @@ cancelled run, start the workflow again after the deploy.
 ## Who sees a run
 
 Only the account that started a run can see it. An administrator who signed in with a
-session can also see each run. A caller who may answer the open wait of a run can see
-the run and its question, but not its result or its error message. For each other
-caller, the run does not exist.
+session can also see each run. A caller who may answer the open wait sees the run and
+its question, but not its result or its error message. This caller also sees the name and
+the status of each section. For each other caller, the run does not exist.
 
 The instance encrypts the input, the result and each saved step result. It keeps a
 finished run for 30 days by default, and then it deletes the run. [Data security](./data-security.md)

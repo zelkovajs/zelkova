@@ -78,6 +78,33 @@ export interface StepList {
 }
 
 /**
+ * The status of a section. An open section has the status of its run, so it fails or is
+ * cancelled with the run.
+ */
+export type SectionStatus = 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+
+/** A wait in a section, without its question and its answer. */
+export interface SectionWait {
+  name: string;
+  status: 'open' | 'answered' | 'timed_out' | 'cancelled';
+  /** Only on the approval of a tool call: the tool. */
+  tool?: string;
+}
+
+/** One execution of `ctx.section` in a run. A section in a loop gives one item for each time. */
+export interface SectionView {
+  name: string;
+  status: SectionStatus;
+  /** The waits of the section, in order. Absent for a caller who may only answer the open wait of the run. */
+  waits?: SectionWait[];
+}
+
+/** The sections of a run, in order: the body of `GET /v1/runs/{id}/sections`. */
+export interface SectionList {
+  items: SectionView[];
+}
+
+/**
  * A workflow with its input schema as a JSON Schema. `GET /v1/workflows` gives only the
  * workflows that the caller may start. `GET /v1/admin/schedules/workflows` gives each workflow.
  */

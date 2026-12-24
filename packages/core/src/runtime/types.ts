@@ -1,9 +1,9 @@
-import type { AccountId, Caller, InstanceView, InternalRequest, RunId, RunStats, RunStatus, RunView, StartableWorkflow, StepStatus, StepView, WaitId } from '../contracts/index.js';
+import type { AccountId, Caller, InstanceView, InternalRequest, RunId, RunStats, RunStatus, RunView, SectionView, StartableWorkflow, StepStatus, StepView, WaitId } from '../contracts/index.js';
 import type { AnswerRule } from '../access/index.js';
 import type { Database, StoreContribution, Transaction } from '../store/index.js';
 
 // The core contracts own the response types of the `/v1` API. The runtime exports them again.
-export type { InstanceView, RunStats, RunStatus, RunView, StartableWorkflow, StepStatus, StepView };
+export type { InstanceView, RunStats, RunStatus, RunView, SectionView, StartableWorkflow, StepStatus, StepView };
 
 // The types in this file are the public interface of the runtime.
 
@@ -44,6 +44,12 @@ export interface Runs {
    * @throws {ZelkovaError} `not_found` for each other caller, also for a caller who may answer the wait.
    */
   steps(caller: Caller, id: RunId): Promise<StepView[]>;
+  /**
+   * Each section of the run, in order. Each caller who sees the run in `get` sees the
+   * names and the status. Only the starter and an administrator in a session see the waits.
+   * @throws {ZelkovaError} `not_found` if the caller may not see the run.
+   */
+  sections(caller: Caller, id: RunId): Promise<SectionView[]>;
   /**
    * Without `known`, resolves when the run is waiting or finished, or after `ms`; for MCP
    * quick runs. With `known`, the status that the client knows, resolves when the status

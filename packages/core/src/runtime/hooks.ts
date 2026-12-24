@@ -28,14 +28,14 @@ export interface Restriction {
  * What the tools module, with the tool loop of a model, needs from the runtime.
  * Only that module may use it. The executor (issue #15) implements it.
  * `markUnsafe` takes the tool name, for the `tool` column of `run_unsafe_calls`.
- * `approval` takes the name of the wait, and returns the account that answered it.
+ * `approval` takes the name of the wait and of the tool, and returns the account that answered it.
  * `current` returns the workflow name, which the tool loop gives to the LLM provider
  * for the usage records.
  */
 export interface RunHooks {
   current(): { runId: RunId; accountId: AccountId; caller: Caller; workflow: string; step: string | null; signal: AbortSignal };
   markUnsafe(tool: string): Promise<void>;                                 // records the call in run_unsafe_calls and commits, before the tool runs
-  approval(name: string, question: string, answerable: AnswerRule): Promise<ApprovalAnswer>; // opens the wait `name` with humanOnly
+  approval(name: string, question: string, answerable: AnswerRule, tool: string): Promise<ApprovalAnswer>; // opens the wait `name` with humanOnly, and saves the tool name in run_waits.tool
   restrictModels(context: string, models: readonly string[]): Promise<void>; // narrows runs.restricted_models; adds the context to runs.restricted_contexts
   restriction(): Promise<Restriction | null>;                   // read fresh from the run; null before a restricted read; the tool loop gives it to the LLM provider
   subStep<T>(name: string, fn: () => Promise<T>): Promise<T>;   // a step named under a model call; for the turns and tool calls of the tool loop

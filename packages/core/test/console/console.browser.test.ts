@@ -1011,6 +1011,48 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('diagram: the starter sees the sections with their waits, an approver sees only names and status, and a run with no section shows none', async () => {
+    const { id, waitId } = await aliceWaitingRun();
+    const starter = await signedIn(instance.alice);
+    const read = starter.page.waitForResponse((response) => response.url().endsWith(`/v1/runs/${id}/sections`));
+    await starter.page.goto(`/runs/${encodeURIComponent(id)}`);
+    await read;
+    await starter.page.getByRole('region', { name: 'Steps' }).waitFor();
+    const diagram = (page: Page) => page.getByRole('region', { name: 'Diagram' });
+    expect(await diagram(starter.page).count()).toBe(0);
+
+    const { rows } = await instance.pg.query<{ name: string }>('select name from run_waits where id = $1', [waitId]);
+    const loop = [1, 2, 3, 4].flatMap((n) => [
+      { name: `$section:${n}:start`, output: { name: n % 2 === 1 ? 'Draft <b>report</b>' : 'Approve' } },
+      ...(n === 4 ? [{ name: `$wait:${rows[0]!.name}#open`, output: waitId }] : [{ name: `$section:${n}:end`, output: { ok: true } }]),
+    ]);
+    instance.executor.engineSteps.set(id, loop);
+    await starter.page.reload();
+    const approve = diagram(starter.page).locator('[data-section="Approve"]');
+    await approve.waitFor();
+    expect(await approve.getAttribute('data-section-status')).toBe('waiting');
+    expect(await approve.locator('[data-section-wait]').allTextContents()).toEqual([`${rows[0]!.name}: open`]);
+    const draft = diagram(starter.page).locator('[data-section="Draft <b>report</b>"]');
+    expect(await draft.textContent()).toBe('Draft <b>report</b>Completed, 2 times');
+    const edges = await diagram(starter.page).locator('[data-section-edge]').all();
+    expect(await Promise.all(edges.map(async (edge) => `${await edge.getAttribute('data-section-edge')} ${await edge.getAttribute('data-count')}`))).toEqual(['0-1 1', '1-2 2', '2-1 1']);
+
+    const approver = await signedIn(instance.bob);
+    await approver.page.goto(`/runs/${encodeURIComponent(id)}`);
+    const seen = diagram(approver.page).locator('[data-section="Approve"]');
+    await seen.waitFor();
+    expect(await seen.getAttribute('data-section-status')).toBe('waiting');
+    expect(await diagram(approver.page).locator('[data-section-wait]').count()).toBe(0);
+
+    // The cancel changes the diagram without a reload.
+    await starter.page.getByRole('button', { name: 'Cancel run' }).click();
+    await starter.page.getByRole('dialog').getByRole('button', { name: `Cancel run ${id}` }).click();
+    await diagram(starter.page).locator('[data-section="Approve"][data-section-status="cancelled"]').waitFor({ timeout: 5_000 });
+    expect(await diagram(starter.page).locator('[data-section-end]').textContent()).toBe('Cancelled');
+    expect(starter.problems).toEqual([]);
+    expect(approver.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('cancel: a person who may only answer the wait sees no steps and no Cancel button', async () => {
     const { id } = await aliceWaitingRun();
     const { page, problems } = await signedIn(instance.bob);

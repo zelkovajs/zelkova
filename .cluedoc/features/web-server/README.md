@@ -112,6 +112,7 @@ sequenceDiagram
 | GET /v1/runs/{id} | read one run with its open wait and `mayAnswer`, with an optional wait of up to 30 seconds. Without `status`, the wait ends when the run starts to wait or finishes. With `status`, the wait ends when the status of the run differs from it |
 | GET /v1/runs/{id}/logs | the logger's query for one run, newest first, with `cursor` and `limit` |
 | GET /v1/runs/{id}/steps | the [steps](../../terms/step/README.md) of one run from the run service, as `{ items }`. Only the starter and an administrator in a session get them |
+| GET /v1/runs/{id}/sections | the [sections](../../terms/section/README.md) of one run, as `{ items }`. A caller who may only answer the open wait gets no waits in them |
 | POST /v1/runs/{id}/answer | the run service's `runs.answer`, with the body `{ waitId, value }`. It answers with the run view |
 | POST /v1/runs/{id}/cancel | the run service's `runs.cancel`, with the body `{ reason? }`. It answers with the run view |
 | GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the Apps page of the console |

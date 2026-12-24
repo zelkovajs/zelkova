@@ -49,6 +49,13 @@ export interface WorkflowContext {
   /** `${runId}:${stepName}`. Readable only inside a step; elsewhere it throws. */
   readonly idempotencyKey: string;
   step<T>(name: string, fn: () => Promise<T>, options?: StepOptions): Promise<T>;
+  /**
+   * Runs `fn` as a named part of the run, and returns its value. The console draws the
+   * sections of a run as a diagram. A section holds steps, waits and model calls. It
+   * saves no value of its own, so a replay runs `fn` again. A name can come again, for
+   * example in a loop. Two sections cannot be open at the same time.
+   */
+  section<T>(name: string, fn: () => Promise<T>): Promise<T>;
   waitForInput<S extends z.ZodTypeAny>(options: WaitOptions<S>): Promise<z.infer<S>>;
   readonly tools: ToolCaller;
 }

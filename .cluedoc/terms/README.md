@@ -13,6 +13,7 @@ terms/
 ├── workflow                 the code of a job
 ├── run                      one execution of a workflow
 ├── step                     a durable part of a run
+├── section                  a named part of a run, for the diagram
 ├── wait                     a question that stops a run
 ├── tool                     a checked call to data
 ├── data context             domain operations over adapters
@@ -50,6 +51,7 @@ The papers use one word for one meaning. A feature paper links the first use of 
 - [Workflow](workflow/README.md)
 - [Run](run/README.md)
 - [Step](step/README.md)
+- [Section](section/README.md)
 - [Wait](wait/README.md)
 - [Tool](tool/README.md)
 - [Data context](data-context/README.md)
@@ -75,6 +77,7 @@ The papers use one word for one meaning. A feature paper links the first use of 
 - [Workflow](workflow/README.md) — a named class that does one job as a sequence of steps.
 - [Run](run/README.md) — one execution of a workflow, with its own ID, status and result.
 - [Step](step/README.md) — a named, durable part of a run with a saved result.
+- [Section](section/README.md) — a named part of a run that the console draws as one box.
 - [Wait](wait/README.md) — a point where a run stops and asks a question.
 
 ### The road to data

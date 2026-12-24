@@ -115,6 +115,11 @@ export function runStepsPath(id: string): string {
   return `${runPath(id)}/steps`;
 }
 
+/** The path of `GET /v1/runs/<id>/sections`. */
+export function runSectionsPath(id: string): string {
+  return `${runPath(id)}/sections`;
+}
+
 /** The path of `POST /v1/runs/<id>/cancel`. */
 export function runCancelPath(id: string): string {
   return `${runPath(id)}/cancel`;
