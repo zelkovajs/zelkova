@@ -473,7 +473,7 @@ A row of **All schedules** shows these values:
 | Value | What it is |
 | --- | --- |
 | Name | The unique name of the schedule |
-| Workflow | The workflow that the schedule starts |
+| Workflow | The workflow that the schedule starts. The name links to the workflow page if you may start the workflow |
 | Timetable | The cron expression and its time zone, or the time of a one-off schedule |
 | Runs as | The account in `runAs` |
 | Next due time | The next due time in the time zone of the schedule, or **None** |
@@ -539,8 +539,9 @@ the due time, the outcome, the link of the run and the error code. The outcome h
 of four values: **Started**, **Skipped: missed**, **Skipped: overlap** or **Failed**.
 
 The page reads `GET /v1/admin/schedules`, `GET /v1/admin/schedules/<id>/firings`,
-`GET /v1/workflows` and `GET /v1/admin/accounts`. It sends `POST`, `PATCH` and
-`DELETE` to `/v1/admin/schedules`, and `POST /v1/admin/schedules/<id>/fire`.
+`GET /v1/admin/schedules/workflows`, `GET /v1/workflows` and
+`GET /v1/admin/accounts`. It sends `POST`, `PATCH` and `DELETE` to
+`/v1/admin/schedules`, and `POST /v1/admin/schedules/<id>/fire`.
 
 ## Chat services
 

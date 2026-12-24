@@ -2582,6 +2582,52 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('schedules: the workflow name links to the workflow page, and a workflow that the owner may not start has no link', async () => {
+    await scheduleId('linked-report', await serviceAccount('link-job', 'Link job', ['reporter']));
+    const payroll = await aliceRequest('POST', '/v1/admin/schedules', {
+      name: 'unlinked-payroll',
+      workflow: 'payroll',
+      input: {},
+      when: { cron: '0 4 1 * *' },
+      runAs: await serviceAccount('unlinked-job', 'Unlinked job', ['payroll']),
+    });
+    expect(payroll.status).toBe(201);
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    const link = page.locator('tr', { hasText: 'linked-report' }).getByRole('link', { name: 'monthly-sales-report', exact: true });
+    await link.waitFor();
+    // The other link shows, so the page has the workflows of Alice. That list does not hold payroll.
+    const row = page.locator('tr', { hasText: 'unlinked-payroll' });
+    await row.getByRole('cell', { name: 'payroll', exact: true }).waitFor();
+    expect(await row.getByRole('link').count()).toBe(0);
+
+    await link.click();
+    await page.getByRole('heading', { name: 'monthly-sales-report', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/workflows/monthly-sales-report');
+    await page.goBack();
+    await page.getByRole('heading', { name: 'Schedules', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/schedules');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: the list shows the workflow names without links when GET /v1/workflows fails', async () => {
+    await scheduleId('no-workflows-report', await serviceAccount('no-workflows-job', 'No workflows job', ['reporter']));
+    const { page, problems } = await signedIn(instance.alice);
+    let reads = 0;
+    await page.route('**/v1/workflows', (route) => {
+      reads += 1;
+      return route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'The server failed.' } } });
+    });
+    await page.goto('/admin/schedules');
+    // The console tries a failed read again once. After the second answer, the read has failed.
+    await expect.poll(() => reads, PAGE_WAIT).toBe(2);
+    await page.waitForLoadState('networkidle');
+    const row = page.locator('tr', { hasText: 'no-workflows-report' });
+    await row.getByRole('cell', { name: 'monthly-sales-report', exact: true }).waitFor();
+    expect(await row.getByRole('link').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('schedules: Cancel and the Back button of the browser leave the new schedule page, and no schedule exists', async () => {
     const { page, problems } = await signedIn(instance.alice);
     // An empty list also shows the link to the new page.
