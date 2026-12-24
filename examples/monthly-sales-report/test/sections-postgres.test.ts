@@ -12,22 +12,21 @@ import { FileSystemAdapter, Zelkova, ZelkovaModule, loadConfig, migrateApplicati
 import type { StartedApplication } from '@zelkovajs/core';
 import { createIdGenerator, systemClock } from '@zelkovajs/core/contracts';
 import type { ScriptedTurn } from '@zelkovajs/core/testing';
-import type { AccountId, Caller, LogEntry, RunId, RunView } from '@zelkovajs/core/contracts';
+import type { AccountId, Caller, RunId, RunView } from '@zelkovajs/core/contracts';
 
 import { SERVER_URL } from '../../../packages/core/test/support/postgres.js';
 import { LOCAL_HOSTS } from '../../../packages/core/src/server/settings.js';
 import { appModuleOptions } from '../src/app.module.js';
+import { MonthlySalesReport } from '../src/workflows/monthly-sales-report.workflow.js';
 import { crmAdapter } from './support/crm-adapter.js';
 import { ScriptedModel } from './support/scripted-model.js';
-import { MonthlySalesReportSections } from './support/sections/monthly-sales-report.sections.js';
-import { runDiagram, sectionRuns } from './support/sections/sections.js';
 
-// The prototype of the named sections (#924) on the real DBOS and a real PostgreSQL
+// The sections of monthly-sales-report (#926) on the real DBOS and a real PostgreSQL
 // server. The test runs only when ZELKOVA_TEST_POSTGRES_URL names a server on this
 // computer. It creates its own database, and it drops that database at the end.
 //
 //   ZELKOVA_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres \
-//     pnpm vitest run examples/monthly-sales-report/test/workflow-sections-postgres.test.ts
+//     pnpm vitest run examples/monthly-sales-report/test/sections-postgres.test.ts
 
 const CONFIG = { server: { publicUrl: 'http://localhost:8080', port: 0 }, runtime: { shutdownGrace: '1s' } };
 const database = `zelkova_test_${randomBytes(6).toString('hex')}`;
@@ -52,7 +51,7 @@ async function restart(turns: ScriptedTurn[]) {
   await DBOS.shutdown({ deregister: true });
   const options = appModuleOptions(FileSystemAdapter.configure({ mount: dir }));
   const model = ScriptedModel.configure({ turns, onRequest: () => {} });
-  @ZelkovaModule({ ...options, workflows: [MonthlySalesReportSections], adapters: { ...options.adapters, 'crm-db': crmAdapter(crmDb) }, models: { default: model, private: model } })
+  @ZelkovaModule({ ...options, workflows: [MonthlySalesReport], adapters: { ...options.adapters, 'crm-db': crmAdapter(crmDb) }, models: { default: model, private: model } })
   class SectionsModule {}
   app = await Zelkova.create(SectionsModule, { cwd: dir, env, config: CONFIG, consoleRoot: null, host: '127.0.0.1', handleSignals: false, allowNewModels: true, out: () => {} });
   await app.start();
@@ -73,12 +72,7 @@ async function until({ access, runtime }: Modules, id: RunId, done: (run: RunVie
 const answer = ({ access, runtime }: Modules, by: Caller, run: RunView) =>
   access.scope(() => runtime.runs.answer(by, run.id, { waitId: run.wait!.id, value: { approve: true } }));
 
-/** The log of the run, the oldest entry first. */
-async function logOf({ access, logger }: Modules, runId: RunId): Promise<LogEntry[]> {
-  await logger.flush();
-  const { items } = await access.scope(() => logger.query(alice, { runId, limit: 200 }));
-  return items.toReversed();
-}
+const sectionsOf = ({ access, runtime }: Modules, id: RunId) => access.scope(() => runtime.runs.sections(alice, id));
 
 describe.skipIf(SERVER_URL === undefined)('named sections on DBOS', () => {
   beforeAll(async () => {
@@ -117,7 +111,7 @@ describe.skipIf(SERVER_URL === undefined)('named sections on DBOS', () => {
       { toolCalls: [{ name: 'send_invoice_reminder', input: { customerId: 1, invoice: 'INV-2026-0912', message: 'Please pay.' } }] },
     ]);
     const { run } = await modules.access.scope(() =>
-      modules.runtime.router.submit({ requestId: ids('req'), receivedAt: new Date().toISOString(), trigger: 'api', caller: alice, workflow: 'monthly-sales-report-sections', input: { month: '2026-11', region: 'kr' } }),
+      modules.runtime.router.submit({ requestId: ids('req'), receivedAt: new Date().toISOString(), trigger: 'api', caller: alice, workflow: 'monthly-sales-report', input: { month: '2026-11', region: 'kr' } }),
     );
 
     let view = await until(modules, run.id, (now) => now.wait !== undefined);
@@ -126,7 +120,7 @@ describe.skipIf(SERVER_URL === undefined)('named sections on DBOS', () => {
     await answer(modules, alice, view);
 
     view = await until(modules, run.id, (now) => now.wait?.name === 'approve');
-    expect(sectionRuns(await logOf(modules, run.id), view.status).map(({ name, status }) => `${name}: ${status}`)).toEqual([
+    expect((await sectionsOf(modules, run.id)).map(({ name, status }) => `${name}: ${status}`)).toEqual([
       'Load sales: completed', 'Draft report: completed', 'Approve: waiting',
     ]);
     modules = await restart([]);
@@ -134,15 +128,15 @@ describe.skipIf(SERVER_URL === undefined)('named sections on DBOS', () => {
 
     view = await until(modules, run.id, (now) => now.finishedAt !== null);
     expect(view).toMatchObject({ status: 'succeeded', result: { status: 'published', path: 'monthly/kr/2026-11.md' } });
-    const entries = await logOf(modules, run.id);
-    expect(sectionRuns(entries, view.status)).toEqual([
+    expect(await sectionsOf(modules, run.id)).toEqual([
       { name: 'Load sales', status: 'completed', waits: [] },
-      { name: 'Draft report', status: 'completed', waits: ['approval of send_invoice_reminder'] },
-      { name: 'Approve', status: 'completed', waits: ['approve'] },
+      { name: 'Draft report', status: 'completed', waits: [{ name: 'draft-report/tool-1-1/approval', status: 'answered', tool: 'send_invoice_reminder' }] },
+      { name: 'Approve', status: 'completed', waits: [{ name: 'approve', status: 'answered' }] },
       { name: 'Save report', status: 'completed', waits: [] },
     ]);
-    expect(runDiagram(entries, view.status)).toContain('    s4 --> end_');
-    const steps = entries.filter(({ kind }) => kind === 'step').map(({ name }) => name);
-    expect(new Set(steps).size).toBe(steps.length);
+    // Each execution of a step writes one log entry.
+    await modules.logger.flush();
+    const { items } = await modules.access.scope(() => modules.logger.query(alice, { runId: run.id, kind: ['step'], limit: 200 }));
+    expect(new Set(items.map(({ name }) => name)).size).toBe(items.length);
   }, 90_000);
 });

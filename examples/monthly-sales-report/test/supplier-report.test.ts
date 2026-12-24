@@ -57,6 +57,7 @@ describe('MonthlySalesReport with the supplier report', () => {
     expect(downloads).toEqual(['2026-11']);
     expect(await reports.read('supplier/2026-11.csv')).toBe(SUPPLIER_CSV['2026-11']);
     expect(run.wait?.question).toContain('| Widget A | 120 | 3600 |');
+    expect(run.sections.map(({ name }) => name)).toEqual(['Load sales', 'Supplier report', 'Draft report', 'Approve']);
 
     await run.answer({ approve: true }, { as: BOB });
     const report = await reports.read('monthly/kr/2026-11.md');

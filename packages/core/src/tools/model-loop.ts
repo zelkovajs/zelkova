@@ -60,7 +60,7 @@ export function modelClient(options: ModelClientOptions): LlmClient {
     let approver: AccountId | undefined;
     if (checked.approval !== null) {
       // The wait is outside each step, so the run can stop until a person answers.
-      const answer = await hooks.approval(`${step}/approval`, checked.approval.question, checked.approval.rule);
+      const answer = await hooks.approval(`${step}/approval`, checked.approval.question, checked.approval.rule, toolCall.name);
       if (!answer.approve) {
         const message = answer.note ?? `A person declined the call of the tool "${toolCall.name}".`;
         return { ok: false, error: { code: 'approval_refused', message } };

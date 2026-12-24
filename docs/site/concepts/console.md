@@ -21,7 +21,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Runs | `/runs` | The runs of the person, page by page. With the permission `zelkova:runs-all`, the field **Show** also gives **All runs** and each account. Those lists show the account and the trigger of each run, for example `schedule` |
 | Connections | `/connections`, `/connections/<name>` | The browser connections that you own. A person with `zelkova:adapters` sees each connection. The section [Connections](#connections) states the page |
 | Login view | `/connections/<name>/login` | The screen of the site of a browser connection, for a login in the console. The section [Log in in the console](#log-in-in-the-console) states the page |
-| A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
+| A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the diagram, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the link by email. Only for the permission `zelkova:accounts` |
 | Roles | `/admin/roles` | Each role of the roles file with its permissions and the accounts that hold it. The page only shows the roles. Only for the permission `zelkova:roles` |
@@ -939,9 +939,26 @@ key, so only one run starts.
 
 While a run is unfinished, the page of the run asks the server for changes. The server
 answers when the status changes, or after 30 seconds. So the page shows each change
-of the status without a reload. The page also reads the steps and the logs of the
+of the status without a reload. The page also reads the sections, the steps and the logs of the
 run again when the status changes. The lists refresh every 15 seconds while the
 browser tab is visible.
+
+## The diagram of a run
+
+If the workflow names its parts with
+[`ctx.section`](./workflows-and-runs.md#sections), the page shows them as a diagram.
+Each section name gives one box, in the order of the first start. A box shows the status
+of the section. If a section ran more than one time, the box shows the count, and an
+arrow goes back to it.
+
+The person who started the run and an administrator with `zelkova:runs-all` also see the
+waits of each section. For the approval of a tool call, the box shows the tool. A person
+who can only answer the question of the run sees only the names and the status.
+
+The diagram shows only the path that the run took. A run with no section shows no
+diagram. The page reads the sections again when the status of the run changes. Before the
+end of the run, it also reads them every 15 seconds. The page reads
+`GET /v1/runs/<id>/sections`.
 
 ## The steps of a run
 

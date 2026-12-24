@@ -88,13 +88,16 @@ export function reportPath(input: SalesQuery): string {
  * Version 6 adds the optional `supplier` of milestone 7, with the default `false`. With
  * `true`, the step `supplier-report` downloads the supplier report of the month from the
  * supplier portal and saves the file. The report then ends with the numbers of that file.
+ *
+ * Version 7 gives a name to each part of the run with `ctx.section`. The console draws
+ * these sections as the diagram of the run.
  */
 // #region workflow
 @Workflow({
   name: 'monthly-sales-report',
   description: 'Summarize a month of sales for one region and file the report',
   input: ReportInput,
-  version: 6,
+  version: 7,
   permissions: ['reports:run'],
   answerPermissions: ['reports:approve'],
   timeout: '2h',
@@ -104,46 +107,54 @@ export class MonthlySalesReport {
 
   async run(input: ReportInput, ctx: WorkflowContext): Promise<MonthlySalesReportResult> {
     const { region } = input;
-    // A step saves the month, so a replay of the run uses the same month.
-    const month = input.month ?? (await ctx.step('month', async () => currentMonth(region, new Date())));
 
-    const rows = (await ctx.step('load-sales', () =>
-      ctx.tools.call('sales_by_month', { month, region }),
-    )) as CustomerTotal[];
+    const { month, rows } = await ctx.section('Load sales', async () => {
+      // A step saves the month, so a replay of the run uses the same month.
+      const month = input.month ?? (await ctx.step('month', async () => currentMonth(region, new Date())));
+      const rows = (await ctx.step('load-sales', () => ctx.tools.call('sales_by_month', { month, region }))) as CustomerTotal[];
+      return { month, rows };
+    });
 
     // #region supplier-step
     // The browser operation runs in this step. If the session check fails, the step
     // waits for the owner of the connection to log in again, and then runs again.
     const supplier = input.supplier
-      ? ((await ctx.step('supplier-report', () => ctx.tools.call('save_supplier_report', { month }))) as SupplierReport)
+      ? await ctx.section('Supplier report', async () =>
+          (await ctx.step('supplier-report', () => ctx.tools.call('save_supplier_report', { month }))) as SupplierReport,
+        )
       : null;
     // #endregion supplier-step
 
     // The LLM provider saves each model turn and each tool call as a step, so this call
     // is not inside ctx.step. A call of send_invoice_reminder waits for the approval of
     // the starter, because the call has no `approval` field.
-    const draft = await this.llm.generate('draft-report', {
-      model: input.model,
-      instructions: input.sendReminders ? DRAFT_INSTRUCTIONS : SUMMARY_INSTRUCTIONS,
-      input: { month, region, sales: rows },
-      tools: input.sendReminders ? DRAFT_TOOLS : SUMMARY_TOOLS,
-    });
-
+    const draft = await ctx.section('Draft report', () =>
+      this.llm.generate('draft-report', {
+        model: input.model,
+        instructions: input.sendReminders ? DRAFT_INSTRUCTIONS : SUMMARY_INSTRUCTIONS,
+        input: { month, region, sales: rows },
+        tools: input.sendReminders ? DRAFT_TOOLS : SUMMARY_TOOLS,
+      }),
+    );
     const body = supplier === null ? draft.text : `${draft.text}\n\n${supplierSection(month, supplier.rows)}`;
 
     // A report approver answers. The analyst who started the run cannot approve it.
-    const { approve } = await ctx.waitForInput({
-      name: 'approve',
-      question: `Publish the ${region} report for ${month}?\n\n${body}`,
-      schema: Approval,
-      from: { permission: 'reports:approve', excludeStarter: true },
-      timeout: '3d',
-    });
+    const { approve } = await ctx.section('Approve', () =>
+      ctx.waitForInput({
+        name: 'approve',
+        question: `Publish the ${region} report for ${month}?\n\n${body}`,
+        schema: Approval,
+        from: { permission: 'reports:approve', excludeStarter: true },
+        timeout: '3d',
+      }),
+    );
     if (!approve) return { status: 'rejected' };
 
-    const file = (await ctx.step('save-report', () =>
-      ctx.tools.call('save_report', { path: reportPath({ month, region }), body, contentType: 'text/markdown' }),
-    )) as FileInfo;
+    const file = await ctx.section('Save report', async () =>
+      (await ctx.step('save-report', () =>
+        ctx.tools.call('save_report', { path: reportPath({ month, region }), body, contentType: 'text/markdown' }),
+      )) as FileInfo,
+    );
     return { status: 'published', path: file.path };
   }
 }

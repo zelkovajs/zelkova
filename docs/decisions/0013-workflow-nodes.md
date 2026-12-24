@@ -1,8 +1,8 @@
 # 0013. Workflow nodes
 
-- Issues: #922 (nodes), #924 (named sections)
+- Issues: #922 (nodes), #924 (the prototype of named sections), #926 (`ctx.section`)
 - Date: 2026-12-24
-- Status: decided. The user chose named sections, not nodes. No published package changes yet.
+- Status: decided. The user chose named sections, not nodes. #926 adds them to the core and the console.
 
 ## Decision
 
@@ -21,14 +21,10 @@ after it are the earlier study of nodes (#922). They stay as the reason for the 
 A developer gives a name to a part of `run()`. The rest of the code stays plain TypeScript:
 
 ```ts
-const section = sections(ctx);
-const draft = await section('Draft report', () => this.llm.generate('draft-report', { ... }));
+const draft = await ctx.section('Draft report', () => this.llm.generate('draft-report', { ... }));
 ```
 
-In the core, the call becomes `ctx.section(name, fn)`.
-
-This diagram comes from the log of one run of the port. A test compares the two. The run
-restarted two times:
+The prototype of #924 made this diagram from the log of one run. The run restarted two times:
 
 ```mermaid
 flowchart TD
@@ -50,27 +46,27 @@ flowchart TD
 
 ### Evidence
 
-All paths are in `examples/monthly-sales-report/test/`. The prototype uses only the public
-API of `@zelkovajs/core`.
-
 | File | Content |
 | --- | --- |
-| `support/sections/sections.ts` | the prototype: the sections, the path of a run and the Mermaid function |
-| `support/sections/monthly-sales-report.sections.ts` | the port |
-| `workflow-sections.test.ts` | the tests of the port, a loop, a failure, a cancel and a timeout |
-| `workflow-sections-postgres.test.ts` | the port on DBOS with a real PostgreSQL server, with two restarts |
+| `packages/core/src/runtime/sections.ts` | the sections of a run, from its saved steps |
+| `packages/core/console/src/app/section-graph.ts` | the boxes and the arrows of the diagram |
+| `packages/core/test/runtime/sections.test.ts` | the tests of a loop, a failure, a cancel, a timeout and the rights |
+| `examples/monthly-sales-report/test/sections-postgres.test.ts` | the example on DBOS with a real PostgreSQL server, with two restarts |
 
-The last test needs a server URL in `ZELKOVA_TEST_POSTGRES_URL`. Without it, the test skips. It passed on PostgreSQL 16.
+The last test needs a server URL in `ZELKOVA_TEST_POSTGRES_URL`. Without it, the test skips.
+It passed on PostgreSQL 16. The core replaces the prototype, so the repository no longer holds it.
 
 ### The two ports
 
-| Part | Current | Sections | Nodes |
+| Part | Version 6 | Sections | Nodes |
 | --- | --- | --- | --- |
 | Decorator and types | 9 | 9 | 29 |
 | Class | 32 | 42 | 40 |
 | Total | 41 | 51 | 69 |
 
-- The port gives the same results, tool calls and model calls as the current workflow.
+The example now uses sections in its version 7.
+
+- The port gives the same results, tool calls and model calls as version 6.
 - The names of the steps, the waits and the model calls do not change.
 - The diagram shows each approval of an invoice reminder. The diagram of the nodes hides it.
 - A section adds a function around its code. A value that a later section needs must be the
@@ -78,40 +74,41 @@ The last test needs a server URL in `ZELKOVA_TEST_POSTGRES_URL`. Without it, the
 
 ### How it works
 
-- A section saves one step at its start and one at its end: `section-3/Draft report/start`
-  and `section-3/Draft report/completed`. The number lets a section run again in a loop.
+- The core saves one engine step at the start of a section and one at its end:
+  `$section:3:start` and `$section:3:end`. The number lets a section run again in a loop.
 - Each step, wait and model call between the two marks belongs to the section. So a model
   call needs no prefix, and the developer cannot forget one.
-- Zelkova does not save the value of a section. After a restart, its body runs again, and each
-  finished step returns its saved result.
-- A section with an error saves the mark `failed`. This is also true if `run()` catches the error.
+- Zelkova does not save the value of a section. After a restart, its body runs again, and
+  each finished step returns its saved result.
+- The end mark states if the section failed. This is also true if `run()` catches the error.
 - A run that stops in a section saves no end mark. The status of the run then gives the
   status of the section: `waiting`, `cancelled` or `failed`.
-- Each section name gives one box. A section that runs again adds an edge back to its box.
+- Each section name gives one box. A section that runs again adds an arrow back to its box.
+- The new column `run_waits.tool` holds the tool of an approval. The diagram thus names the
+  tool while the approval is open, and after a decline.
 
 ### Limits
 
 - The diagram shows only the path that the run took. A workflow with no run has no diagram.
 - Two sections cannot be open at the same time. So a section cannot hold a section, and two
-  sections cannot run in parallel. The prototype refuses both.
-- The diagram does not show work outside a section. A workflow with no section gives only
-  the start and the end.
+  sections cannot run in parallel. The core refuses both.
+- The diagram does not show work outside a section. A run with no section has no diagram.
 - New sections add steps to a run. So a workflow that gets sections needs a new `version`.
 - Each section costs two more saved steps.
 
-### What the core must change
+### Rejected options
 
-- **The API.** Add `ctx.section`.
-- **The marks.** Save them as steps of the core with a `$` name, so that the list of steps
-  does not show them.
-- **The source.** The prototype reads the log. The log can lose entries, and a different
-  retention can delete them. The core must read the saved steps and the table `run_waits`.
-- **The tool of an approval.** The log of an approval wait does not name its tool. The
-  prototype takes the name from the tool call after the answer. So an open or declined
-  approval shows only "approval of a tool call". The core must save the tool with the wait.
-- **The route and the console.** Give the section runs in the API, and draw them on the run page.
-- **Rights.** Only the starter and an administrator read the steps and the log of a run. The
-  user must decide if an approver sees the names and the status of the sections.
+| Option | Reason |
+| --- | --- |
+| Read the log, as the prototype did | The log can drop entries, and it has its own retention time. |
+| A new table for the sections | The saved steps of the engine hold the order already. |
+| Mermaid in the console | It is a large library for one column of boxes. |
+
+### Rights
+
+The starter and an administrator in a session see the sections and their waits. The user
+decided that an approver also sees the names and the status of the sections. An approver
+does not see the waits.
 
 ## Question (#922)
 
@@ -406,5 +403,5 @@ must set the level.
 1. Nodes or a different design? Named sections. The part "Decision" states the reason.
 2. Does `run()` stay with no end date? Yes. Sections are a part of `run()`.
 3. Is a diagram before a run necessary? No. The path of each run is sufficient.
-4. Can the approver see the parts of a run? This question is open. The implementation of
-   sections needs the answer.
+4. Can the approver see the parts of a run? Yes, the names and the status. The part
+   "Rights" states the rule.

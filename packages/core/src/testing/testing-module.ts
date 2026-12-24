@@ -6,7 +6,7 @@ import { sql } from 'kysely';
 import { METADATA_SETTINGS, StartupError, Zelkova, ZelkovaModule, migrateApplication, moduleContributions } from '../index.js';
 import type { ExecutorDeps, RunningModules, StartedApplication } from '../index.js';
 import { ZelkovaError, createIdGenerator, isPermission, parseDuration, systemClock, timerMs, toZelkovaError } from '../contracts/index.js';
-import type { AccountId, BudgetScope, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, Schedule, ScheduleInput, WaitId } from '../contracts/index.js';
+import type { AccountId, BudgetScope, Caller, Duration, LogEntry, LogKind, Permission, RequestId, RunId, Schedule, ScheduleInput, SectionView, WaitId } from '../contracts/index.js';
 import type { RoleDefinition } from '../access/index.js';
 import { contextOf, operationsOf } from '../data/index.js';
 import type { ContextClass } from '../data/index.js';
@@ -83,6 +83,8 @@ export interface TestRun {
   readonly error: RunView['error'];
   /** The open wait of a waiting run, as the starter of the run sees it. `undefined` when the run does not wait. */
   readonly wait: RunView['wait'];
+  /** The sections of the run in order, as the starter of the run sees them. Always current. */
+  readonly sections: readonly SectionView[];
   /** `runs.restricted_models`: the models that the run may use after it read a restricted context, or `null` before such a read. Always current. */
   readonly restrictedModels: readonly string[] | null;
   /** `runs.restricted_contexts`: the restricted contexts that the run read, in order, each with the models after its read, or `null` before such a read. Always current. */
@@ -376,10 +378,9 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
       state.status = row.status;
       state.restrictedModels = row.restricted_models;
       state.restrictedContexts = row.restricted_contexts;
-      state.wait =
-        row.status === 'waiting'
-          ? (await modules.access.scope(async () => modules.runtime.runs.get(await starterOf(state, row.caller_account_id as AccountId), state.id))).wait
-          : undefined;
+      const starter = await starterOf(state, row.caller_account_id as AccountId);
+      state.wait = row.status === 'waiting' ? (await modules.access.scope(() => modules.runtime.runs.get(starter, state.id))).wait : undefined;
+      state.sections = await modules.access.scope(() => modules.runtime.runs.sections(starter, state.id));
       state.result = row.result_enc !== null ? await modules.runtime.records.result(row) : undefined;
       state.error =
         row.error_code !== null
@@ -624,6 +625,7 @@ class TestRunState implements TestRun {
   result: unknown = undefined;
   error: RunView['error'] = undefined;
   wait: RunView['wait'] = undefined;
+  sections: readonly SectionView[] = [];
   restrictedModels: readonly string[] | null = null;
   restrictedContexts: RunView['restrictedContexts'] = null;
   /** The caller that started the run, when `start` started it. */

@@ -187,6 +187,27 @@ const SCHEMAS: Json = {
       },
     },
   }),
+  SectionList: list({
+    type: 'object',
+    required: ['name', 'status'],
+    properties: {
+      name: { type: 'string' },
+      status: { type: 'string', enum: ['running', 'waiting', 'completed', 'failed', 'cancelled'] },
+      waits: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'status'],
+          properties: {
+            name: { type: 'string' },
+            status: { type: 'string', enum: ['open', 'answered', 'timed_out', 'cancelled'] },
+            tool: { type: 'string', description: 'Only on the approval of a tool call: the tool.' },
+          },
+        },
+        description: 'The waits of the section, in order. Absent for a caller who may only answer the open wait of the run.',
+      },
+    },
+  }),
   Account: {
     type: 'object',
     required: ['id', 'kind', 'displayName', 'email', 'serviceName', 'status', 'systemRole', 'appRoles', 'createdAt'],

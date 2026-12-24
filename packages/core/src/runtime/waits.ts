@@ -30,6 +30,8 @@ export interface NewWait {
   question: string;
   answerSchema: object;
   answerableBy: AnswerRule;
+  /** The tool of an approval wait. */
+  tool?: string;
   /** The default answer. `undefined` means that the wait has none. */
   defaultAnswer?: unknown;
   /** The time in epoch milliseconds after which the wait times out. `undefined` means that the wait never times out. */
@@ -124,6 +126,7 @@ export function createWaitStore(options: WaitStoreOptions): WaitStore {
         answered_by: null,
         answered_at: null,
         delivered_at: null,
+        ...(wait.tool !== undefined ? { tool: wait.tool } : {}),
       })
       .onConflict((oc) => oc.columns(['run_id', 'name']).doNothing())
       .returning('id')

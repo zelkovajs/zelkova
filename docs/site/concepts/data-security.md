@@ -41,6 +41,7 @@ queued runs and to delete expired rows. Some examples:
 | Table | Plain columns |
 | --- | --- |
 | `runs` | `workflow`, `status`, `trigger`, `caller_account_id`, `error_code`, `error_step`, `created_at`, `started_at`, `finished_at` |
+| `run_waits` | `name`, `status`, `tool` |
 | `logs` | `kind`, `name`, `run_id`, `account_id`, `outcome`, `error_code`, `duration_ms`, `usage`, `meta`, `at` |
 | `accounts` | `display_name`, `email`, `system_role`, `status` |
 | `secret_refs` | `name`, `ref`, `updated_by`, `updated_at` |
@@ -52,7 +53,7 @@ the work.
 
 ::: warning
 Do not put sensitive data in a name or in the reason of a cancel. The instance does
-not encrypt the name of a workflow, a secret or a schedule. It keeps the reason of a
+not encrypt the name of a workflow, a secret, a schedule or a section. It keeps the reason of a
 cancel plain in `runs.cancel_reason`.
 :::
 

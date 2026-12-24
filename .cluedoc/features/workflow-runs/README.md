@@ -23,7 +23,7 @@ flowchart LR
         record[("Run record")]
         exec["Executor: durable engine"]
         wrapper["Run wrapper: steps, retries, timeouts"]
-        service["Run service: get, list, answer, cancel, settle, steps"]
+        service["Run service: get, list, answer, cancel, settle, steps, sections"]
     end
     caller["Caller"]
 
@@ -147,6 +147,22 @@ sequenceDiagram
 - **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it. The step retries a step timeout. It does not retry a timeout from an [adapter](../../terms/adapter/README.md) call, because that call already waited its full limit. An HTTP 408 reply is not a timeout. The server stopped the request early, so the HTTP API, Google Drive and [model adapters](../../terms/adapter/model-adapter/README.md) map it to "source unavailable". The step retries it.
 - **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once, across all instances. On each instance, the queue of such a workflow takes the lower of the two limits. The engine refuses a limit per instance above the limit across instances (#678).
 - **Results.** A step result must be JSON and 4 MiB or less by default. The engine saves only ciphertext and safe metadata.
+
+### Sections
+
+`ctx.section` gives a name to a part of the run. The run wrapper saves one engine step at the start of the [section](../../terms/section/README.md) and one at its end.
+
+```mermaid
+flowchart LR
+    start["$section:1:start, with the name"] --> work["steps, waits and model calls"] --> finish["$section:1:end, ok or not"]
+    finish --> next["$section:2:start"]
+```
+
+- **Order.** The run service reads the saved steps in order. Each wait between the two marks belongs to the section. So two sections cannot be open at the same time.
+- **Status.** The end mark gives "completed" or "failed". A run that stops saves no end mark, so the open section gets its status from the run.
+- **Replay.** The marks are engine steps, so a replay does not save them again. The body of a section runs again, and its finished steps return their saved results.
+- **Rights.** A caller who may only answer the open wait gets the names and the status, but no waits.
+- **Tool of an approval.** `run_waits.tool` holds the tool name of an approval wait. It is empty for a wait from before the column existed.
 
 ### Waits
 

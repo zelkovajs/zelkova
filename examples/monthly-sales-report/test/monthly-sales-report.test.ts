@@ -78,6 +78,12 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     expect(run.result).toEqual({ status: 'published', path: 'monthly/kr/2026-11.md' });
     expect(await reports.read('monthly/kr/2026-11.md')).toBe(DRAFT);
     // #endregion approval-test
+    expect(run.sections).toEqual([
+      { name: 'Load sales', status: 'completed', waits: [] },
+      { name: 'Draft report', status: 'completed', waits: [] },
+      { name: 'Approve', status: 'completed', waits: [{ name: 'approve', status: 'answered' }] },
+      { name: 'Save report', status: 'completed', waits: [] },
+    ]);
     expect(t.stepCalls(run)).toEqual([
       { step: 'load-sales', calls: 1 },
       { step: 'save-report', calls: 1 },
@@ -104,10 +110,13 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     expect(run.wait?.question).toContain('send_invoice_reminder');
     expect(run.wait?.question).toContain('INV-2026-0912');
     expect(reminders).toEqual([]);
+    const approval = { name: 'draft-report/tool-2-1/approval', tool: 'send_invoice_reminder' };
+    expect(run.sections.at(-1)).toEqual({ name: 'Draft report', status: 'waiting', waits: [{ ...approval, status: 'open' }] });
     await expect(run.approve({ as: BOB })).rejects.toMatchObject({ code: 'permission_denied' });
 
     await run.approve({ as: ALICE });
     expect(reminders).toEqual([REMINDER]);
+    expect(run.sections[1]).toEqual({ name: 'Draft report', status: 'completed', waits: [{ ...approval, status: 'answered' }] });
 
     // The model wrote the draft. The run now waits for the report approver.
     expect(run.status).toBe('waiting');
@@ -156,6 +165,7 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     expect(run.result).toEqual({ status: 'rejected' });
     expect(await reports.list('monthly/')).toEqual([]);
     expect(t.toolCalls(run).map((call) => call.tool)).toEqual(['sales_by_month']);
+    expect(run.sections.map(({ name }) => name)).toEqual(['Load sales', 'Draft report', 'Approve']);
   });
 
   it('refuses a caller without crm:read, and the model gets no call', async () => {
