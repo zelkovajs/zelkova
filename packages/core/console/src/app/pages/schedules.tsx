@@ -8,7 +8,7 @@ import type { FormEvent, ReactNode } from 'react';
 import type { AdminAccount } from '../../../../src/contracts/views.js';
 import { ApiError } from '../api.js';
 import type { Firing, FiringPage, Schedule, ScheduleInput, ScheduleList, StartableWorkflow } from '../api.js';
-import { LIST_REFRESH_MS, accountLabel, allAccounts, api, schedulesPath } from '../client.js';
+import { LIST_REFRESH_MS, accountLabel, allAccounts, api, schedulesPath, workflowsQuery } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
 import { describeError, missingPermissions } from '../errors.js';
@@ -463,6 +463,8 @@ export function SchedulesPage() {
     queryFn: async ({ signal }) => (await api.request<{ items: StartableWorkflow[] }>(schedulesPath('workflows'), { signal })).items,
     enabled: schedules.isSuccess,
   });
+  // The workflow page opens only for these workflows, so the list links only these names.
+  const startable = useQuery({ ...workflowsQuery, enabled: schedules.isSuccess });
   const accounts = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: ({ signal }) => allAccounts(signal), enabled: schedules.isSuccess });
 
   const changed = async (): Promise<void> => {
@@ -606,7 +608,15 @@ export function SchedulesPage() {
                       </p>
                     )}
                   </TableCell>
-                  <TableCell>{schedule.workflow}</TableCell>
+                  <TableCell>
+                    {startable.data?.some((item) => item.name === schedule.workflow) ? (
+                      <Link to="/workflows/$name" params={{ name: schedule.workflow }} className="underline-offset-4 hover:underline">
+                        {schedule.workflow}
+                      </Link>
+                    ) : (
+                      schedule.workflow
+                    )}
+                  </TableCell>
                   <TableCell className="font-mono text-xs">{timetable(schedule)}</TableCell>
                   <TableCell>{nameOf(accountList, schedule.runAs)}</TableCell>
                   <TableCell data-next-due={schedule.nextDueAt ?? ''}>{nextDue(schedule)}</TableCell>
