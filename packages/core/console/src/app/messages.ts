@@ -723,6 +723,7 @@ export const en = {
   'models.usage.column.failedCalls': 'Failed calls',
 
   'schedules.title': 'Schedules',
+  'schedules.new': 'New schedule',
   'schedules.createTitle': 'Create a schedule',
   'schedules.editTitle': 'Change {name}',
   'schedules.name': 'Name',

@@ -81,7 +81,8 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
 | `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the list of the blocks of the link by email | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
 | `/admin/roles` | Roles: each role of the roles file with its permissions and the accounts that hold it. Read only | `GET /v1/admin/roles` |
-| `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/workflows`, `GET /v1/admin/accounts` |
+| `/admin/schedules/new` | the form that creates a schedule | `POST /v1/admin/schedules`, `GET /v1/admin/schedules`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
+| `/admin/schedules` | the schedules with change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/workflows`, `GET /v1/admin/accounts` |
 | `/admin/chat-services` | Chat services: the [chat service adapter](../../terms/adapter/chat-service-adapter/README.md) registrations with add, rotate and revoke | `/v1/admin/adapters` |
 | `/admin/adapters` | Adapters: the data and storage connections, a link from each [browser adapter](../../terms/adapter/database-adapter/browser-adapter/README.md) to its connection, and a link to the Models page | `GET /v1/admin/connections`, `GET /v1/browser-connections` |
 | `/admin/secrets` | Secrets: the [secret store](../../terms/adapter/secret-store/README.md) and the [master key](../../terms/master-key/README.md) provider, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets`, `/v1/admin/system` |
@@ -187,15 +188,20 @@ The console imports the account and role types from the core contracts with `imp
 
 ### The Schedules page
 
-The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Chat services. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. The page reads the workflows and the accounts only after the schedules, so the member sees one message.
+The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Chat services. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. Each of the two pages reads its other lists only after the schedules, so the member sees one message.
+
+The button "New schedule" opens `/admin/schedules/new`, which holds the create form. After a save or Cancel, the console opens the Schedules page. A save that ends after the person left the form does not change the page. The Schedules page shows the form only during a change of a schedule.
 
 ```
- Schedules
- +-- Create a schedule (or: Change <name>)
+ Create a schedule                (/admin/schedules/new)
+ +-- <the schedule form>
+
+ Schedules                        [New schedule]
+ +-- Change <name>                (only after Edit: the schedule form)
  |   Name  Workflow [datalist]  Timetable [Repeat (cron) | Once]
  |   Cron expression  Time zone   or   Time (browser zone)
  |   Run as [Service accounts | People]  Missed firings  If the previous run ...  [x] Enabled
- |   <input form from the schema, or Input (JSON)>   [Create] / [Save] [Cancel]
+ |   <input form from the schema, or Input (JSON)>   [Create] or [Save], [Cancel]
  |   <error next to the form, with [Reload the schedule] for a 409>
  +-- All schedules
  |   Name | Workflow | Timetable          | Runs as | Next due time        | Status  | Actions
@@ -870,7 +876,7 @@ A different run page test sets the restricted models of a run and opens the page
 
 The service account tests create a service account, see the secret once, and check that no later response holds it. They also get the `conflict` message for a third credential and revoke a credential after the confirmation.
 
-The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They follow a workflow name to its page, and check that a workflow that the owner may not start has no link. They check the names again when `GET /v1/workflows` fails. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member. One test opens the row menu with the keyboard and checks the order of its items. It also checks that Escape and a closed dialog give the focus back to the menu button. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
+The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They open the new page from the Schedules page. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They leave the new page with Cancel and with the Back button, and check that no schedule exists. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They follow a workflow name to its page, and check that a workflow that the owner may not start has no link. They check the names again when `GET /v1/workflows` fails. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member on both pages. One test opens the row menu with the keyboard and checks the order of its items. It also checks that Escape and a closed dialog give the focus back to the menu button. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
 
 The instance of the browser tests runs the real LLM provider with two models. `default` opens, and `fast` fails to open. The Models test allows `default`, gets the `404` message for an unknown target, and sets a budget for Bob. It reads the usage of rows that it inserts into `model_calls`, by account and by model, and removes the budget. A second test checks the message for a member.
 

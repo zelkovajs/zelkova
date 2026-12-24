@@ -25,7 +25,7 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the link by email. Only for the permission `zelkova:accounts` |
 | Roles | `/admin/roles` | Each role of the roles file with its permissions and the accounts that hold it. The page only shows the roles. Only for the permission `zelkova:roles` |
-| Schedules | `/admin/schedules` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
+| Schedules | `/admin/schedules`, `/admin/schedules/new` | The schedules of the instance and their latest firings. An administrator creates, changes, pauses, resumes, fires and deletes a schedule. Only for the permission `zelkova:schedules` |
 | Chat services | `/admin/chat-services` | The chat services of the instance. An administrator adds a chat service, rotates its credential and revokes it. Only for the permission `zelkova:adapters` |
 | Adapters | `/admin/adapters` | The data and storage connections of the application, and a link to the Models page. Only for the permission `zelkova:adapters` |
 | Secrets | `/admin/secrets` | The secret store and the master key provider, and each secret with its reference, its users and its last read. An administrator sets, changes and deletes the reference of a secret, and reloads the secrets. The page never shows a value. Only for the permission `zelkova:secrets`. The section [Secrets](#secrets) states the page |
@@ -481,14 +481,18 @@ A row of **All schedules** shows these values:
 
 ### Create a schedule
 
-1. Type the name, for example `nightly-sales-kr`.
-2. Type or choose the workflow. The page then shows a form from the input schema of the
+1. Click **New schedule** on the Schedules page. The page `/admin/schedules/new` opens.
+2. Type the name, for example `nightly-sales-kr`.
+3. Type or choose the workflow. The page then shows a form from the input schema of the
    workflow.
-3. Choose **Repeat (cron)**, and type the cron expression and the time zone. For one
+4. Choose **Repeat (cron)**, and type the cron expression and the time zone. For one
    firing, choose **Once**, and choose the time.
-4. Choose the account in **Run as**. The list shows the service accounts first.
-5. Choose the policy for missed firings and the policy for a previous run that has not ended.
-6. Fill in the input form, and click **Create**.
+5. Choose the account in **Run as**. The list shows the service accounts first.
+6. Choose the policy for missed firings and the policy for a previous run that has not ended.
+7. Fill in the input form, and click **Create**. The Schedules page then opens and shows
+   the new schedule.
+
+To leave the page without a new schedule, click **Cancel**.
 
 The list of workflows holds each workflow, also a workflow that you may not start. The
 schedule does not need your permissions. The time of **Once** is in the time zone of
@@ -496,13 +500,14 @@ your browser.
 
 The server checks each value when you save. If the account in **Run as** may not start
 the workflow, the page names the account and the missing permissions next to the form.
+The form keeps your values.
 
 ### Change, pause and delete a schedule
 
 Each action is in the [row menu](#the-row-menu) of the schedule.
 
-- To change a schedule, select **Edit** in its row menu. Change the values, and click
-  **Save**. The page sends only the changed values.
+- To change a schedule, select **Edit** in its row menu. The form opens above the list.
+  Change the values, and click **Save**. The page sends only the changed values.
 - To stop the firings for a time, select **Pause**. Select **Resume** to start them again.
 - To delete a schedule, select **Delete**. A dialog names the schedule. Click **Delete**
   with the name of the schedule in the dialog. The runs that the schedule started stay.

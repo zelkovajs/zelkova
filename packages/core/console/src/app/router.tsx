@@ -28,7 +28,7 @@ import { PeoplePage } from './pages/people.js';
 import { RolesPage } from './pages/roles.js';
 import { RunPage } from './pages/run.js';
 import { RunsPage } from './pages/runs.js';
-import { SchedulesPage } from './pages/schedules.js';
+import { NewSchedulePage, SchedulesPage } from './pages/schedules.js';
 import { SecretsPage } from './pages/secrets.js';
 import { SignInPage } from './pages/sign-in.js';
 import { SystemPage } from './pages/system.js';
@@ -214,6 +214,8 @@ const peopleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/
 
 const schedulesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/schedules', component: SchedulesPage });
 
+const newScheduleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/schedules/new', component: NewSchedulePage });
+
 const chatServicesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/chat-services', component: ChatServicesPage });
 
 const adaptersRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/adapters', component: AdaptersPage });
@@ -237,7 +239,7 @@ const routeTree = rootRoute.addChildren([
   enrollRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, loginViewRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, systemRoute, adminsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, loginViewRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, newScheduleRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, systemRoute, adminsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

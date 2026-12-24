@@ -1,6 +1,6 @@
 import type { Schedule, ScheduleInput } from './api.js';
 
-// The values of the schedule form on the Schedules page, and the body that a save sends.
+// The values of the schedule form, and the body that a save sends.
 // These functions use no React, so the unit tests call them directly.
 
 /** The values of the schedule form. `at` is the value of a `datetime-local` input, in the time zone of the browser. */
