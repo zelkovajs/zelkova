@@ -3,8 +3,8 @@
 # Usage: scripts/finish-pr <pr>
 # The script fast-forwards the local base branch, removes the worktree, deletes
 # the branch on origin and in the local checkout, releases the claim and closes
-# the issue if it is still open. It stops if the pull request is not merged or
-# the worktree is not clean.
+# the issue if it is still open. It stops if the pull request is not merged, the
+# worktree is not clean or the branch on origin has a commit after the merge.
 set -e
 [ $# -eq 1 ] || { sed -n '3p' "$0" >&2; exit 2; }
 top=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)
@@ -40,16 +40,16 @@ fi
 
 dir=$(git worktree list --porcelain |
   awk -v b="refs/heads/$branch" '/^worktree /{w=substr($0,10)} $0=="branch "b{print w}')
-if [ -n "$dir" ]; then
-  if [ -n "$(git -C "$dir" status --porcelain)" ]; then
-    echo "finish-pr: $dir has changes. Clean it, then run this script again." >&2
-    exit 1
-  fi
-  git worktree remove "$dir"
+if [ -n "$dir" ] && [ -n "$(git -C "$dir" status --porcelain)" ]; then
+  echo "finish-pr: $dir has changes. Clean it, then run this script again." >&2
+  exit 1
 fi
-git worktree prune
+# This step stops if origin has a new commit on the branch. So do it before the
+# script removes anything in the checkout.
 # The delete-merged-branch workflow can delete the branch at the same time.
 sh scripts/delete-merged-branch "$branch" "$head" >/dev/null
+[ -z "$dir" ] || git worktree remove "$dir"
+git worktree prune
 git branch -D "$branch" 2>/dev/null || true
 git fetch -q --prune
 sh scripts/release-claim "$issue"

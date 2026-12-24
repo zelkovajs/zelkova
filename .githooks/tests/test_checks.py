@@ -764,7 +764,21 @@ class FinishPr(Repo):
         self.git("git push -q --no-verify origin --delete fix/7-a", check=True)
         result = self.git("sh scripts/finish-pr 9")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("stale info", result.stderr)
         self.assertIn("issue close 7", self.gh_calls())
+
+    def test_a_new_commit_on_origin_stops_before_the_cleanup(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        merged = self.head("fix/7-a")
+        self.git("git commit -q --no-verify --allow-empty -m new", check=True)
+        self.git("git push -q --no-verify origin HEAD:refs/heads/fix/7-a", check=True)
+        self.answer({"--json state,headRefName": f"MERGED fix/7-a staging {merged}"})
+        self.git("git reset -q --hard HEAD~1", check=True)
+        result = self.git("sh scripts/finish-pr 9")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Look for new commits", result.stderr)
+        self.assertTrue((self.work / ".worktrees/7-a").is_dir())
+        self.assertIn("refs/heads/fix/7-a", self.git("git ls-remote origin", check=True).stdout)
 
 
 class DeleteMergedBranch(Repo):

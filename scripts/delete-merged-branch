@@ -12,9 +12,10 @@ if ! valid_branch "$branch"; then
   echo "delete-merged-branch: '$branch' is not a task branch. Keep it."
   exit 0
 fi
+left=$(git ls-remote --heads origin "refs/heads/$branch")
 # The lease makes the delete fail if the branch is not at the PR head. It also fails
 # if a different process deleted the branch first. That second case is a success.
-if ! git push -q origin --force-with-lease="refs/heads/$branch:$head" ":refs/heads/$branch"; then
+if [ -n "$left" ] && ! git push -q origin --force-with-lease="refs/heads/$branch:$head" ":refs/heads/$branch"; then
   left=$(git ls-remote --heads origin "refs/heads/$branch")
   if [ -n "$left" ]; then
     echo "delete-merged-branch: origin did not delete $branch. Look for new commits on it." >&2

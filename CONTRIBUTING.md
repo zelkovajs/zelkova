@@ -66,6 +66,9 @@ These commands run the checks by hand:
 7. In the body, state what changed, why it changed and how you tested it. Add
    `Closes #<issue>`.
 
+After the merge, a GitHub workflow deletes your task branch on `origin`. Do not push
+more commits to that branch.
+
 Do not skip a hook with `--no-verify`. No GitHub workflow checks a pull request, so
 the hooks are the only automatic checks.
 
