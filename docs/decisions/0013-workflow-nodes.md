@@ -103,7 +103,8 @@ The example now uses sections in its version 7.
   that uses a name from `run()`.
 - An arrow holds the code of its condition. A person who may start the workflow can read it.
 - The reader does not calculate values. So the diagram can show a path that no run takes,
-  for example when two conditions exclude each other.
+  for example when two conditions exclude each other. If the code changes a variable between
+  two tests of it, the condition of an arrow can be wrong or absent. The arrow stays correct.
 - An arrow to a `catch` starts at each section, call, property read and `throw` in the
   `try` block. The reader does not see a rarer error, such as one from a `finally` block
   after an early exit.

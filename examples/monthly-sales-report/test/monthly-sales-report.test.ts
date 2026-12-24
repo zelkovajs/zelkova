@@ -10,6 +10,7 @@ import type { Customer, ReminderRequest } from '../src/queries/crm.js';
 import { roles } from '../src/roles.js';
 import { tools } from '../src/tools/index.js';
 import { DRAFT_INSTRUCTIONS, MonthlySalesReport, ReportInput, SUMMARY_INSTRUCTIONS, currentMonth } from '../src/workflows/monthly-sales-report.workflow.js';
+import { expectDiagramPath } from './support/diagram.js';
 
 const DRAFT = '# Sales summary\nAcme led November.';
 const ALICE: TestCaller = { name: 'alice', permissions: roles['sales-analyst'] };
@@ -204,8 +205,7 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
       const { t } = await testing();
       const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' });
       await run.answer({ approve }, { as: BOB });
-      const path = [0, ...run.sections.map(({ name }) => diagram!.sections.indexOf(name) + 1), diagram!.sections.length + 1];
-      for (const [index, to] of path.slice(1).entries()) expect(diagram!.arrows).toContainEqual(expect.objectContaining({ from: path[index], to }));
+      expectDiagramPath(run);
       await t.close();
     }
   });

@@ -81,11 +81,17 @@ class Reader {
 
   /** True if the code uses `ctx.section`. It also finds each variable that gets the context. */
   usesSections(node: AnyNode): boolean {
+    if (this.hidesContext(node)) return false;
     if (node.type === 'VariableDeclarator' && node.init && this.isCtx(node.init)) this.bindContext(node.id);
     if (node.type === 'AssignmentExpression' && this.isCtx(node.right)) this.bindContext(node.left);
     if (node.type === 'MemberExpression' && this.isCtx(node.object) && this.memberName(node) === 'section') this.unread.add(node);
     for (const child of childrenOf(node)) this.usesSections(child);
     return this.unread.size > 0 || this.problems.length > 0;
+  }
+
+  /** True for a function with a parameter that has the name of the context. In it, the name is a different value. */
+  private hidesContext(node: AnyNode): boolean {
+    return 'params' in node && node.params.some((param) => this.isCtx(param));
   }
 
   /** Follows the body of `run()` to its end. Then no section can be left. */
@@ -227,6 +233,7 @@ class Reader {
 
   /** The reader does not know when a function in `run()` executes, so no section can be in it. */
   private otherFunction(node: AnyNode, problem = 'is in a function inside run(). Put it directly in run().'): void {
+    if (this.hidesContext(node)) return;
     if (node.type === 'MemberExpression' && this.isCtx(node.object) && this.memberName(node) === 'section') this.problems.push(`${this.quote(node)} ${problem}`);
     for (const child of childrenOf(node)) this.otherFunction(child, problem);
   }

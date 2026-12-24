@@ -284,6 +284,12 @@ describe('workflowDiagram', () => {
     ).toEqual({ problems: [] });
   });
 
+  it('ignores a different value with the name of the context', () => {
+    const rows = [{ section: 'x' }];
+    expect(workflowDiagram(async (_input: unknown, ctx: WorkflowContext) => rows.map((ctx) => ctx.section).concat(await ctx.step('a', async () => 'y')))).toEqual({ problems: [] });
+    expect(arrows(async (_input, ctx) => ctx.section('A', async () => rows.map((ctx) => ctx.section)))).toEqual(['start -> A', 'A -> end']);
+  });
+
   it('gives a problem for a source that it cannot read', () => {
     class Report {
       // @ts-expect-error -- JavaScript accepts it in a field, but the parser reads the function alone.
