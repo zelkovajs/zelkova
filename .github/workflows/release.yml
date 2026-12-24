@@ -1,11 +1,12 @@
 name: Release
 
-# A push of a `v*` tag packs each package in `packages/` and stages it on npm. A person then
+# A run on a `v*` tag packs each package in `packages/` and stages it on npm. A person then
 # approves the staged versions on npmjs.com with 2FA. `docs/releasing.md` states
 # the steps, and the first publish of a new package.
 #
-# `workflow_dispatch` runs the same checks and packs the tarballs, but it never
-# stages them. Use it as a dry run on any branch.
+# release-tag.yml starts this workflow on the tag of a release with
+# `workflow_dispatch`. A tag that a person pushes also starts it. A run on a branch
+# is a dry run: it runs the same checks and packs the tarballs, but it never stages them.
 on:
   push:
     tags: ['v*']
@@ -30,7 +31,7 @@ jobs:
       # A release tag must point at a commit on main. A tag on a task branch or on
       # staging would publish code that no release pull request merged.
       - name: Check that the tag commit is on main
-        if: github.event_name == 'push'
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
@@ -49,7 +50,7 @@ jobs:
 
       - name: Check the versions
         env:
-          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
         run: node scripts/release-check.mjs $TAG
 
       # scripts/check-licences holds the allow-list of licences.
@@ -123,7 +124,7 @@ jobs:
     # job does not run, and the tarballs stay in the artifact of the pack job.
     # If npm does not have a package, the job skips it with a warning. A person
     # then publishes its first version from the artifact.
-    if: github.event_name == 'push' && vars.NPM_TRUSTED_PUBLISHING == 'true'
+    if: startsWith(github.ref, 'refs/tags/v') && vars.NPM_TRUSTED_PUBLISHING == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

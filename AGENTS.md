@@ -417,11 +417,13 @@ you start a release or a hotfix, read `docs/agents/releases.md`.
 
 - Merge a release pull request or a hotfix pull request only when the user asks for
   the merge.
+- The merge of a release pull request creates the tag and the GitHub release. It then
+  stages the packages on npm.
 - Do not move or delete a pushed tag without the user's approval.
 
 ## Continuous integration
 
-No GitHub workflow runs on a pull request, and the ruleset requires no status check.
+No GitHub workflow checks a pull request, and the ruleset requires no status check.
 The git hooks are the only automatic checks before a merge. So do not bypass a hook.
 A reviewer agent also reviews each change. The Code review section states the steps.
 

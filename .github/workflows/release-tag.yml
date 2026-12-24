@@ -1,0 +1,51 @@
+name: Release tag
+
+# After a release pull request merges into main, this workflow tags the merge
+# commit, creates the GitHub release and starts release.yml on the tag.
+# docs/agents/releases.md states the steps of a release.
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag the release
+    # Only a release pull request comes from staging. A hotfix has its own branch.
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'staging' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      # Push the tag and create the release.
+      contents: write
+      # Start release.yml.
+      actions: write
+    steps:
+      # main can move after the merge, so check out the merge commit itself.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # The title and the body go through the environment, not into the command.
+      # So the shell does not run text from the pull request.
+      - name: Tag and release the merge commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: bash scripts/release-tag.sh
