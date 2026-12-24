@@ -33,9 +33,11 @@ elif [ "$tagged" != "$sha" ]; then
 fi
 
 if ! gh release view "$tag" >/dev/null 2>&1; then
-  # The attribution lines of Claude Code are not release notes.
+  # The attribution lines of Claude Code are not release notes. The second sed
+  # removes the `---` that came before them at the end.
   printf '%s\n' "$PR_BODY" | tr -d '\r' |
     sed -E '/^<!-- claude-projects-attribution:/d; /^_Requested by \*\*/d; /^(🤖 |_)Generated (with|by) \[Claude Code\]/d; /^https:\/\/claude\.ai\/code\/session_/d' |
+    sed -E ':a; N; $!ba; s/\n\n+---\n*$/\n/' |
     gh release create "$tag" --verify-tag --title "$tag" --notes-file -
 fi
 
