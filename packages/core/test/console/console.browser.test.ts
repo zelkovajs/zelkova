@@ -1083,6 +1083,13 @@ describe('console in the browser', () => {
     expect(await diagram.getByText('Version 1', { exact: true }).count()).toBe(1);
     expect(await diagram.locator('[data-old-version]').count()).toBe(0);
 
+    // The page of a different workflow does not show this run, and its form starts a run.
+    await open('weekly-digest');
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    expect(await diagram.count()).toBe(0);
+    await page.getByRole('button', { name: 'Start' }).click();
+    await page.waitForURL(/\/runs\/run_/);
+
     await instance.pg.query('update runs set workflow_version = 7 where id = $1', [id]);
     await open('monthly-sales-report');
     await diagram.getByText('This run used version 7. The current version is 1, so a new run can be different.').waitFor();
@@ -1097,7 +1104,12 @@ describe('console in the browser', () => {
     expect(await diagram.count()).toBe(0);
     expect(problems).toEqual([]);
 
-    // An error of the diagram leaves the form, and the form starts a run.
+    // An error of the run list or of the diagram leaves the form, and the form starts a run.
+    await page.route('**/v1/runs?workflow=*', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+    await open('monthly-sales-report');
+    await page.getByRole('alert').waitFor();
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    await page.unroute('**/v1/runs?workflow=*');
     await page.route('**/sections', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
     await open('monthly-sales-report');
     await diagram.getByRole('alert').waitFor();
