@@ -1,10 +1,119 @@
 # 0013. Workflow nodes
 
-- Issue: #922
-- Date: 2026-12-23
-- Status: proposed. The user decides. No published package changes.
+- Issues: #922 (nodes), #924 (named sections)
+- Date: 2026-12-24
+- Status: decided. The user chose named sections, not nodes. No published package changes yet.
 
-## Question
+## Decision
+
+**Zelkova uses named sections in `run()`, and it draws a diagram of each run.** Zelkova
+does not add nodes.
+
+The user wants a diagram that the code defines, with no separate task to draw it. The user
+chose the path of each run over a full diagram before a run. So the reason for nodes is
+gone, and named sections cost less.
+
+The part "Named sections" states the design and the result of its prototype. The parts
+after it are the earlier study of nodes (#922). They stay as the reason for the decision.
+
+## Named sections
+
+A developer gives a name to a part of `run()`. The rest of the code stays plain TypeScript:
+
+```ts
+const section = sections(ctx);
+const draft = await section('Draft report', () => this.llm.generate('draft-report', { ... }));
+```
+
+In the core, the call becomes `ctx.section(name, fn)`.
+
+This diagram comes from the log of one run of the port. A test compares the two. The run
+restarted two times:
+
+```mermaid
+flowchart TD
+    start_([start])
+    s1["Load sales<br/>completed"]:::completed
+    s2["Supplier report<br/>completed"]:::completed
+    s3["Draft report<br/>completed<br/>waited for: approval of send_invoice_reminder × 2"]:::completed
+    s4["Approve<br/>completed<br/>waited for: approve"]:::completed
+    s5["Save report<br/>completed"]:::completed
+    end_([succeeded])
+    start_ --> s1
+    s1 --> s2
+    s2 --> s3
+    s3 --> s4
+    s4 --> s5
+    s5 --> end_
+    classDef completed fill:#dcfce7,stroke:#16a34a,color:#14532d
+```
+
+### Evidence
+
+All paths are in `examples/monthly-sales-report/test/`. The prototype uses only the public
+API of `@zelkovajs/core`.
+
+| File | Content |
+| --- | --- |
+| `support/sections/sections.ts` | the prototype: the sections, the path of a run and the Mermaid function |
+| `support/sections/monthly-sales-report.sections.ts` | the port |
+| `workflow-sections.test.ts` | the tests of the port, a loop, a failure, a cancel and a timeout |
+| `workflow-sections-postgres.test.ts` | the port on DBOS with a real PostgreSQL server, with two restarts |
+
+The last test needs a server URL in `ZELKOVA_TEST_POSTGRES_URL`. Without it, the test skips. It passed on PostgreSQL 16.
+
+### The two ports
+
+| Part | Current | Sections | Nodes |
+| --- | --- | --- | --- |
+| Decorator and types | 9 | 9 | 29 |
+| Class | 32 | 42 | 40 |
+| Total | 41 | 51 | 69 |
+
+- The port gives the same results, tool calls and model calls as the current workflow.
+- The names of the steps, the waits and the model calls do not change.
+- The diagram shows each approval of an invoice reminder. The diagram of the nodes hides it.
+- A section adds a function around its code. A value that a later section needs must be the
+  return value of that function.
+
+### How it works
+
+- A section saves one step at its start and one at its end: `section-3/Draft report/start`
+  and `section-3/Draft report/completed`. The number lets a section run again in a loop.
+- Each step, wait and model call between the two marks belongs to the section. So a model
+  call needs no prefix, and the developer cannot forget one.
+- Zelkova does not save the value of a section. After a restart, its body runs again, and each
+  finished step returns its saved result.
+- A section with an error saves the mark `failed`. This is also true if `run()` catches the error.
+- A run that stops in a section saves no end mark. The status of the run then gives the
+  status of the section: `waiting`, `cancelled` or `failed`.
+- Each section name gives one box. A section that runs again adds an edge back to its box.
+
+### Limits
+
+- The diagram shows only the path that the run took. A workflow with no run has no diagram.
+- Two sections cannot be open at the same time. So a section cannot hold a section, and two
+  sections cannot run in parallel. The prototype refuses both.
+- The diagram does not show work outside a section. A workflow with no section gives only
+  the start and the end.
+- New sections add steps to a run. So a workflow that gets sections needs a new `version`.
+- Each section costs two more saved steps.
+
+### What the core must change
+
+- **The API.** Add `ctx.section`.
+- **The marks.** Save them as steps of the core with a `$` name, so that the list of steps
+  does not show them.
+- **The source.** The prototype reads the log. The log can lose entries, and a different
+  retention can delete them. The core must read the saved steps and the table `run_waits`.
+- **The tool of an approval.** The log of an approval wait does not name its tool. The
+  prototype takes the name from the tool call after the answer. So an open or declined
+  approval shows only "approval of a tool call". The core must save the tool with the wait.
+- **The route and the console.** Give the section runs in the API, and draw them on the run page.
+- **Rights.** Only the starter and an administrator read the steps and the log of a run. The
+  user must decide if an approver sees the names and the status of the sections.
+
+## Question (#922)
 
 The console cannot show the logic of a workflow, because `run()` is free code. The
 proposal is a node abstraction. A developer writes any logic in a node, and a workflow
@@ -13,7 +122,9 @@ is the connection of its nodes. The console then draws the graph that the core e
 This record answers nine questions about that design. A prototype and a port of
 `monthly-sales-report` give the evidence.
 
-## Recommendation
+## Recommendation of the nodes study
+
+The user did not follow this recommendation. The part "Decision" states the result.
 
 **Continue, with nodes as an option next to `run()`.** Do not make nodes mandatory.
 
@@ -290,10 +401,10 @@ The nodes do not unify the level of description by themselves. A workflow with o
 that does all the work is a correct flow. The core cannot find it. A guide and a review
 must set the level.
 
-## The decision of the user
+## The answers of the user
 
-1. Continue with nodes as an option, change the design, or stop.
-2. If the answer is "continue": does `run()` stay with no end date? This record says yes.
-3. Is a diagram before a run necessary? If a view of each run is sufficient, named
-   sections in `run()` cost much less.
-4. Can the approver see the node runs of a run?
+1. Nodes or a different design? Named sections. The part "Decision" states the reason.
+2. Does `run()` stay with no end date? Yes. Sections are a part of `run()`.
+3. Is a diagram before a run necessary? No. The path of each run is sufficient.
+4. Can the approver see the parts of a run? This question is open. The implementation of
+   sections needs the answer.
