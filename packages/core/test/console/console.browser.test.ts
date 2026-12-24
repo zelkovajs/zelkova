@@ -2602,12 +2602,15 @@ describe('console in the browser', () => {
   it('schedules: the list shows the workflow names without links when GET /v1/workflows fails', async () => {
     await scheduleId('no-workflows-report', await serviceAccount('no-workflows-job', 'No workflows job', ['reporter']));
     const { page, problems } = await signedIn(instance.alice);
-    await page.route('**/v1/workflows', (route) =>
-      route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'The server failed.' } } }),
-    );
-    const failed = page.waitForResponse((response) => new URL(response.url()).pathname === '/v1/workflows');
+    let reads = 0;
+    await page.route('**/v1/workflows', (route) => {
+      reads += 1;
+      return route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'The server failed.' } } });
+    });
     await page.goto('/admin/schedules');
-    expect((await failed).status()).toBe(500);
+    // The console tries a failed read again once. After the second answer, the read has failed.
+    await expect.poll(() => reads, PAGE_WAIT).toBe(2);
+    await page.waitForLoadState('networkidle');
     const row = page.locator('tr', { hasText: 'no-workflows-report' });
     await row.getByRole('cell', { name: 'monthly-sales-report', exact: true }).waitFor();
     expect(await row.getByRole('link').count()).toBe(0);
