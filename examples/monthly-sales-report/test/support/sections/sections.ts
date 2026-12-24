@@ -65,10 +65,11 @@ export function sectionRuns(entries: readonly LogEntry[], status: RunView['statu
       if (run !== undefined && event !== 'start') run.status = event;
       open = event === 'start' ? run : undefined;
     } else if (kind === 'wait' && meta?.['event'] === 'opened') {
-      open?.waits.push(name.endsWith('/approval') ? APPROVAL : name);
-    } else if (kind === 'tool.call' && meta?.['approver'] !== undefined && open?.waits.includes(APPROVAL)) {
-      // The log of an approval wait does not name its tool. The call after the answer names it. A declined call has no such entry.
-      open.waits[open.waits.lastIndexOf(APPROVAL)] = `approval of ${name}`;
+      open?.waits.push(/\/tool-\d+-\d+\/approval$/.test(name) ? APPROVAL : name);
+    } else if (kind === 'tool.call' && meta?.['approver'] !== undefined && open?.waits.at(-1) === APPROVAL) {
+      // The log of an approval wait does not name its tool. The call after the answer names it.
+      // A declined call has no such entry, and a retry of the call has more than one. So only the last wait gets the name.
+      open.waits[open.waits.length - 1] = `approval of ${name}`;
     }
   }
   return [...runs.values()];

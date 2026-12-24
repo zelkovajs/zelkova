@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { Workflow } from '@zelkovajs/core';
 import type { WorkflowContext } from '@zelkovajs/core';
+import type { LogEntry } from '@zelkovajs/core/contracts';
 import { createTestingModule, fakeContext, fakeFileContext, scriptedLlm } from '@zelkovajs/core/testing';
 import type { ScriptedTurn, TestCaller, TestRun, TestingModule } from '@zelkovajs/core/testing';
 
@@ -155,6 +156,22 @@ expect(record).toContain(await diagram(t, run));
     await run.decline('Not now.', { as: ALICE });
     await run.approve({ as: ALICE });
     expect((await path(t, run))[1]).toBe('Draft report | completed | approval of a tool call | approval of send_invoice_reminder');
+  });
+});
+
+describe('the waits of a section', () => {
+  const entry = (kind: string, name: string, meta = {}) => ({ kind, name, outcome: 'ok', meta }) as unknown as LogEntry;
+  const start = entry('step', 'section-1/Draft/start');
+  const opened = (name: string) => entry('wait', name, { event: 'opened' });
+  const call = entry('tool.call', 'send', { approver: 'acc_1' });
+
+  it('keeps a declined approval without a tool when the next approved call retries', () => {
+    const [run] = sectionRuns([start, opened('draft/tool-1-1/approval'), opened('draft/tool-2-1/approval'), call, call], 'running');
+    expect(run?.waits).toEqual(['approval of a tool call', 'approval of send']);
+  });
+
+  it('keeps the name of a wait of the workflow that ends with "/approval"', () => {
+    expect(sectionRuns([start, opened('manager/approval')], 'waiting')).toEqual([{ name: 'Draft', status: 'waiting', waits: ['manager/approval'] }]);
   });
 });
 
