@@ -1,17 +1,22 @@
 # 0013. Workflow nodes
 
-- Issues: #922 (nodes), #924 (the prototype of named sections), #926 (`ctx.section`)
+- Issues: #922 (nodes), #924 (the prototype of named sections), #926 (`ctx.section`), #932 (the diagram of the workflow)
 - Date: 2026-12-24
-- Status: decided. The user chose named sections, not nodes. #926 adds them to the core and the console.
+- Status: decided. The user chose named sections, not nodes. #926 adds them to the core and the console. #932 makes them the definition of the workflow diagram.
 
 ## Decision
 
-**Zelkova uses named sections in `run()`, and it draws a diagram of each run.** Zelkova
-does not add nodes.
+**The sections in `run()` define the workflow, and Zelkova draws the workflow from them.**
+Zelkova does not add nodes.
 
-The user wants a diagram that the code defines, with no separate task to draw it. The user
-chose the path of each run over a full diagram before a run. So the reason for nodes is
-gone, and named sections cost less.
+The user wants a diagram that the code defines, with no separate task to draw it. The
+first version drew only the path of each run (#926), and then the latest run on the page of
+the workflow (#928). The user refused that model: a workflow does not change between its
+runs, and a run shows only its process. The user then chose to keep the definition in
+`run()` with strict sections (#932).
+
+- The page of a workflow shows the workflow: each section and each path, with no run.
+- The page of a run shows the process: the path that it took, with the status.
 
 The part "Named sections" states the design and the result of its prototype. The parts
 after it are the earlier study of nodes (#922). They stay as the reason for the decision.
@@ -87,9 +92,21 @@ The example now uses sections in its version 7.
 - The new column `run_waits.tool` holds the tool of an approval. The diagram thus names the
   tool while the approval is open, and after a decline.
 
+### The diagram of the workflow (#932)
+
+- At startup, the core parses the source of `run()` with `acorn` and follows its paths. It
+  executes nothing. `packages/core/src/runtime/workflow-diagram.ts` holds the code.
+- Each section must be directly in `run()` with a fixed name. If one is not, the instance
+  does not start. So the diagram never misses a section that `run()` holds.
+- The core cannot see a section in a helper function that gets `ctx`. Such a section fails
+  the run, so a run cannot leave its diagram.
+- An arrow holds the code of its condition. A person who may start the workflow can read it.
+- The reader does not calculate values. So the diagram can show a path that no run takes,
+  for example when two conditions exclude each other.
+
 ### Limits
 
-- The diagram shows only the path that the run took. A workflow with no run has no diagram.
+- The view of a run shows only the path that the run took.
 - Two sections cannot be open at the same time. So a section cannot hold a section, and two
   sections cannot run in parallel. The core refuses both.
 - The diagram does not show work outside a section. A run with no section has no diagram.
@@ -103,6 +120,8 @@ The example now uses sections in its version 7.
 | Read the log, as the prototype did | The log can drop entries, and it has its own retention time. |
 | A new table for the sections | The saved steps of the engine hold the order already. |
 | Mermaid in the console | It is a large library for one column of boxes. |
+| A diagram that is possibly not complete | A reader cannot trust it. A refused section at startup is clear. |
+| A declared flow next to `run()` | Two places define one workflow, and they can differ. |
 
 ### Rights
 

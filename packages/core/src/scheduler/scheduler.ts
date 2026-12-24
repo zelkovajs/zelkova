@@ -21,6 +21,7 @@ import type {
 } from '../contracts/index.js';
 import type { AccessManagement } from '../access/index.js';
 import type { Logger } from '../logger/index.js';
+import { workflowView } from '../runtime/index.js';
 import type { Router, WorkflowDefinition, WorkflowRegistry } from '../runtime/index.js';
 import { LOST, unlessLost } from '../store/index.js';
 import type { EncContext, StoreContribution, SystemStore, Transaction } from '../store/index.js';
@@ -714,7 +715,7 @@ export function createScheduler(options: SchedulerOptions): RunningScheduler {
       return workflows
         .all()
         .filter((workflow) => workflow.managedBy === undefined)
-        .map(({ name, description, version, inputSchema }) => ({ name, description, version, inputSchema }))
+        .map(workflowView)
         .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     },
   };

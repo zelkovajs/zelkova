@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { Workflow } from '../../../src/runtime/index.js';
+import type { WorkflowContext } from '../../../src/runtime/index.js';
 
 /** The permission that answers the approval waits of the console tests. The role `approver` grants it. */
 export const APPROVE_PERMISSION = 'reports:approve';
@@ -17,8 +18,17 @@ export const APPROVE_PERMISSION = 'reports:approve';
   answerPermissions: [APPROVE_PERMISSION],
 })
 export class MonthlySalesReport {
-  async run(): Promise<unknown> {
-    return null;
+  // No console test executes this function. The workflow page shows its sections.
+  async run(input: { month: string }, ctx: WorkflowContext): Promise<unknown> {
+    const rows = await ctx.section('Load sales', async () => [input.month]);
+    if (rows.length > 100) await ctx.section('Summarize <b>rows</b>', async () => null);
+    for (;;) {
+      await ctx.section('Draft report', async () => null);
+      const approved = await ctx.section('Approve', async () => true);
+      if (approved) break;
+    }
+    if (input.month < '2026-01') return null;
+    return ctx.section('Save report', async () => null);
   }
 }
 

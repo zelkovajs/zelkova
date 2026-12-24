@@ -311,6 +311,9 @@ importers:
       '@zelkovajs/adapter-kit':
         specifier: workspace:^
         version: link:../adapter-kit
+      acorn:
+        specifier: 8.19.0
+        version: 8.19.0
       better-auth:
         specifier: 1.7.29
         version: 1.7.29(@opentelemetry/api@1.10.0)(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(vite@8.3.8(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(vue@3.5.46(typescript@6.0.3))

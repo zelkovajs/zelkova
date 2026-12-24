@@ -17,11 +17,11 @@ console at the address in `server.publicUrl`, for example `http://localhost:8080
 | Home | `/home` | The count of the runs that wait for your answer, the workflows and the recent runs |
 | Inbox | `/inbox` | The runs that wait for your answer, and the browser connections that you must log in to again |
 | Workflows | `/workflows` | Each workflow with its description and its version |
-| A workflow | `/workflows/<name>` | A form from the input schema of the workflow, and the diagram of your latest run of it |
+| A workflow | `/workflows/<name>` | A form from the input schema of the workflow, and the diagram of the workflow |
 | Runs | `/runs` | The runs of the person, page by page. With the permission `zelkova:runs-all`, the field **Show** also gives **All runs** and each account. Those lists show the account and the trigger of each run, for example `schedule` |
 | Connections | `/connections`, `/connections/<name>` | The browser connections that you own. A person with `zelkova:adapters` sees each connection. The section [Connections](#connections) states the page |
 | Login view | `/connections/<name>/login` | The screen of the site of a browser connection, for a login in the console. The section [Log in in the console](#log-in-in-the-console) states the page |
-| A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the diagram, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
+| A run | `/runs/<id>` | The status, the times, the cancel reason, the restricted models, the process, the steps, the result or the error, the open question with its answer form, and the logs of the run. The starter and an administrator can cancel the run |
 | My account | `/account` | Your profile, your permissions, your passkeys, two-factor sign-in, your chat accounts and the clients that have access to your account. The section [My account](#my-account) states the page |
 | People | `/admin/people` | The people and the service accounts of the instance. An administrator invites a person, creates a service account, issues and revokes its credentials, assigns roles and suspends an account. An administrator also removes the link of a chat account and a block of the link by email. Only for the permission `zelkova:accounts` |
 | Roles | `/admin/roles` | Each role of the roles file with its permissions and the accounts that hold it. The page only shows the roles. Only for the permission `zelkova:roles` |
@@ -943,10 +943,19 @@ of the status without a reload. The page also reads the sections, the steps and 
 run again when the status changes. The lists refresh every 15 seconds while the
 browser tab is visible.
 
-## The diagram of a run
+## The diagram of a workflow
 
-If the workflow names its parts with
-[`ctx.section`](./workflows-and-runs.md#sections), the page shows them as a diagram.
+If the code of the workflow has [sections](./workflows-and-runs.md#sections), the page of
+the workflow shows its diagram below the form. The diagram has one box for each section
+and one arrow for each path. An arrow shows the condition of its path as the code states
+it. Move the pointer to a long condition to read more of it.
+
+The diagram comes from the code, so it is the same for each person and it needs no run.
+The page reads `GET /v1/workflows`.
+
+## The process of a run
+
+The page of a run shows the sections that the run started, under **Process**.
 Each section name gives one box, in the order of the first start. A box shows the status
 of the section. If a section ran more than one time, the box shows the count, and an
 arrow goes back to it.
@@ -955,20 +964,10 @@ The person who started the run and an administrator with `zelkova:runs-all` also
 waits of each section. For the approval of a tool call, the box shows the tool. A person
 who can only answer the question of the run sees only the names and the status.
 
-The diagram shows only the path that the run took. A run with no section shows no
-diagram. The page reads the sections again when the status of the run changes. Before the
+The process shows only the path that the run took. A run with no section shows no
+process. The page reads the sections again when the status of the run changes. Before the
 end of the run, it also reads them every 15 seconds. The page reads
 `GET /v1/runs/<id>/sections`.
-
-### The diagram on the page of a workflow
-
-The page of a workflow shows the diagram of your latest run of that workflow, below the
-form. The page also shows the start time, the status and the version of that run, with a
-link to the run. If the run used an older version of the workflow, the page says so.
-
-The names of the sections come only from a run. If you have no run of the workflow, or
-the latest run has no section yet, the page shows no diagram. An administrator also sees
-only their own latest run here. The page reads `GET /v1/runs?workflow=<name>&limit=1`.
 
 ## The steps of a run
 

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createTestingModule, fakeContext, fakeFileContext, scriptedLlm } from '@zelkovajs/core/testing';
 import type { ScriptedTurn, TestCaller, TestingModule } from '@zelkovajs/core/testing';
 
+import { workflowDiagram } from '../../../packages/core/src/runtime/workflow-diagram.js';
 import { CrmContext } from '../src/contexts/crm.context.js';
 import type { Customer, ReminderRequest } from '../src/queries/crm.js';
 import { roles } from '../src/roles.js';
@@ -181,6 +182,32 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
 
     await run.answer({ approve: true }, { as: BOB });
     expect(run.sections.map(({ name }) => name)).toEqual(['Load sales', 'Draft report', 'Approve', 'Save report']);
+  });
+
+  it('defines its diagram in run(), and each run follows the arrows of the diagram', async () => {
+    const { diagram } = workflowDiagram(MonthlySalesReport.prototype.run);
+    expect(diagram).toEqual({
+      sections: ['Load sales', 'Supplier report', 'Draft report', 'Approve', 'Save report'],
+      arrows: [
+        { from: 0, to: 1 },
+        { from: 1, to: 2, when: 'input.supplier' },
+        { from: 2, to: 3 },
+        { from: 1, to: 3, when: '!input.supplier' },
+        { from: 3, to: 4 },
+        { from: 4, to: 5, when: 'approve' },
+        { from: 4, to: 6, when: '!approve' },
+        { from: 5, to: 6 },
+      ],
+    });
+
+    for (const approve of [true, false]) {
+      const { t } = await testing();
+      const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' });
+      await run.answer({ approve }, { as: BOB });
+      const path = [0, ...run.sections.map(({ name }) => diagram!.sections.indexOf(name) + 1), diagram!.sections.length + 1];
+      for (const [index, to] of path.slice(1).entries()) expect(diagram!.arrows).toContainEqual(expect.objectContaining({ from: path[index], to }));
+      await t.close();
+    }
   });
 
   it('refuses a caller without crm:read, and the model gets no call', async () => {

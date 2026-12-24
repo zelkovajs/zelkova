@@ -199,7 +199,7 @@ function RunSteps({ steps }: { steps: UseQueryResult<StepView[]> }) {
  * Only the starter and an administrator may read the steps. Each other person gets a
  * `404`, so the same answer also tells the page to show no Cancel button.
  */
-export function useRunList<T>(kind: 'run-steps' | 'run-sections', path: string, status: RunStatus | undefined) {
+function useRunList<T>(kind: 'run-steps' | 'run-sections', path: string, status: RunStatus | undefined) {
   const queryClient = useQueryClient();
   const list = useQuery({
     queryKey: [kind, path],

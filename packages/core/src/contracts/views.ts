@@ -104,6 +104,20 @@ export interface SectionList {
   items: SectionView[];
 }
 
+/** An arrow of a workflow diagram. The position 0 is the start, `n` is `sections[n - 1]`, and the position after the last section is the end. */
+export interface WorkflowArrow {
+  from: number;
+  to: number;
+  /** The condition of the path, as the code states it. Absent for a path without a condition. */
+  when?: string;
+}
+
+/** The sections of a workflow in the order of its code, and each path between them. */
+export interface WorkflowDiagram {
+  sections: string[];
+  arrows: WorkflowArrow[];
+}
+
 /**
  * A workflow with its input schema as a JSON Schema. `GET /v1/workflows` gives only the
  * workflows that the caller may start. `GET /v1/admin/schedules/workflows` gives each workflow.
@@ -113,6 +127,8 @@ export interface StartableWorkflow {
   description: string;
   version: number;
   inputSchema: object;
+  /** Absent for a workflow with no `ctx.section`. */
+  diagram?: WorkflowDiagram;
 }
 
 /** The body of `GET /v1/workflows`. The list has no other page, so it has no `next`. */

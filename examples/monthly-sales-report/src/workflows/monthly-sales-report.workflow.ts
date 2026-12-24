@@ -89,8 +89,8 @@ export function reportPath(input: SalesQuery): string {
  * `true`, the step `supplier-report` downloads the supplier report of the month from the
  * supplier portal and saves the file. The report then ends with the numbers of that file.
  *
- * Version 7 gives a name to each part of the run with `ctx.section`. The console draws
- * these sections as the diagram of the run.
+ * Version 7 gives a name to each part of the workflow with `ctx.section`. The console draws
+ * the diagram of the workflow from these sections.
  */
 // #region workflow
 @Workflow({

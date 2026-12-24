@@ -78,18 +78,6 @@ export function recentRunsQuery(limit: number) {
   });
 }
 
-/**
- * The newest run of the person for one workflow, or `null` if the person has no run of it.
- * The key is not below `runs`. A start waits for the refresh of `runs`, and it must not wait for this list.
- */
-export function latestRunQuery(workflow: string) {
-  return queryOptions({
-    queryKey: ['latest-run', workflow],
-    queryFn: async ({ signal }) => (await api.request<RunPage>(`/v1/runs?${new URLSearchParams({ workflow, limit: '1' }).toString()}`, { signal })).items[0] ?? null,
-    refetchInterval: LIST_REFRESH_MS,
-  });
-}
-
 /** The path of `GET /v1/runs?waiting=mine`: the runs with an open wait that the person may answer. */
 export function waitingRunsPath(limit: number, cursor?: string): string {
   const query = new URLSearchParams({ waiting: 'mine', limit: String(limit) });

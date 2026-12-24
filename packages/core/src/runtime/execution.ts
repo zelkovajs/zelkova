@@ -83,9 +83,6 @@ export const FINISH_STEP = '$finish';
 /** The engine name of a mark of a section: `$section:<n>:start` or `$section:<n>:end`. */
 export const SECTION_PREFIX = '$section:';
 
-/** The name of a section: one line of 1 to 100 characters, with no space at its ends. The API shows it as plain text. */
-const SECTION_NAME = /^\S(?:.{0,98}\S)?$/u;
-
 /** The jitter of a retry backoff: ±20%. */
 export const BACKOFF_JITTER = 0.2;
 
@@ -743,15 +740,16 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
      */
     const section = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
       checkStopped();
-      if (typeof name !== 'string' || !SECTION_NAME.test(name)) {
-        throw new ZelkovaError('internal', 'A section needs a name of one line with 1 to 100 characters, and no space at its start or end.');
-      }
       const current = frames.getStore()?.current;
       if (current !== undefined) {
         throw new ZelkovaError('internal', `The section "${name}" runs inside the step "${current.name}".`, { section: name, step: current.name });
       }
       if (openSection !== undefined) {
         throw new ZelkovaError('internal', `The section "${name}" starts before the section "${openSection}" ends.`, { section: name, open: openSection });
+      }
+      // The startup reads the sections in `run()`. A section in a helper function would run outside the diagram.
+      if (workflow.diagram?.sections.includes(name) !== true) {
+        throw new ZelkovaError('internal', `The section "${name}" is not directly in run(), so the diagram of the workflow does not show it.`, { section: name });
       }
       openSection = name;
       const prefix = `${SECTION_PREFIX}${++sections}`;

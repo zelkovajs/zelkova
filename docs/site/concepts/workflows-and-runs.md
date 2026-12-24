@@ -58,25 +58,44 @@ caller gets `not_found`, also a person who may answer a wait of the run.
 
 ## Sections
 
-A section gives a name to a part of the run. `ctx.section` runs a function and returns
-its value. The console draws the sections of each run as
-[a diagram](./console.md#the-diagram-of-a-run). You write only the names, and the
-diagram shows what the run did:
+The sections in `run()` define the diagram of the workflow. `ctx.section` gives a name to
+a part of the workflow, runs a function and returns its value:
 
 <<< ../../../examples/monthly-sales-report/src/workflows/monthly-sales-report.workflow.ts#draft-section
+
+At startup, Zelkova reads the code of `run()`. It finds each section, and each path between
+the sections: `if`, `else`, `switch`, a loop, an early `return` and `catch`. So you do no
+separate work for a diagram. The console shows two views:
+
+- The page of a workflow shows [the diagram of the workflow](./console.md#the-diagram-of-a-workflow),
+  with each path and its condition. It needs no run.
+- The page of a run shows [the process of the run](./console.md#the-process-of-a-run): the
+  path that it took, with the status of each section.
 
 A section can hold steps, waits and model calls. It does not change their names, and it
 does not save the value of the function. After a restart, the function runs again, and
 each finished step in it returns its saved result. So do the work of a section in steps.
 
+- Call `ctx.section` directly in `run()`, not in a function inside it. Give the name as a
+  fixed text. If a section does not follow this rule, the instance does not start, and the
+  error names the workflow and the section.
+- Do not put a section in a `finally` block. The instance then does not start.
 - A name is one line of 1 to 100 characters. The server stores it as plain text, and an
   approver sees it. Do not put data into a name.
 - A section can run again with the same name, for example in a loop.
 - Two sections cannot be open at the same time. So a section cannot hold a section, and
-  two sections cannot run in parallel. A section also cannot run inside a step. Each of
-  these mistakes fails with `internal`.
-- The diagram does not show work outside a section. It also does not show a path that the
-  run did not take.
+  two sections cannot run in parallel. A section also cannot run inside a step.
+- Zelkova does not read a helper function that gets `ctx`. A section that starts there
+  fails the run with `internal`.
+- The diagram does not show work outside a section.
+
+::: warning
+The diagram shows the code of each condition, for example `amount > 1000`. Each person who
+may start the workflow can read it. Do not put a secret into a condition.
+:::
+
+`GET /v1/workflows` gives the diagram of each workflow as `diagram`. A workflow with no
+section has no `diagram`.
 
 `GET /v1/runs/<id>/sections` returns the sections of a run in order. Each item holds the
 name and the status: `running`, `waiting`, `completed`, `failed` or `cancelled`. For the

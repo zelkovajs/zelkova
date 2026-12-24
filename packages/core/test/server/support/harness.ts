@@ -18,7 +18,7 @@ import { llmContribution } from '../../../src/llm/index.js';
 import { createLogger, loggerContribution } from '../../../src/logger/index.js';
 import type { RunningLogger } from '../../../src/logger/index.js';
 import { Workflow, createRuntime, defineWorkflows, runStarters, runtimeContribution } from '../../../src/runtime/index.js';
-import type { RunningRuntime } from '../../../src/runtime/index.js';
+import type { RunningRuntime, WorkflowContext } from '../../../src/runtime/index.js';
 import { envMasterKeyProvider, migrate, openSystemStore } from '../../../src/store/index.js';
 import type { Database, OpenSystemStore, StoreContribution, StoreOptions } from '../../../src/store/index.js';
 
@@ -52,8 +52,8 @@ export class MonthlySalesReport {
 
 @Workflow({ name: 'weekly-digest', description: 'Writes the weekly digest.', input: z.object({}), version: 1, permissions: ['reports:run'] })
 export class WeeklyDigest {
-  async run(): Promise<unknown> {
-    return null;
+  async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
+    return ctx.section('Write', async () => null);
   }
 }
 
