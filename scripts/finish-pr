@@ -48,9 +48,8 @@ if [ -n "$dir" ]; then
   git worktree remove "$dir"
 fi
 git worktree prune
-if [ -n "$(git ls-remote --heads origin "$branch")" ]; then
-  git push -q origin --delete "$branch"
-fi
+# The delete-merged-branch workflow can delete the branch at the same time.
+sh scripts/delete-merged-branch "$branch" "$head" >/dev/null
 git branch -D "$branch" 2>/dev/null || true
 git fetch -q --prune
 sh scripts/release-claim "$issue"

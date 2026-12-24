@@ -757,6 +757,64 @@ class FinishPr(Repo):
         self.assertNotEqual(self.git("sh scripts/finish-pr 9").returncode, 0)
         self.assertIn("refs/heads/fix/7-a", self.git("git ls-remote origin", check=True).stdout)
 
+    def test_a_branch_that_the_workflow_deleted_first_passes(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        self.answer({"--json state,headRefName": f"MERGED fix/7-a staging {self.head('fix/7-a')}",
+                     "--json state --jq": "OPEN"})
+        self.git("git push -q --no-verify origin --delete fix/7-a", check=True)
+        result = self.git("sh scripts/finish-pr 9")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("issue close 7", self.gh_calls())
+
+
+class DeleteMergedBranch(Repo):
+    def delete(self, branch, sha=None):
+        return self.git(["sh", "scripts/delete-merged-branch", branch, sha or self.head("staging")])
+
+    def push(self, *branches):
+        for branch in branches:
+            self.git(f"git push -q --no-verify origin staging:refs/heads/{branch}", check=True)
+
+    def heads(self):
+        out = self.git("git ls-remote --heads origin", check=True).stdout
+        return {line.split("refs/heads/")[1] for line in out.splitlines()}
+
+    def test_a_task_branch_and_a_hotfix_branch_go_away(self):
+        self.push("fix/7-a", "hotfix/8-b", "fix/7-a-b")
+        for branch in ("fix/7-a", "hotfix/8-b"):
+            result = self.delete(branch)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.heads(), {"staging", "fix/7-a-b"})
+
+    def test_a_protected_or_unknown_branch_stays(self):
+        self.push("main", "gh-pages")
+        for branch in ("main", "staging", "gh-pages"):
+            result = self.delete(branch)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Keep it", result.stdout)
+        self.assertEqual(self.heads(), {"main", "staging", "gh-pages"})
+
+    def test_a_branch_with_a_new_commit_stays(self):
+        merged = self.head("staging")
+        self.git("git commit -q --no-verify --allow-empty -m new", check=True)
+        self.push("fix/7-a")
+        result = self.delete("fix/7-a", merged)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("fix/7-a", self.heads())
+
+    def test_a_branch_that_is_gone_passes(self):
+        result = self.delete("fix/7-a")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_origin_that_does_not_answer_fails(self):
+        self.git("git remote set-url origin /nowhere", check=True)
+        self.assertNotEqual(self.delete("fix/7-a").returncode, 0)
+
+    def test_the_workflow_runs_only_for_a_merge_in_this_repository(self):
+        text = (ROOT / ".github/workflows/delete-merged-branch.yml").read_text()
+        self.assertIn("    if: github.event.pull_request.merged && "
+                      "github.event.pull_request.head.repo.full_name == github.repository\n", text)
+
 
 if __name__ == "__main__":
     unittest.main()
