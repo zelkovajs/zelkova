@@ -158,7 +158,7 @@ flowchart LR
     finish --> next["$section:2:start"]
 ```
 
-- **Definition.** At startup, `workflow-diagram.ts` parses the source of `run()` and makes the diagram: the sections and the paths between them. A section that is not directly in `run()`, or that has no fixed name, stops the startup. A section from a helper function fails the run.
+- **Definition.** At startup, `workflow-diagram.ts` parses the source of `run()` and makes the diagram: the sections and the paths between them. A section that is not directly in `run()`, or that has no fixed name, stops the startup. If `run()` has no section with the same name, a section from a helper function fails the run.
 - **Order.** The run service reads the saved steps in order. Each wait between the two marks belongs to the section. So two sections cannot be open at the same time.
 - **Status.** The end mark gives "completed" or "failed". A run that stops saves no end mark, so the open section gets its status from the run.
 - **Replay.** The marks are engine steps, so a replay does not save them again. The body of a section runs again, and its finished steps return their saved results.

@@ -1,5 +1,5 @@
 import { parse } from 'acorn';
-import type { AnyNode, CallExpression, Expression, Function as FunctionNode } from 'acorn';
+import type { AnyNode, CallExpression, Comment, Expression, Function as FunctionNode, Pattern } from 'acorn';
 
 import type { WorkflowDiagram } from '../contracts/index.js';
 
@@ -57,10 +57,33 @@ class Reader {
   /** The places where the code of the open `try` can fail. */
   private failures: Places | null = null;
 
+  /** The variables that hold the context: the parameter of `run()`, and each variable that gets it. */
+  private readonly contexts = new Set<string>();
+
   constructor(
     private readonly source: string,
-    private readonly ctx: string,
+    private readonly comments: readonly Comment[],
   ) {}
+
+  /** Records that a pattern gets the context: a parameter, or a variable such as `const c = ctx`. */
+  bindContext(pattern: Pattern | undefined): void {
+    if (pattern?.type === 'AssignmentPattern') this.bindContext(pattern.left);
+    else if (pattern?.type === 'Identifier') this.contexts.add(pattern.name);
+    else if (pattern?.type === 'ObjectPattern') {
+      for (const property of pattern.properties) {
+        if (property.type === 'RestElement') this.bindContext(property.argument);
+        else if (property.key.type === 'Identifier' && property.key.name === 'section') this.problems.push('`section` comes from a destructured context. Call `ctx.section` directly in run().');
+      }
+    }
+  }
+
+  /** True if the code uses `ctx.section`. It also finds each variable that gets the context. */
+  usesSections(node: AnyNode): boolean {
+    if (node.type === 'VariableDeclarator' && node.init && this.isCtx(node.init)) this.bindContext(node.id);
+    if (node.type === 'MemberExpression' && this.isCtx(node.object) && this.memberName(node) === 'section') return true;
+    // Each child is necessary, because a later one can give the context to a variable.
+    return childrenOf(node).map((child) => this.usesSections(child)).includes(true) || this.problems.length > 0;
+  }
 
   private either(a: Condition, b: Condition): Condition {
     if (a === null || b === null) return null;
@@ -100,7 +123,7 @@ class Reader {
   }
 
   private isCtx(node: AnyNode): boolean {
-    return node.type === 'Identifier' && node.name === this.ctx;
+    return node.type === 'Identifier' && this.contexts.has(node.name);
   }
 
   private isSection(node: AnyNode): boolean {
@@ -113,18 +136,29 @@ class Reader {
     return node.property.type === 'Literal' && typeof node.property.value === 'string' ? node.property.value : undefined;
   }
 
+  /** The code between two positions, without its comments. */
+  private slice(start: number, end: number): string {
+    let text = '';
+    let at = start;
+    for (const comment of this.comments.filter((one) => one.start >= start && one.end <= end)) {
+      text += this.source.slice(at, comment.start);
+      at = comment.end;
+    }
+    return text + this.source.slice(at, end);
+  }
+
   /** The code of a condition on one line. The name of a section replaces its call. */
   private text(node: AnyNode): string {
     let text = '';
     let at = node.start;
     const visit = (child: AnyNode): void => {
       if (this.isSection(child)) {
-        text += this.source.slice(at, child.start) + `'${this.nameOf(child as CallExpression) ?? '…'}'`;
+        text += this.slice(at, child.start) + `'${this.nameOf(child as CallExpression) ?? '…'}'`;
         at = child.end;
       } else for (const next of childrenOf(child)) visit(next);
     };
     visit(node);
-    return (text + this.source.slice(at, node.end)).replace(/\s+/g, ' ').trim();
+    return (text + this.slice(at, node.end)).replace(/\s+/g, ' ').trim();
   }
 
   private yes(node: Expression): string | null {
@@ -166,7 +200,7 @@ class Reader {
 
   /** The start of a call, for an error message. */
   private quote(node: AnyNode): string {
-    const text = this.source.slice(node.start, node.end).replace(/\s+/g, ' ');
+    const text = this.slice(node.start, node.end).replace(/\s+/g, ' ');
     return `\`${text.length > 40 ? `${text.slice(0, 40)}…` : text}\``;
   }
 
@@ -196,6 +230,16 @@ class Reader {
     const [yes, no] = [this.yes(node), this.no(node)];
     if (yes !== null) this.opposites.set(cut(yes), cut(no)).set(cut(no), cut(yes));
     return [when(after, yes), when(after, no)];
+  }
+
+  /** Follows `left && right`, or `left &&= right`, if a section is in the right part. */
+  private shortCircuit(left: AnyNode, right: AnyNode, operator: string, places: Places): Places {
+    const from = this.walk(left, places);
+    if (!this.holdsSection(right)) return this.walk(right, from);
+    const value = this.text(left);
+    const [yes, no] = [this.yes(left as Expression), this.no(left as Expression)];
+    const [go, stay] = operator === '&&' ? [yes, no] : operator === '||' ? [no, yes] : [`${value} == null`, `${value} != null`];
+    return this.join(this.walk(right, when(from, go)), when(from, stay));
   }
 
   /** True if a statement holds no section and no exit to a place outside it. Its own `break` does not change the path. */
@@ -276,14 +320,11 @@ class Reader {
         // A branch with no section and no exit does not change the path, so its condition is not necessary.
         return this.changes === before && !this.holdsSection(node.test) ? places : after;
       }
-      case 'LogicalExpression': {
-        const { left, right, operator } = node;
-        const from = this.walk(left, places);
-        if (!this.holdsSection(right)) return this.walk(right, from);
-        const value = this.text(left);
-        const [go, stay] = operator === '&&' ? [this.yes(left), this.no(left)] : operator === '||' ? [this.no(left), this.yes(left)] : [`${value} == null`, `${value} != null`];
-        return this.join(this.walk(right, when(from, go)), when(from, stay));
-      }
+      case 'LogicalExpression':
+        return this.shortCircuit(node.left, node.right, node.operator, places);
+      case 'AssignmentExpression':
+        if (['&&=', '||=', '??='].includes(node.operator)) return this.shortCircuit(node.left, node.right, node.operator.slice(0, 2), places);
+        break;
       case 'ForStatement':
         return this.loop(node.init ? this.walk(node.init, places) : places, label, node);
       case 'WhileStatement':
@@ -336,7 +377,7 @@ class Reader {
     }
     let after = places;
     for (const child of childrenOf(node)) after = this.walk(child, after);
-    if (node.type === 'CallExpression' || node.type === 'NewExpression' || node.type === 'AwaitExpression') this.canFail(after);
+    if (node.type === 'CallExpression' || node.type === 'NewExpression' || node.type === 'AwaitExpression' || node.type === 'MemberExpression') this.canFail(after);
     return after;
   }
 }
@@ -352,14 +393,16 @@ function childrenOf(node: AnyNode): AnyNode[] {
 }
 
 /** Parses the source of a function. The source of a method needs an object around it, and other sources do not. */
-function parseRun(source: string): { code: string; run: FunctionNode } | undefined {
+function parseRun(source: string): { code: string; comments: Comment[]; run: FunctionNode } | undefined {
   for (const code of [`({${source}\n})`, `(${source}\n)`]) {
     try {
-      const statement = parse(code, { ecmaVersion: 'latest', checkPrivateFields: false }).body[0];
+      const comments: Comment[] = [];
+      // `module` accepts `import.meta`.
+      const statement = parse(code, { ecmaVersion: 'latest', sourceType: 'module', checkPrivateFields: false, onComment: comments }).body[0];
       const expression = statement?.type === 'ExpressionStatement' ? statement.expression : undefined;
       const property = expression?.type === 'ObjectExpression' ? expression.properties[0] : undefined;
       const run = property?.type === 'Property' ? property.value : expression;
-      if (run?.type === 'FunctionExpression' || run?.type === 'ArrowFunctionExpression') return { code, run };
+      if (run?.type === 'FunctionExpression' || run?.type === 'ArrowFunctionExpression') return { code, comments, run };
     } catch {
       // The other form can match.
     }
@@ -369,20 +412,18 @@ function parseRun(source: string): { code: string; run: FunctionNode } | undefin
 
 /**
  * Makes the diagram of a workflow from the source of its `run()`. A workflow with no
- * section has no diagram. `problems` names each section that the diagram cannot hold.
+ * section has no diagram and no problem. `problems` names each section that the diagram
+ * cannot hold.
  */
 export function workflowDiagram(run: unknown): { diagram?: WorkflowDiagram; problems: readonly string[] } {
   const source = typeof run === 'function' ? Function.prototype.toString.call(run) : '';
   if (!/\bsection\b/.test(source)) return { problems: [] };
   const parsed = parseRun(source);
-  if (parsed === undefined) return { problems: ['Zelkova cannot read the source of run(), so it cannot find the sections.'] };
-  const ctx = parsed.run.params[1];
-  if (ctx?.type === 'ObjectPattern' && ctx.properties.some((property) => property.type === 'Property' && property.key.type === 'Identifier' && property.key.name === 'section')) {
-    return { problems: ['`section` comes from a destructured context. Call `ctx.section` directly.'] };
-  }
-  if (ctx?.type !== 'Identifier') return { problems: [] };
+  if (parsed === undefined) return { problems: /\.\s*section\s*\(/.test(source) ? ['Zelkova cannot read the source of run(), so it cannot find the sections.'] : [] };
 
-  const reader = new Reader(parsed.code, ctx.name);
+  const reader = new Reader(parsed.code, parsed.comments);
+  reader.bindContext(parsed.run.params[1]);
+  if (!reader.usesSections(parsed.run.body)) return { problems: [...reader.problems] };
   const end = reader.join(reader.walk(parsed.run.body, new Map([[0, null]])), reader.returns);
   const { sections, arrows, problems } = reader;
   if (sections.length === 0 || problems.length > 0) return { problems: [...new Set(problems)] };

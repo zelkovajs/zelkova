@@ -85,8 +85,8 @@ each finished step in it returns its saved result. So do the work of a section i
 - A section can run again with the same name, for example in a loop.
 - Two sections cannot be open at the same time. So a section cannot hold a section, and
   two sections cannot run in parallel. A section also cannot run inside a step.
-- Zelkova does not read a helper function that gets `ctx`. A section that starts there
-  fails the run with `internal`.
+- Zelkova does not read a helper function that gets `ctx`, so do not start a section there.
+  If `run()` holds no section with that name, the run fails with `internal`.
 - The diagram does not show work outside a section.
 
 ::: warning

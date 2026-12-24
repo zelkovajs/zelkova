@@ -98,11 +98,15 @@ The example now uses sections in its version 7.
   executes nothing. `packages/core/src/runtime/workflow-diagram.ts` holds the code.
 - Each section must be directly in `run()` with a fixed name. If one is not, the instance
   does not start. So the diagram never misses a section that `run()` holds.
-- The core cannot see a section in a helper function that gets `ctx`. Such a section fails
-  the run, so a run cannot leave its diagram.
+- The core cannot see a section in a helper function that gets `ctx`. If `run()` has no
+  section with that name, the run fails. The core does not find a helper that uses a name
+  from `run()`.
 - An arrow holds the code of its condition. A person who may start the workflow can read it.
 - The reader does not calculate values. So the diagram can show a path that no run takes,
   for example when two conditions exclude each other.
+- An arrow to a `catch` starts at each section, call, property read and `throw` in the
+  `try` block. The reader does not see a rarer error, such as one from a `finally` block
+  after an early exit.
 
 ### Limits
 

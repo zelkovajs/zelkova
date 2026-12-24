@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { t } from './messages.js';
+import { arrowLanes } from './section-graph.js';
 
 const BOX_WIDTH = 340;
 const GAP = 36;
@@ -38,17 +39,9 @@ export function Diagram({ boxes, arrows, end }: { boxes: readonly DiagramBox[]; 
     bottom += height + GAP;
   }
   const middle = (position: number) => tops[position]! + heights[position]! / 2;
-  // Two arrows share a lane only if they have no common box. Otherwise they look like one line.
-  const shared: DiagramArrow[][] = [];
-  const overlap = (a: DiagramArrow, b: DiagramArrow) => Math.min(a.from, a.to) <= Math.max(b.from, b.to) && Math.min(b.from, b.to) <= Math.max(a.from, a.to);
-  for (const arrow of arrows.filter(({ from, to }) => to !== from + 1).sort((a, b) => Math.abs(a.to - a.from) - Math.abs(b.to - b.from))) {
-    const free = shared.find((lane) => !lane.some((other) => overlap(arrow, other)));
-    if (free !== undefined) free.push(arrow);
-    else shared.push([arrow]);
-  }
   const lanes = new Map<DiagramArrow, number>();
   let width = BOX_WIDTH + LANE / 2;
-  for (const lane of shared) {
+  for (const lane of arrowLanes(arrows)) {
     for (const arrow of lane) lanes.set(arrow, width);
     width += lane.some((arrow) => arrow.label !== undefined) ? LABEL_WIDTH + LANE / 2 : LANE;
   }

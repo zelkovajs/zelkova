@@ -1,3 +1,8 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import type { WorkflowContext } from '../../src/runtime/index.js';
@@ -142,6 +147,103 @@ describe('workflowDiagram', () => {
     ).toEqual(['start -> Check', "Check -> Save if await 'Check' === 1", "Check -> Fix if await 'Check' !== 1", 'Save -> Save if a', 'Fix -> Save if a', 'Save -> end', 'Fix -> end if !a']);
   });
 
+  it('follows &&, || and ?? before a section, also in an assignment', () => {
+    expect(arrows(async ({ a }, ctx) => a && ctx.section('A', one))).toEqual(['start -> A if a', 'A -> end', 'start -> end if !a']);
+    expect(arrows(async ({ a }, ctx) => a || ctx.section('A', one))).toEqual(['start -> A if !a', 'A -> end', 'start -> end if a']);
+    expect(arrows(async ({ b }, ctx) => b ?? ctx.section('A', one))).toEqual(['start -> A if b == null', 'A -> end', 'start -> end if b != null']);
+    const assigned = (when: string, otherwise: string) => [`start -> A if ${when}`, 'A -> end', `start -> end if ${otherwise}`];
+    expect(arrows(async ({ b }, ctx) => { let v: number | undefined = b; v ??= await ctx.section('A', one); return v; })).toEqual(assigned('v == null', 'v != null'));
+    expect(arrows(async ({ b }, ctx) => { let v: number | undefined = b; v ||= await ctx.section('A', one); return v; })).toEqual(assigned('!v', 'v'));
+    expect(arrows(async ({ b }, ctx) => { let v: number | undefined = b; v &&= await ctx.section('A', one); return v; })).toEqual(assigned('v', '!v'));
+  });
+
+  it('follows labels, for...in, throw and an error before the first section of a try block', () => {
+    expect(
+      arrows(async ({ items }, ctx) => {
+        outer: for (const key in items) {
+          for (;;) {
+            await ctx.section('A', one);
+            if (key === 'x') continue outer;
+            if (key === 'y') break outer;
+          }
+        }
+        block: {
+          if (items.length === 0) break block;
+          await ctx.section('B', one);
+        }
+      }),
+    ).toEqual([
+      'start -> A if key in items',
+      "A -> A if key !== 'x' && key !== 'y' || key === 'x' && key in items",
+      'start -> B if items.length !== 0',
+      "A -> B if key === 'x' && items.length !== 0 || key !== 'x' && key === 'y' && items.length !== 0",
+      'B -> end',
+      'start -> end if items.length === 0',
+      "A -> end if key === 'x' && items.length === 0 || key !== 'x' && key === 'y' && items.length === 0",
+    ]);
+    expect(
+      arrows(async ({ a, items }, ctx) => {
+        try {
+          if (a) throw new Error('No.');
+          const first = items[0];
+          await ctx.section('A', async () => first);
+        } catch {
+          await ctx.section('B', one);
+        }
+      }),
+    ).toEqual(['start -> A if !a', 'start -> B if error', 'A -> B if error', 'A -> end', 'B -> end']);
+  });
+
+  it('shows at most three alternatives, and no comment of a condition', () => {
+    expect(
+      arrows(async ({ b }, ctx) => {
+        switch (b) {
+          case 1:
+          case 2:
+          case 3:
+          case 4:
+            await ctx.section('A', one);
+        }
+      })[0],
+    ).toBe('start -> A if b === 1 || b === 2 || …');
+    const run = new Function('input', 'ctx', "if (input.a /* internal */ > 1) return ctx.section('A', f);");
+    expect(workflowDiagram(run).diagram!.arrows[0]!.when).toBe('input.a > 1');
+  });
+
+  it('finds the sections of a variable that gets the context, and of a parameter with a default', () => {
+    expect(arrows(async (_input, ctx) => { const c = ctx; await c.section('A', one); })).toEqual(['start -> A', 'A -> end']);
+    expect(arrows(async (_input, ctx = {} as WorkflowContext) => ctx.section('A', one))).toEqual(['start -> A', 'A -> end']);
+    expect(arrows(async (_input, { step, ...rest }) => rest.section('A', () => step('a', one)))).toEqual(['start -> A', 'A -> end']);
+  });
+
+  it('reads a module with import.meta', async () => {
+    // Vitest changes the source of a test, but not of a file in node_modules.
+    const dir = await mkdtemp(join(tmpdir(), 'zelkova-diagram-'));
+    try {
+      await mkdir(join(dir, 'node_modules'));
+      const file = join(dir, 'node_modules', 'run.mjs');
+      await writeFile(file, "export class Report { async run(input, ctx) { return ctx.section('Load', async () => import.meta.url); } }\n");
+      const { Report } = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as { Report: { prototype: { run: unknown } } };
+      expect(String(Report.prototype.run)).toContain('import.meta');
+      expect(workflowDiagram(Report.prototype.run).diagram?.sections).toEqual(['Load']);
+    } finally {
+      await rm(dir, { recursive: true });
+    }
+  });
+
+  it('gives no problem for a workflow with no section that uses the word', () => {
+    expect(
+      workflowDiagram(async ({ items }: { items: string[] }, ctx: WorkflowContext) => {
+        try {
+          for (const section of items) await ctx.step(section, one);
+        } finally {
+          // eslint-disable-next-line no-unsafe-finally -- the reader must accept this code
+          if (items.length > 5) throw new Error('Too many.');
+        }
+      }),
+    ).toEqual({ problems: [] });
+  });
+
   it('gives no diagram and no problem for code with no section', () => {
     expect(workflowDiagram(async (_input: unknown, ctx: WorkflowContext) => ctx.step('section', one))).toEqual({ problems: [] });
     expect(workflowDiagram(undefined)).toEqual({ problems: [] });
@@ -167,6 +269,7 @@ describe('workflowDiagram', () => {
     ['a section in a callback', async ({ items }, ctx) => Promise.all(items.map(() => ctx.section('Load', one))), 'is in a function inside run()'],
     ['a section that is not a direct call', async (_, ctx) => { const section = ctx.section; return section('Load', one); }, 'is not a direct call'],
     ['a destructured context', async (_, { section }) => section('Load', one), 'destructured'],
+    ['a context that a variable destructures', async (_, ctx) => { const { section } = ctx; return section('Load', one); }, 'destructured'],
     ['a section in finally', async (_, ctx) => { try { return 1; } finally { await ctx.section('Clean', one); } }, 'finally'],
   ])('names the problem of %s', (_, run, problem) => {
     const { diagram, problems } = workflowDiagram(run);
