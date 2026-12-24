@@ -342,8 +342,14 @@ Follow these steps for each issue.
    deletes the branch on `origin` and in the local checkout. It also releases the
    claim and closes the issue.
 
+After a merge, `.github/workflows/delete-merged-branch.yml` also deletes the task
+branch on `origin`. It never deletes `staging` or `main`. If that workflow deletes the
+branch first, `scripts/finish-pr` continues. Keep the GitHub setting "Automatically
+delete head branches" off, because that setting can delete `main`.
+
 If the user asks you to keep a branch, do not run `scripts/finish-pr`. Do not run it
-for a pull request that another agent or another task owns.
+for a pull request that another agent or another task owns. The workflow still
+deletes the branch on `origin`. To keep it there, restore it on the pull-request page.
 
 A task pull request comes from a task branch and targets `staging`. Merge it when all
 its required checks pass and the last review decision is to merge. You do not need a
@@ -421,7 +427,7 @@ you start a release or a hotfix, read `docs/agents/releases.md`.
 
 ## Continuous integration
 
-No GitHub workflow runs on a pull request, and the ruleset requires no status check.
+No GitHub workflow checks a pull request, and the ruleset requires no status check.
 The git hooks are the only automatic checks before a merge. So do not bypass a hook.
 A reviewer agent also reviews each change. The Code review section states the steps.
 
