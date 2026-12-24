@@ -1,7 +1,7 @@
 import type { IChangeEvent } from '@rjsf/core';
 import type { RJSFSchema, UiSchema } from '@rjsf/utils';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
@@ -34,6 +34,12 @@ const SCHEDULES_KEY = ['admin-schedules'] as const;
 const FIRINGS_KEY = ['admin-schedule-firings'] as const;
 const ACCOUNTS_KEY = ['admin-schedule-accounts'] as const;
 const WORKFLOWS_KEY = ['admin-schedule-workflows'] as const;
+
+const schedulesQuery = queryOptions({
+  queryKey: SCHEDULES_KEY,
+  queryFn: async ({ signal }) => (await api.request<ScheduleList>(schedulesPath(), { signal })).items,
+});
+const accountsQuery = queryOptions({ queryKey: ACCOUNTS_KEY, queryFn: ({ signal }) => allAccounts(signal) });
 
 const OUTCOME_VARIANTS: Record<Firing['outcome'], BadgeVariant> = {
   started: 'default',
@@ -147,10 +153,7 @@ function ScheduleForm({
       if (base === undefined) return api.request<Schedule>(schedulesPath(), { method: 'POST', body });
       return api.request<Schedule>(schedulesPath(base.id), { method: 'PATCH', body: changesOf(base, body) });
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY });
-      onDone();
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY }),
   });
 
   // A 409 of a PATCH asks for a new read: the form takes the values of the schedule again.
@@ -167,7 +170,8 @@ function ScheduleForm({
 
   const submit = (value: unknown): void => {
     if (save.isPending) return;
-    save.mutate(inputOf(draft, value));
+    // This callback runs only while the form shows, so a late save does not move a person who left.
+    save.mutate(inputOf(draft, value), { onSuccess: onDone });
   };
 
   const submitJson = (event: FormEvent<HTMLFormElement>): void => {
@@ -189,11 +193,9 @@ function ScheduleForm({
       <Button type="submit" disabled={pending}>
         {pending ? t('schedules.savePending') : base === undefined ? t('schedules.create') : t('schedules.save')}
       </Button>
-      {base !== undefined && (
-        <Button type="button" variant="outline" onClick={onDone}>
-          {t('schedules.cancel')}
-        </Button>
-      )}
+      <Button type="button" variant="outline" onClick={onDone} disabled={pending}>
+        {t('schedules.cancel')}
+      </Button>
     </div>
   );
   const uiSchema: UiSchema = { 'ui:title': t('schedules.input') };
@@ -324,6 +326,50 @@ function ScheduleForm({
   );
 }
 
+/** The schedule form after its workflows and accounts load. An error of a list does not hide the form. */
+function ScheduleFormLoader({ schedule, onDone }: { schedule?: Schedule; onDone: () => void }) {
+  // The list holds each workflow, also a workflow that the administrator may not start.
+  const workflows = useQuery({
+    queryKey: WORKFLOWS_KEY,
+    queryFn: async ({ signal }) => (await api.request<{ items: StartableWorkflow[] }>(schedulesPath('workflows'), { signal })).items,
+  });
+  const accounts = useQuery(accountsQuery);
+  return (
+    <>
+      {workflows.isError && <ErrorMessage error={workflows.error} />}
+      {accounts.isError && (
+        <>
+          <p className="text-sm text-muted-foreground">{t('schedules.accountsFailed')}</p>
+          <ErrorMessage error={accounts.error} />
+        </>
+      )}
+      {workflows.isPending || accounts.isPending ? (
+        <Loading />
+      ) : (
+        <ScheduleForm schedule={schedule} workflows={workflows.data ?? []} accounts={accounts.data} onDone={onDone} />
+      )}
+    </>
+  );
+}
+
+/** `/admin/schedules/new`: the form that creates a schedule. A save and Cancel open the Schedules page. */
+export function NewSchedulePage() {
+  const navigate = useNavigate();
+  // The form reads its lists after the schedules, so a member sees one message, with zelkova:schedules.
+  const schedules = useQuery(schedulesQuery);
+  let body: ReactNode;
+  // A failed refetch keeps the data, so it does not remove a form with typed values.
+  if (schedules.data !== undefined) body = <ScheduleFormLoader onDone={() => void navigate({ to: '/admin/schedules' })} />;
+  else if (schedules.isError) body = <ErrorMessage error={schedules.error} />;
+  else body = <Loading />;
+  return (
+    <>
+      <PageTitle>{t('schedules.createTitle')}</PageTitle>
+      {body}
+    </>
+  );
+}
+
 /** The timetable of a schedule in its time zone. */
 function timetable(schedule: Schedule): string {
   const when = schedule.when;
@@ -436,34 +482,22 @@ function DeleteDialog({ schedule, pending, onConfirm, onClose }: { schedule: Sch
 }
 
 /**
- * `/admin/schedules`: the schedules of the instance, a form to create and change one,
- * pause and resume, delete, "Fire now" and the latest firings. The navigation shows the
+ * `/admin/schedules`: the schedules of the instance, a link to the create page, a form to
+ * change one, pause and resume, delete, "Fire now" and the latest firings. The navigation shows the
  * page only to a caller with `zelkova:schedules`. The API checks each permission.
  */
 export function SchedulesPage() {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<Schedule | null>(null);
-  // A new key gives an empty create form after each create.
-  const [formKey, setFormKey] = useState(0);
   const [shown, setShown] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Schedule | null>(null);
   const [fired, setFired] = useState<{ name: string; firing: Firing } | null>(null);
   const [actionError, setActionError] = useState<{ error: unknown; workflow: string } | null>(null);
 
-  const schedules = useQuery({
-    queryKey: SCHEDULES_KEY,
-    queryFn: async ({ signal }) => (await api.request<ScheduleList>(schedulesPath(), { signal })).items,
-    refetchInterval: LIST_REFRESH_MS,
-  });
-  // The page reads the workflows and the accounts after the schedules, so a member who
-  // opens the page sees one message, with zelkova:schedules.
-  // The list holds each workflow, also a workflow that the administrator may not start.
-  const workflows = useQuery({
-    queryKey: WORKFLOWS_KEY,
-    queryFn: async ({ signal }) => (await api.request<{ items: StartableWorkflow[] }>(schedulesPath('workflows'), { signal })).items,
-    enabled: schedules.isSuccess,
-  });
-  const accounts = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: ({ signal }) => allAccounts(signal), enabled: schedules.isSuccess });
+  const schedules = useQuery({ ...schedulesQuery, refetchInterval: LIST_REFRESH_MS });
+  // The page reads the accounts after the schedules, so a member who opens the page sees
+  // one message, with zelkova:schedules.
+  const accounts = useQuery({ ...accountsQuery, enabled: schedules.isSuccess });
 
   const changed = async (): Promise<void> => {
     await Promise.all([queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY }), queryClient.invalidateQueries({ queryKey: FIRINGS_KEY })]);
@@ -521,7 +555,12 @@ export function SchedulesPage() {
 
   return (
     <>
-      <PageTitle>{t('schedules.title')}</PageTitle>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <PageTitle>{t('schedules.title')}</PageTitle>
+        <Button asChild>
+          <Link to="/admin/schedules/new">{t('schedules.new')}</Link>
+        </Button>
+      </div>
       {actionError !== null && (
         <ScheduleError
           error={actionError.error}
@@ -548,30 +587,12 @@ export function SchedulesPage() {
         </div>
       )}
 
-      <section aria-labelledby="schedule-form">
-        <SectionTitle id="schedule-form">{editing === null ? t('schedules.createTitle') : t('schedules.editTitle', { name: editing.name })}</SectionTitle>
-        {workflows.isError && <ErrorMessage error={workflows.error} />}
-        {accounts.isError && (
-          <>
-            <p className="text-sm text-muted-foreground">{t('schedules.accountsFailed')}</p>
-            <ErrorMessage error={accounts.error} />
-          </>
-        )}
-        {(workflows.isPending || accounts.isPending) ? (
-          <Loading />
-        ) : (
-          <ScheduleForm
-            key={editing === null ? `new-${formKey}` : editing.id}
-            schedule={editing ?? undefined}
-            workflows={workflows.data ?? []}
-            accounts={accountList}
-            onDone={() => {
-              setEditing(null);
-              setFormKey((key) => key + 1);
-            }}
-          />
-        )}
-      </section>
+      {editing !== null && (
+        <section aria-labelledby="schedule-form">
+          <SectionTitle id="schedule-form">{t('schedules.editTitle', { name: editing.name })}</SectionTitle>
+          <ScheduleFormLoader key={editing.id} schedule={editing} onDone={() => setEditing(null)} />
+        </section>
+      )}
 
       <section aria-labelledby="schedule-list">
         <SectionTitle id="schedule-list">{t('schedules.list')}</SectionTitle>

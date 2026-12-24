@@ -2498,6 +2498,13 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.alice);
     await navLinks(page).getByText('Schedules').click();
     await page.getByRole('heading', { name: 'Schedules', level: 1 }).waitFor();
+    // The Schedules page has no create form.
+    await page.getByRole('heading', { name: 'All schedules' }).waitFor();
+    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    await page.getByRole('link', { name: 'New schedule' }).click();
+    await page.getByRole('heading', { name: 'Create a schedule', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/schedules/new');
+    expect(await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Schedules', exact: true }).getAttribute('aria-current')).toBe('page');
     await page.getByLabel('Name', { exact: true }).fill('nightly-sales-kr');
     await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
     // The form of the input comes from the input schema of the workflow.
@@ -2520,15 +2527,17 @@ describe('console in the browser', () => {
     expect(seoul).toBe('02:00');
     expect(new Date(due ?? '').getTime()).toBeGreaterThan(Date.now());
     expect(await row.locator('[data-next-due]').textContent()).toContain('(Asia/Seoul)');
-    // The create form is empty again.
-    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('');
+    // The save opened the Schedules page.
+    expect(new URL(page.url()).pathname).toBe('/admin/schedules');
+    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    expect(await page.getByRole('link', { name: 'New schedule' }).count()).toBe(1);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
   it('schedules: a save for an account without the permission of the workflow shows permission_denied with the account', async () => {
     const id = await serviceAccount('plain-job', 'Plain job', []);
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/schedules');
+    await page.goto('/admin/schedules/new');
     await page.getByLabel('Name', { exact: true }).fill('plain-report');
     await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
     await page.getByLabel(/^month/).fill('2026-10');
@@ -2541,16 +2550,18 @@ describe('console in the browser', () => {
       .locator('[data-schedule-error="permission_denied"]')
       .getByText('The account Plain job may not start the workflow monthly-sales-report. It does not have: reports:run.')
       .waitFor();
-    // The form keeps the values, and no schedule exists.
+    // The page stays open with the values, and no schedule exists.
+    expect(new URL(page.url()).pathname).toBe('/admin/schedules/new');
     expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('plain-report');
-    expect(await page.locator('tr', { hasText: 'plain-report' }).count()).toBe(0);
+    const { rows } = await instance.pg.query('select id from schedules where name = $1', ['plain-report']);
+    expect(rows).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
   it('schedules: the form of a workflow that the owner may not start comes from its input schema', async () => {
     const id = await serviceAccount('payroll-job', 'Payroll job', ['payroll']);
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/schedules');
+    await page.goto('/admin/schedules/new');
     // Alice does not hold finance:run, so GET /v1/workflows does not list payroll.
     const startable = await aliceRequest('GET', '/v1/workflows');
     expect(((await startable.json()) as { items: { name: string }[] }).items.map((item) => item.name)).not.toContain('payroll');
@@ -2568,6 +2579,55 @@ describe('console in the browser', () => {
     expect(response.status()).toBe(201);
     expect(response.request().postDataJSON()).toMatchObject({ workflow: 'payroll', input: {} });
     await page.locator('tr', { hasText: 'monthly-payroll' }).locator('[data-schedule-status="enabled"]').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: Cancel and the Back button of the browser leave the new schedule page, and no schedule exists', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // An empty list also shows the link to the new page.
+    await page.route((url) => url.pathname === '/v1/admin/schedules', (route) => route.fulfill({ json: { items: [] } }));
+    await page.goto('/admin/schedules');
+    await page.getByText('No schedule exists.').waitFor();
+    for (const leave of [() => page.getByRole('button', { name: 'Cancel', exact: true }).click(), () => page.goBack()]) {
+      await page.getByRole('link', { name: 'New schedule' }).click();
+      await page.getByLabel('Name', { exact: true }).fill('left-report');
+      await leave();
+      await page.getByRole('heading', { name: 'Schedules', level: 1 }).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/admin/schedules');
+    }
+    const { rows } = await instance.pg.query('select id from schedules where name = $1', ['left-report']);
+    expect(rows).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: the end of a save does not move a person who left the new schedule page', async () => {
+    const id = await serviceAccount('slow-job', 'Slow job', ['reporter']);
+    const { page, problems } = await signedIn(instance.alice);
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route((url) => url.pathname === '/v1/admin/schedules', async (route) => {
+      if (route.request().method() === 'POST') await held;
+      await route.continue();
+    });
+    await page.goto('/admin/schedules/new');
+    await page.getByLabel('Name', { exact: true }).fill('slow-report');
+    await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
+    await page.getByLabel(/^month/).fill('2026-10');
+    await page.getByLabel('Cron expression').fill('0 5 * * *');
+    await page.getByLabel('Run as').selectOption(id);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    // Cancel cannot stop a save that the server already has.
+    await expect.poll(() => page.getByRole('button', { name: 'Cancel', exact: true }).isDisabled()).toBe(true);
+    await navLinks(page).getByText('Runs', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    const saved = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/admin/schedules');
+    release();
+    expect((await saved).status()).toBe(201);
+    // A wrong navigation follows the response at once.
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).pathname).toBe('/runs');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -2767,8 +2827,14 @@ describe('console in the browser', () => {
     const id = await scheduleId('conflict-report', await serviceAccount('conflict-job', 'Conflict job', ['reporter']));
     const { page, problems } = await signedIn(instance.alice);
     await page.goto('/admin/schedules');
+    const heading = page.getByRole('heading', { name: 'Change conflict-report' });
+    // Cancel closes the form.
     await rowAction(page, 'conflict-report', 'Edit');
-    await page.getByRole('heading', { name: 'Change conflict-report' }).waitFor();
+    await heading.waitFor();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect.poll(() => heading.count()).toBe(0);
+    await rowAction(page, 'conflict-report', 'Edit');
+    await heading.waitFor();
     expect(await page.getByLabel(/^month/).inputValue()).toBe('2026-10');
 
     // A firing without a run blocks a change of the input.
@@ -2792,7 +2858,8 @@ describe('console in the browser', () => {
     const save = page.waitForRequest((request) => request.method() === 'PATCH');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     expect((await save).postDataJSON()).toEqual({ input: { month: '2026-11' } });
-    await page.getByRole('heading', { name: 'Create a schedule' }).waitFor();
+    await expect.poll(() => heading.count(), PAGE_WAIT).toBe(0);
+    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
     const response = await aliceRequest('GET', `/v1/admin/schedules/${id}`);
     expect(((await response.json()) as { input: unknown; overlap: string })).toMatchObject({ input: { month: '2026-11' }, overlap: 'parallel' });
     expect(problems).toEqual([]);
@@ -2814,13 +2881,16 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('schedules: a member who opens /admin/schedules sees the message with zelkova:schedules', async () => {
+  it('schedules: a member who opens /admin/schedules or /admin/schedules/new sees one message with zelkova:schedules', async () => {
     const { page, problems } = await signedIn(instance.bob);
     expect(await navLinks(page).allTextContents()).not.toContain('Schedules');
-    await page.goto('/admin/schedules');
-    await page.getByText('This needs a permission that you do not have: zelkova:schedules.').waitFor();
-    expect(await page.getByRole('table').count()).toBe(0);
-    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    for (const path of ['/admin/schedules', '/admin/schedules/new']) {
+      await page.goto(path);
+      await page.getByText('This needs a permission that you do not have: zelkova:schedules.').waitFor();
+      expect(await page.getByRole('alert').count()).toBe(1);
+      expect(await page.getByRole('table').count()).toBe(0);
+      expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    }
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
