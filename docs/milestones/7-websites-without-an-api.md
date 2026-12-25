@@ -120,7 +120,7 @@ changes:
    service with its credential.
 2. Do step 4 of the same checklist for Alice only.
 
-- [ ] **My account** of Alice lists the Slack link.
+- [ ] The page **Connections** of Alice lists the Slack link.
 
 ## 6. Make Alice the owner, and set the check
 

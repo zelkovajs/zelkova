@@ -511,6 +511,26 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('sidebar: a long label of console.links stays inside the sidebar', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const labels = ['Customer support knowledge base of the company', 'x'.repeat(60)];
+    await page.route('**/v1/me', async (route) => {
+      const response = await route.fetch();
+      const me = (await response.json()) as { console: object };
+      const links = labels.map((label) => ({ label, href: 'https://handbook.example.com/' }));
+      await route.fulfill({ response, json: { ...me, console: { ...me.console, links } } });
+    });
+    await page.goto('/home');
+    for (const label of labels) {
+      const link = navLinks(page).filter({ hasText: label });
+      await link.waitFor();
+      expect(await link.evaluate((element: { scrollWidth: number; clientWidth: number }) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      const box = await link.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(224);
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('a run whose result is <script>alert(1)</script> shows the text, and no script runs', async () => {
     const { page, problems, dialogs } = await signedIn(instance.bob);
     const id = await startFromForm(page);
@@ -1731,12 +1751,26 @@ describe('console in the browser', () => {
 
   it('connections: a member sees the error when the browser connections do not load', async () => {
     const { page } = await signedIn(instance.bob);
+    await page.clock.install();
     await page.route('**/v1/browser-connections', (route) =>
       route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'Failed.' } } }),
     );
     await page.goto('/connections');
-    await page.getByRole('region', { name: 'Website logins' }).getByRole('alert').waitFor();
+    const logins = page.getByRole('region', { name: 'Website logins' });
+    await logins.getByRole('alert').waitFor();
     expect(await page.getByRole('region', { name: 'Data sources' }).count()).toBe(0);
+
+    // The next refresh gets no answer yet. The section stays during that try.
+    await page.unroute('**/v1/browser-connections');
+    let waiting = false;
+    await page.route('**/v1/browser-connections', () => void (waiting = true));
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return waiting;
+      }, PAGE_WAIT)
+      .toBe(true);
+    await logins.getByText('Loading', { exact: false }).waitFor();
   }, BROWSER_TIMEOUT_MS);
 
   it('connections: an application with no browser module shows no error', async () => {
@@ -2302,6 +2336,11 @@ describe('console in the browser', () => {
     await page.getByRole('link', { name: 'Open Connected as you' }).click();
     await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
     expect(new URL(page.url()).hash).toBe('#connected-as-you');
+    // Bob has no browser connection. He also opens the page from the menu.
+    await navLinks(page).getByText('Home').click();
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await navLinks(page).getByText('Connections', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
     const grants = page.getByRole('region', { name: 'Connected clients' });
     const row = grants.locator('[data-grant-id]');
     await row.first().waitFor();

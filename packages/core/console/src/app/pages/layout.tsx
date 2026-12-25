@@ -184,6 +184,9 @@ export function Layout() {
 
 const NAV_ITEM = 'w-full justify-start data-[status=active]:bg-accent data-[status=active]:font-semibold data-[status=active]:text-accent-foreground';
 
+/** The label comes from the configuration and has no length limit, so a long label wraps inside the sidebar. */
+const NAV_APP_LINK = 'h-auto min-h-8 whitespace-normal [overflow-wrap:anywhere] has-[>svg]:px-3';
+
 /**
  * The navigation of the sidebar. Each group shows only the pages that the person can open, and
  * a group with no page hides. The link of the current page has `aria-current`.
@@ -214,7 +217,7 @@ function SidebarNav({ links, permissions, onNavigate }: { links: Me['console']['
             {label === 'nav.group.start' &&
               links.map((link, position) => (
                 <li key={`${position}:${link.href}`}>
-                  <Button asChild variant="ghost" size="sm" className={`${NAV_ITEM} has-[>svg]:px-3`}>
+                  <Button asChild variant="ghost" size="sm" className={`${NAV_ITEM} ${NAV_APP_LINK}`}>
                     <AppLink link={link} />
                   </Button>
                 </li>

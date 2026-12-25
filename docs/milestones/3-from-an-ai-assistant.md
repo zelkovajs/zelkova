@@ -173,7 +173,7 @@ in the own browser session.
 - [ ] The permissions hold `reports:run` and `crm:remind`, and no `zelkova:` permission.
 - [ ] `/mcp` in Claude Code shows `zelkova` as connected, with the tools
       `monthly-sales-report` and `read-report`.
-- [ ] **My account** of Alice lists the client, with the time of the consent.
+- [ ] The page **Connections** of Alice lists the client, with the time of the consent.
 
 ## 8. Ask for the November report for Korea
 
@@ -292,7 +292,7 @@ run the run rules on an engine in memory, not on DBOS. Use the run ID of step 8.
 
 Do these steps as Alice:
 
-1. Open **My account**.
+1. Open **Connections**.
 2. Click **Revoke** in the row of Claude Code.
 3. Click **Revoke the access**.
 
@@ -300,7 +300,7 @@ Then ask Claude for any tool of `zelkova`.
 
 - [ ] The request of Claude Code gets the status `401`. Claude Code shows that the
       server needs a new authentication.
-- [ ] **My account** shows the client as revoked.
+- [ ] The page **Connections** does not list the client.
 
 ## 16. Record the result
 
