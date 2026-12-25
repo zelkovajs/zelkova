@@ -4,8 +4,9 @@ This page states how a release of Zelkova goes to the public npm registry.
 `docs/agents/releases.md` states the steps on GitHub: the release pull request, the
 merge commit, the tag and the GitHub release.
 
-The workflow `.github/workflows/release.yml` runs when a `v*` tag arrives. It has three
-jobs:
+After the release pull request merges, `.github/workflows/release-tag.yml` creates the
+tag and the GitHub release. Then it starts `.github/workflows/release.yml` on the tag. A
+`v*` tag that a person pushes also starts `release.yml`. It has three jobs:
 
 | Job | What it does | When it runs |
 | --- | --- | --- |
@@ -53,7 +54,7 @@ npm sets up a trusted publisher only for a package that already exists. So a
 maintainer publishes the first version of each new package from a computer. The
 first release, `v0.1.0`, needs these steps for all 16 packages.
 
-1. Do the GitHub steps of the release up to the tag push. Keep `NPM_TRUSTED_PUBLISHING`
+1. Do the GitHub steps of the release. Keep `NPM_TRUSTED_PUBLISHING`
    unset, so the `Stage on npm` job does not run.
 2. Wait for the `Pack` job of the tag to pass.
 3. Download its tarballs into an empty folder:
@@ -150,7 +151,7 @@ of the skipped package.
 The user does these steps, in this order. Steps 3, 7, 8 and 9 need npm 2FA, so an
 agent cannot do them.
 
-1. Push the tag of the release, as normal.
+1. Merge the release pull request, as normal. The workflow pushes the tag.
 2. Wait for the `Pack` and `Stage on npm` jobs to pass. In the summary of
    `Stage on npm`, find the skipped package.
 3. Approve the staged versions of the release on npmjs.com, with
@@ -167,7 +168,7 @@ agent cannot do them.
 
 8. Turn on 2FA for the new package. Step 4 of "Set up the trusted publishers" states
    how.
-9. Before the tag push of the next release, add the trusted publisher of the new
+9. Before the merge of the next release pull request, add the trusted publisher of the new
    package. Step 1 of "Set up the trusted publishers" states how. Do it for that
    package only.
 
@@ -219,13 +220,13 @@ trusted publisher. The npm page states the deadline:
 
     Publish once before <date> to validate this configuration.
 
-So add the trusted publishers only when a release is ready. Before the deadline, push
-the tag of a release, or run the failed `Stage on npm` job again.
+So add the trusted publishers only when a release is ready. Before the deadline, merge
+the release pull request, or run the failed `Stage on npm` job again.
 
 Each trusted publisher names the repository and the workflow file:
 `zelkovajs/zelkova` and `release.yml`. If the name of the repository or of the
 workflow file changes, change the trusted publisher of each package on npm. Do it
-before the tag push of the next release. Otherwise, the `Stage on npm` job fails with
+before the merge of the next release pull request. Otherwise, the `Stage on npm` job fails with
 `E401` for each package. The section "`E401` from `Stage on npm`" states the fix.
 
 1. Add a trusted publisher to each package. The loop reads the name of each package
@@ -496,7 +497,7 @@ Put the limit of a rolling restart in the notes too:
 
 ## A later release
 
-Before the tag push, add a trusted publisher to each package that a maintainer
+Before the merge of the release pull request, add a trusted publisher to each package that a maintainer
 published by hand in the last release. Without it, `Stage on npm` fails with `E401`
 for that package. After `v0.9.0`, these packages need it:
 
@@ -512,7 +513,7 @@ about 48 hours without a publish from the workflow.
 `npm trust` asks for a one-time password, also for `npm trust list`. So no script or
 workflow can check this step. Run the loop by hand, in an interactive terminal.
 
-1. Do the GitHub steps of the release, with the tag push.
+1. Do the GitHub steps of the release. The merge creates the tag.
 2. Wait for the `Pack` and `Stage on npm` jobs to pass.
 3. Open the Staged Packages tab on npmjs.com, or run `npm stage list`.
 4. Read each staged version. Then approve it on npmjs.com, or with
@@ -528,7 +529,9 @@ version with `npm stage reject <stage-id>`. Then fix the cause, and release a ne
 
 Run the workflow by hand on any branch: `gh workflow run release.yml --ref <branch>`.
 The `Pack` job runs all its checks except the check of the tag, and it keeps the
-tarballs. The `Stage on npm` job never runs without a tag.
+tarballs. The `Stage on npm` job never runs on a branch.
+
+A manual run on a `v*` tag is not a dry run. It stages the packages of that tag.
 
 ## When the publish fails
 

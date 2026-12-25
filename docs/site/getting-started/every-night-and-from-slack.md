@@ -21,9 +21,9 @@ current month in the time zone of the region:
 - The new input `sendReminders` has the default `true`. With `false`, the model gets
   only `lookup_customer`.
 - The workflow had `version: 4`, because its steps changed. The example now has
-  `version: 6`. [Safe with real data](./safe-with-real-data.md) adds the self-hosted
+  `version: 7`. [Safe with real data](./safe-with-real-data.md) adds the self-hosted
   model, and [Automate a website](../guides/browser-adapter.md) adds the supplier
-  report.
+  report. Version 7 adds the [sections](../concepts/workflows-and-runs.md#sections).
 
 A nightly run must not offer `send_invoice_reminder` to the model. Only the starter
 of a run approves an action of the model, and a service account cannot answer. So the
@@ -71,7 +71,7 @@ To see a run at once, open the row menu of the schedule. Then select **Fire now*
 Do the steps of [Connect Slack](../guides/slack.md):
 
 1. Create the Slack app from its manifest, and install it in your workspace.
-2. Add the chat service on the page **Chat services** of the console.
+2. Add the chat service on the page **Connections** of the console.
 3. Run the adapter in the instance with the setting `chat.adapters`. Put the two Slack
    tokens on the page **Secrets**. A separate adapter service is also possible.
 4. Add the app to a channel, for example `#sales`.

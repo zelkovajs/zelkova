@@ -78,6 +78,47 @@ export interface StepList {
 }
 
 /**
+ * The status of a section. An open section has the status of its run, so it fails or is
+ * cancelled with the run.
+ */
+export type SectionStatus = 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+
+/** A wait in a section, without its question and its answer. */
+export interface SectionWait {
+  name: string;
+  status: 'open' | 'answered' | 'timed_out' | 'cancelled';
+  /** Only on the approval of a tool call: the tool. */
+  tool?: string;
+}
+
+/** One execution of `ctx.section` in a run. A section in a loop gives one item for each time. */
+export interface SectionView {
+  name: string;
+  status: SectionStatus;
+  /** The waits of the section, in order. Absent for a caller who may only answer the open wait of the run. */
+  waits?: SectionWait[];
+}
+
+/** The sections of a run, in order: the body of `GET /v1/runs/{id}/sections`. */
+export interface SectionList {
+  items: SectionView[];
+}
+
+/** An arrow of a workflow diagram. The position 0 is the start, `n` is `sections[n - 1]`, and the position after the last section is the end. */
+export interface WorkflowArrow {
+  from: number;
+  to: number;
+  /** The condition of the path, as the code states it. Absent for a path without a condition. */
+  when?: string;
+}
+
+/** The sections of a workflow in the order of its code, and each path between them. */
+export interface WorkflowDiagram {
+  sections: string[];
+  arrows: WorkflowArrow[];
+}
+
+/**
  * A workflow with its input schema as a JSON Schema. `GET /v1/workflows` gives only the
  * workflows that the caller may start. `GET /v1/admin/schedules/workflows` gives each workflow.
  */
@@ -86,6 +127,8 @@ export interface StartableWorkflow {
   description: string;
   version: number;
   inputSchema: object;
+  /** Absent for a workflow with no `ctx.section`. */
+  diagram?: WorkflowDiagram;
 }
 
 /** The body of `GET /v1/workflows`. The list has no other page, so it has no `next`. */
@@ -385,7 +428,7 @@ export interface Explanation {
   ignoredRoles: string[];            // assigned roles the roles file no longer defines
 }
 
-/** One link of `console.links`: an entry on the Apps page of the console, after the console. */
+/** One link of `console.links`: an item of the sidebar and an entry on the Apps page of the console. */
 export interface ConsoleLink {
   /** The text of the link. */
   label: string;
@@ -400,7 +443,7 @@ export interface Me {
   access: Explanation;
   /**
    * The settings of the console. `linkProviders` holds the chat services of
-   * `identity.linkProviders`. My account shows a button to link each one.
+   * `identity.linkProviders`. The Connections page shows a button to link each one.
    */
   console: { links: readonly ConsoleLink[]; linkProviders: readonly string[] };
 }

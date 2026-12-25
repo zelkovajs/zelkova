@@ -6,10 +6,11 @@ import { useRef, useState } from 'react';
 
 import type { RunView } from '../api.js';
 import { api, workflowsQuery } from '../client.js';
-import { ErrorAlert, ErrorMessage, Loading, PageTitle } from '../components.js';
+import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { ThemedForm } from '../form-theme.js';
 import { IDEMPOTENCY_KEY_HEADER, SubmissionKeys, retryStart } from '../idempotency.js';
 import { t } from '../messages.js';
+import { WorkflowDiagramView } from '../section-diagram.js';
 import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
 import { formValidator } from '../validator.js';
@@ -19,7 +20,8 @@ import { formValidator } from '../validator.js';
  * starts one run and opens the page of the run. Each submission sends an
  * `Idempotency-Key`. A retry of the same submission sends the same key, so the server
  * starts one run. The server answers `202` for a new run and `200` for the run that
- * already holds the key. The page opens the run for both.
+ * already holds the key. The page opens the run for both. Below the form, the page shows
+ * the diagram of the workflow, if its code has sections.
  */
 export function WorkflowPage({ name }: { name: string }) {
   const navigate = useNavigate();
@@ -99,6 +101,12 @@ export function WorkflowPage({ name }: { name: string }) {
         noHtml5Validate
       />
       {start.isError && <ErrorMessage error={start.error} />}
+      {workflow.diagram !== undefined && (
+        <section aria-labelledby="workflow-diagram">
+          <SectionTitle id="workflow-diagram">{t('workflow.diagram')}</SectionTitle>
+          <WorkflowDiagramView diagram={workflow.diagram} />
+        </section>
+      )}
     </>
   );
 }

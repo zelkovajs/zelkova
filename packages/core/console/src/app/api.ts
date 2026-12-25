@@ -46,6 +46,9 @@ export type {
   SecretList,
   SecretReload,
   SecretView,
+  SectionList,
+  SectionView,
+  SectionWait,
   StartableWorkflow,
   StepList,
   StepView,
@@ -53,6 +56,7 @@ export type {
   ToolsDescription,
   UsageReport,
   UsageRow,
+  WorkflowDiagram,
 } from '../../../src/contracts/views.js';
 export type { CancelReason } from '../../../src/contracts/values.js';
 export {

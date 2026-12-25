@@ -191,7 +191,7 @@ The test instance does these steps:
 
 A different process can take the free port before step 4. Then the web server stops with `EADDRINUSE`. The test instance stops the application and starts again from step 1 on a new free port. It tries three ports. After the third `EADDRINUSE`, it closes the database and gives the error to the test.
 
-The new start keeps the embedded PostgreSQL and the master key of the first start. Step 3 then finds no pending migration. A new embedded PostgreSQL takes several seconds on a busy machine, so a new one for each port made a test time out (#888).
+The new start keeps the embedded PostgreSQL and the master key of the first start. Step 3 then finds no pending migration. A new embedded PostgreSQL takes several seconds on a busy machine, so a new one for each port made a test time out (#888). Only the first database of a test process runs `initdb`. Each later one starts from a copy of that empty data directory (#943).
 
 The runs execute in the background on the in-memory engine, with the system clock. So a console sees each run as on a deployed instance. The environment of the instance holds only the variables that the test gives. The test invites the first person through the identity module of the started application.
 

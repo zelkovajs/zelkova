@@ -184,7 +184,17 @@ function lastResult<T>(results: T[]): T {
   return last;
 }
 
-/** A new, empty embedded PostgreSQL. */
+/** The data directory of an empty database, from the first `newPglite` of this process. */
+let emptyDataDir: Promise<Blob> | undefined;
+
+/**
+ * A new, empty embedded PostgreSQL. `initdb` takes most of the start time. So only the
+ * first call runs it, and each later call starts from a copy of that data directory.
+ */
 export async function newPglite(): Promise<PGlite> {
-  return PGlite.create();
+  if (emptyDataDir !== undefined) return PGlite.create({ loadDataDir: await emptyDataDir });
+  const first = PGlite.create();
+  emptyDataDir = first.then((pg) => pg.dumpDataDir('none'));
+  await emptyDataDir;
+  return first;
 }

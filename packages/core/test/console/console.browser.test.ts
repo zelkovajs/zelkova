@@ -202,7 +202,7 @@ async function grantScopes(accountId: string, clientId: string): Promise<(string
   return rows.map((row) => row.scope);
 }
 
-/** Registers a chat service adapter on the Chat services page, closes the dialog, and returns the credential. */
+/** Registers a chat service adapter on the Connections page, closes the dialog, and returns the credential. */
 async function registerAdapter(page: Page, name: string): Promise<string> {
   await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Provider').fill('slack');
@@ -354,9 +354,12 @@ describe('console in the browser', () => {
     expect(new URL(page.url()).pathname).toBe('/home');
     expect(await page.getByRole('banner').getByText(CONSOLE_TITLE, { exact: true }).count()).toBe(1);
 
-    // The sidebar shows no link of `console.links`. Apps opens the list of the links.
-    expect(await navLinks(page).allTextContents()).toEqual(['Apps', 'Home', 'Inbox', 'Workflows', 'Runs']);
-    expect(await navLinks(page).getByText('Apps').getAttribute('href')).toBe('/');
+    // The group Start holds each link of `console.links` after Home and Inbox. The groups with no page for Bob hide.
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Services', 'Handbook(a different site)', 'Workflows', 'Runs', 'Connections']);
+    expect(await page.getByRole('navigation', { name: 'Main' }).getByRole('group').count()).toBe(2);
+    for (const link of CONSOLE_LINKS) {
+      expect(await navLinks(page).getByText(link.label).getAttribute('href')).toBe(link.href);
+    }
     expect(await navLinks(page).getByText('Home').getAttribute('href')).toBe('/home');
     // My account is in the header beside Sign out, for each person.
     expect(await page.getByRole('banner').getByRole('link', { name: 'My account' }).getAttribute('href')).toBe('/account');
@@ -398,9 +401,9 @@ describe('console in the browser', () => {
     expect(await name.getAttribute('href')).toBe('/');
     await name.click();
     await landingHeading(page).waitFor();
-    // On `/`, only the Apps item of the sidebar is current.
+    // The sidebar has no item for `/`, so no item is current.
     const nav = page.getByRole('navigation', { name: 'Main' });
-    expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Apps']);
+    expect(await nav.locator('[aria-current="page"]').count()).toBe(0);
 
     // The application serves its own page at /services/. A route of the browser stands in for it.
     await page.route('**/services/', (route) =>
@@ -427,7 +430,7 @@ describe('console in the browser', () => {
     await signIn(page, instance.bob);
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
     expect(new URL(page.url()).pathname).toBe('/home');
-    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs']);
+    expect(await navLinks(page).allTextContents()).toEqual(['Home', 'Inbox', 'Workflows', 'Runs', 'Connections']);
 
     await page.goto('/');
     await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
@@ -455,17 +458,22 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await page.goto('/runs');
     await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
-    // The instance sets `console.links`, so the main group starts with Apps.
-    // The instance has browser connections, and an owner sees each one, so the main group also holds Connections.
-    const all = ['Apps', 'Home', 'Inbox', 'Workflows', 'Runs', 'Connections', 'People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators'];
+    const groups = {
+      Start: ['Home', 'Inbox', 'Services', 'Handbook(a different site)'],
+      Automation: ['Workflows', 'Runs', 'Schedules'],
+      Access: ['People', 'Roles', 'Administrators'],
+      System: ['Secrets', 'Models', 'Data contexts', 'Logs', 'System'],
+    };
+    const all = [...groups.Start, ...groups.Automation, 'Connections', ...groups.Access, ...groups.System];
     const banner = page.getByRole('banner');
     const menuButton = banner.getByRole('button', { name: 'Open the menu' });
 
-    // On a wide screen the sidebar shows both groups, and the header has no menu button.
+    // On a wide screen the sidebar shows each group, and the header has no menu button.
     const nav = page.getByRole('navigation', { name: 'Main' });
-    await navLinks(page).getByText('Connections', { exact: true }).waitFor();
     expect(await navLinks(page).allTextContents()).toEqual(all);
-    expect(await nav.getByRole('group', { name: 'Administration' }).getByRole('link').allTextContents()).toEqual(all.slice(6));
+    for (const [name, pages] of Object.entries(groups)) {
+      expect(await nav.getByRole('group', { name, exact: true }).getByRole('link').allTextContents()).toEqual(pages);
+    }
     expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Runs']);
     expect(await menuButton.isVisible()).toBe(false);
     const headerItems = [CONSOLE_TITLE, 'Signed-in account', 'My account', 'Sign out'];
@@ -500,6 +508,26 @@ describe('console in the browser', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect.poll(() => menu.count()).toBe(0);
     expect(await nav.locator('[aria-current="page"]').allTextContents()).toEqual(['Logs']);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('sidebar: a long label of console.links stays inside the sidebar', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const labels = ['Customer support knowledge base of the company', 'x'.repeat(60)];
+    await page.route('**/v1/me', async (route) => {
+      const response = await route.fetch();
+      const me = (await response.json()) as { console: object };
+      const links = labels.map((label) => ({ label, href: 'https://handbook.example.com/' }));
+      await route.fulfill({ response, json: { ...me, console: { ...me.console, links } } });
+    });
+    await page.goto('/home');
+    for (const label of labels) {
+      const link = navLinks(page).filter({ hasText: label });
+      await link.waitFor();
+      expect(await link.evaluate((element: { scrollWidth: number; clientWidth: number }) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      const box = await link.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(224);
+    }
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -751,12 +779,15 @@ describe('console in the browser', () => {
     await page.getByRole('heading', { name: 'Inbox', level: 1 }).waitFor();
     await check('/inbox');
     await page.goto('/account');
-    await page.getByRole('heading', { name: 'Connected clients', level: 2 }).waitFor();
+    await page.getByRole('region', { name: 'Profile' }).waitFor();
     await check('/account');
+    await page.goto('/connections');
+    await page.getByText('No client has access to your account.').or(page.locator('[data-grant-id]').first()).waitFor();
+    await check('/connections');
     await page.goto('/no-such-page');
     await check('not found');
 
-    expect(visited).toHaveLength(11);
+    expect(visited).toHaveLength(12);
     // react-jsonschema-form logs each refused submission. The form above causes one on purpose.
     expect(tab.problems.filter((text) => !text.startsWith('Form validation failed'))).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -845,7 +876,7 @@ describe('console in the browser', () => {
 
     const { page, problems } = await signedIn(instance.alice);
     const items = await navLinks(page).allTextContents();
-    expect(items.slice(-3)).toEqual(['Logs', 'System', 'Administrators']);
+    expect(items.slice(-3)).toEqual(['Data contexts', 'Logs', 'System']);
     await navLinks(page).getByText('Logs').click();
     await page.getByRole('heading', { name: 'Logs', level: 1 }).waitFor();
     const adminRow = page.locator(`[data-log-id="${adminEntry}"]`);
@@ -1011,6 +1042,71 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('diagram: the starter sees the sections with their waits, an approver sees only names and status, and a run with no section shows none', async () => {
+    const { id, waitId } = await aliceWaitingRun();
+    const starter = await signedIn(instance.alice);
+    const read = starter.page.waitForResponse((response) => response.url().endsWith(`/v1/runs/${id}/sections`));
+    await starter.page.goto(`/runs/${encodeURIComponent(id)}`);
+    await read;
+    await starter.page.getByRole('region', { name: 'Steps' }).waitFor();
+    const diagram = (page: Page) => page.getByRole('region', { name: 'Process' });
+    expect(await diagram(starter.page).count()).toBe(0);
+
+    const { rows } = await instance.pg.query<{ name: string }>('select name from run_waits where id = $1', [waitId]);
+    const loop = [1, 2, 3, 4].flatMap((n) => [
+      { name: `$section:${n}:start`, output: { name: n % 2 === 1 ? 'Draft <b>report</b>' : 'Approve' } },
+      ...(n === 4 ? [{ name: `$wait:${rows[0]!.name}#open`, output: waitId }] : [{ name: `$section:${n}:end`, output: { ok: true } }]),
+    ]);
+    instance.executor.engineSteps.set(id, loop);
+    await starter.page.reload();
+    const approve = diagram(starter.page).locator('[data-section="Approve"]');
+    await approve.waitFor();
+    expect(await approve.getAttribute('data-section-status')).toBe('waiting');
+    expect(await approve.locator('[data-section-wait]').allTextContents()).toEqual([`${rows[0]!.name}: open`]);
+    const draft = diagram(starter.page).locator('[data-section="Draft <b>report</b>"]');
+    expect(await draft.textContent()).toBe('Draft <b>report</b>Completed, 2 times');
+    const edges = await diagram(starter.page).locator('[data-section-edge]').all();
+    expect(await Promise.all(edges.map((edge) => edge.getAttribute('data-section-edge')))).toEqual(['0-1', '1-2', '2-1']);
+    expect(await diagram(starter.page).locator('[data-section-edge-label]').allTextContents()).toEqual(['2×']);
+
+    const approver = await signedIn(instance.bob);
+    await approver.page.goto(`/runs/${encodeURIComponent(id)}`);
+    const seen = diagram(approver.page).locator('[data-section="Approve"]');
+    await seen.waitFor();
+    expect(await seen.getAttribute('data-section-status')).toBe('waiting');
+    expect(await diagram(approver.page).locator('[data-section-wait]').count()).toBe(0);
+
+    // The cancel changes the diagram without a reload.
+    await starter.page.getByRole('button', { name: 'Cancel run' }).click();
+    await starter.page.getByRole('dialog').getByRole('button', { name: `Cancel run ${id}` }).click();
+    await diagram(starter.page).locator('[data-section="Approve"][data-section-status="cancelled"]').waitFor({ timeout: 5_000 });
+    expect(await diagram(starter.page).locator('[data-section-end]').textContent()).toBe('Cancelled');
+    expect(starter.problems).toEqual([]);
+    expect(approver.problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('workflow page: the diagram shows the sections of the code with each path, needs no run, and does not show for a workflow with no section', async () => {
+    const { page, problems } = await signedIn(instance.bob);
+    const diagram = page.getByRole('region', { name: 'Diagram' });
+    await page.goto('/workflows/team-digest');
+    await page.getByRole('button', { name: 'Start' }).waitFor();
+    expect(await diagram.count()).toBe(0);
+
+    const runs: string[] = [];
+    page.on('request', (request) => void (request.url().includes('/v1/runs') && runs.push(request.url())));
+    await page.goto('/workflows/monthly-sales-report');
+    await diagram.waitFor();
+    expect(await diagram.locator('[data-section]').allTextContents()).toEqual(['Load sales', 'Summarize <b>rows</b>', 'Draft report', 'Approve', 'Save report']);
+    const edges = await diagram.locator('[data-section-edge]').all();
+    expect((await Promise.all(edges.map((edge) => edge.getAttribute('data-section-edge')))).sort()).toEqual(['0-1', '1-2', '1-3', '2-3', '3-4', '4-3', '4-5', '4-6', '5-6']);
+    expect(await diagram.locator('[data-section-edge-label="1-2"]').textContent()).toMatch(/^rows\.length > 100$/);
+    expect(await diagram.locator('[data-section-edge-label="4-3"]').textContent()).toBe('!approved');
+    expect(await diagram.locator('[data-section-end]').textContent()).toBe('End');
+    expect(runs).toEqual([]);
+    expect(problems).toEqual([]);
+    await startFromForm(page);
+  }, BROWSER_TIMEOUT_MS);
+
   it('cancel: a person who may only answer the wait sees no steps and no Cancel button', async () => {
     const { id } = await aliceWaitingRun();
     const { page, problems } = await signedIn(instance.bob);
@@ -1105,8 +1201,6 @@ describe('console in the browser', () => {
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
-    const items = await navLinks(page).allTextContents();
-    expect(items.slice(-11)).toEqual(['People', 'Roles', 'Schedules', 'Chat services', 'Adapters', 'Secrets', 'Data contexts', 'Models', 'Logs', 'System', 'Administrators']);
     await navLinks(page).getByText('People').click();
     await page.getByRole('heading', { name: 'People', level: 1 }).waitFor();
     await page.locator('tr', { hasText: 'bob@example.com' }).waitFor();
@@ -1417,43 +1511,40 @@ describe('console in the browser', () => {
     expect(await factors(instance.bob).getAttribute('data-factors')).toBe('none');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
-  it('adapters: an owner sees the data and storage connections with their state, and a link to the Models page', async () => {
+  it('connections: an owner sees both parts with each section, and the data sources with their state', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    await navLinks(page).getByText('Adapters', { exact: true }).click();
-    await page.getByRole('heading', { name: 'Adapters', level: 1 }).waitFor();
+    await navLinks(page).getByText('Connections', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
+    const sections = (part: string) => page.getByRole('region', { name: part }).getByRole('heading', { level: 3 }).allTextContents();
+    expect(await sections(`${CONSOLE_TITLE} connects to`)).toEqual(['Website logins', 'Data sources', 'Chat services']);
+    expect(await sections('Connected as you')).toEqual(['Connected clients', 'Chat accounts']);
 
     // The connections of access management show with their state.
     await page.locator('[data-connection="crm-db"] [data-connection-status="available"]').waitFor();
     const files = page.locator('[data-connection="files"]');
     await files.locator('[data-connection-status="unavailable"]').waitFor();
     expect(await files.textContent()).toContain('connection.files');
-    // The Models section has no models table. It links to the Models page.
-    const models = page.getByRole('region', { name: 'Models' });
-    expect(await models.getByRole('table').count()).toBe(0);
-    expect(await page.locator('[data-model]').count()).toBe(0);
-    // The page has no chat service form.
-    expect(await page.getByRole('form').count()).toBe(0);
-    await models.getByRole('link', { name: 'Open the Models page' }).click();
-    await page.getByRole('heading', { name: 'Models', level: 1 }).waitFor();
-    expect(new URL(page.url()).pathname).toBe('/admin/models');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('adapters: a person with zelkova:adapters and without zelkova:models sees no link to the Models page', async () => {
+  it('connections: /admin/adapters and /admin/chat-services open their section of the Connections page', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    // A route of the browser removes zelkova:models from `GET /v1/me`. No system role grants zelkova:adapters without it.
-    await page.route('**/v1/me', async (route) => {
-      const response = await route.fetch();
-      const me = (await response.json()) as { access: { permissions: string[] } };
-      const permissions = me.access.permissions.filter((permission) => permission !== 'zelkova:models');
-      await route.fulfill({ response, json: { ...me, access: { ...me.access, permissions } } });
+    await page.setViewportSize({ width: 1280, height: 400 });
+    // The slow list of the browser connections comes last. It moves the sections below it down.
+    await page.route('**/v1/browser-connections', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.continue();
     });
-    await page.goto('/admin/adapters');
-    await page.locator('[data-connection="crm-db"]').waitFor();
-    expect(await navLinks(page).allTextContents()).not.toContain('Models');
-    const models = page.getByRole('region', { name: 'Models' });
-    await models.getByText('It needs the permission zelkova:models.', { exact: false }).waitFor();
-    expect(await models.getByRole('link').count()).toBe(0);
+    for (const [path, hash, name] of [
+      ['/admin/adapters', '#data-sources', 'Data sources'],
+      ['/admin/chat-services', '#chat-services', 'Chat services'],
+    ] as const) {
+      await page.goto(path);
+      await page.waitForURL((url) => url.pathname === '/connections' && url.hash === hash);
+      await page.locator('[data-browser-connection]').first().waitFor();
+      const top = async (): Promise<number> => (await page.getByRole('heading', { name, level: 3 }).boundingBox())?.y ?? -1;
+      await expect.poll(async () => Math.abs(await top()), PAGE_WAIT).toBeLessThan(5);
+    }
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -1473,10 +1564,8 @@ describe('console in the browser', () => {
     await page.goto('/sign-in');
     await signIn(page, instance.alice);
     await landingHeading(page).waitFor();
-    await navLinks(page).getByText('Chat services').click();
-    await page.getByRole('heading', { name: 'Chat services', level: 1 }).waitFor();
-    // The page has the chat services only. The Adapters page shows the connections.
-    expect(await page.locator('[data-connection]').count()).toBe(0);
+    await navLinks(page).getByText('Connections', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Chat services', level: 3 }).waitFor();
 
     await page.getByLabel('Name', { exact: true }).fill('slack-main');
     await page.getByLabel('Provider').fill('slack');
@@ -1512,7 +1601,7 @@ describe('console in the browser', () => {
 
   it('adapters: an owner rotates a credential, and the old one fails at the next request of the adapter', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/chat-services');
+    await page.goto('/connections');
     const credential = await registerAdapter(page, 'slack-rotate');
     await linkBob('slack-rotate', 'U-rotate');
     expect((await adapterMe(credential, 'U-rotate')).status).toBe(200);
@@ -1533,7 +1622,7 @@ describe('console in the browser', () => {
 
   it('adapters: an owner revokes a registration after the confirmation that names it', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/chat-services');
+    await page.goto('/connections');
     const credential = await registerAdapter(page, 'slack-revoke');
     await linkBob('slack-revoke', 'U-revoke');
     const row = page.locator('tr', { hasText: 'slack-revoke' });
@@ -1559,7 +1648,7 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.alice);
     // The fake clock moves the list refresh forward, so the test does not wait for it.
     await page.clock.install();
-    await page.goto('/admin/chat-services');
+    await page.goto('/connections');
     await registerAdapter(page, 'slack-refresh');
     await page.getByLabel('Name', { exact: true }).fill('slack-kept');
 
@@ -1590,8 +1679,8 @@ describe('console in the browser', () => {
   it('adapters: the page shows the state of each adapter in the instance process (#845)', async () => {
     const { page, problems } = await signedIn(instance.alice);
     // The instance has no entry in chat.adapters, so the page shows no table of them.
-    await page.goto('/admin/chat-services');
-    await page.getByRole('heading', { name: 'Chat services', level: 1 }).waitFor();
+    await page.goto('/connections');
+    await page.getByRole('form', { name: 'Add a chat service' }).waitFor();
     const section = page.getByRole('region', { name: 'Adapters in the instance process' });
     expect(await section.count()).toBe(0);
 
@@ -1618,18 +1707,84 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('adapters: a member who opens /admin/chat-services or /admin/adapters sees the message with zelkova:adapters', async () => {
+  it('connections: a member with no browser connection sees only Connected as you, also from the old addresses', async () => {
     const { page, problems } = await signedIn(instance.bob);
-    const items = await navLinks(page).allTextContents();
-    expect(items).not.toContain('Chat services');
-    expect(items).not.toContain('Adapters');
-    for (const path of ['/admin/chat-services', '/admin/adapters']) {
-      await page.goto(path);
-      await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
+    const requested: string[] = [];
+    page.on('request', (request) => requested.push(new URL(request.url()).pathname));
+    for (const path of ['/connections', '/admin/chat-services', '/admin/adapters']) {
+      if (path === '/connections') await navLinks(page).getByText('Connections', { exact: true }).click();
+      else await page.goto(path);
+      await page.getByRole('region', { name: 'Connected as you' }).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/connections');
+      await page.waitForLoadState('networkidle');
+      expect(await page.getByRole('heading', { level: 2 }).allTextContents()).toEqual(['Connected as you']);
       expect(await page.getByRole('form').count()).toBe(0);
-      expect(await page.getByRole('table').count()).toBe(0);
     }
+    expect(requested.filter((path) => path.startsWith('/v1/admin/'))).toEqual([]);
     expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('connections: a refresh of a list that fails does not scroll back to the section of the address', async () => {
+    const { page } = await signedIn(instance.alice);
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await page.clock.install();
+    let requests = 0;
+    await page.route('**/v1/admin/connections', (route) => {
+      requests += 1;
+      return route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'Failed.' } } });
+    });
+    await page.goto('/connections#chat-services');
+    const scrollY = () => page.evaluate('window.scrollY');
+    await expect.poll(scrollY, PAGE_WAIT).toBeGreaterThan(0);
+    await page.getByRole('region', { name: 'Data sources' }).getByRole('alert').waitFor();
+    await page.evaluate('window.scrollTo(0, 0)');
+    const before = requests;
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return requests;
+      }, PAGE_WAIT)
+      .toBeGreaterThan(before + 1);
+    await page.getByRole('region', { name: 'Data sources' }).getByRole('alert').waitFor();
+    expect(await scrollY()).toBe(0);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('connections: a member sees the error when the browser connections do not load', async () => {
+    const { page } = await signedIn(instance.bob);
+    await page.clock.install();
+    await page.route('**/v1/browser-connections', (route) =>
+      route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'Failed.' } } }),
+    );
+    await page.goto('/connections');
+    const logins = page.getByRole('region', { name: 'Website logins' });
+    await logins.getByRole('alert').waitFor();
+    expect(await page.getByRole('region', { name: 'Data sources' }).count()).toBe(0);
+
+    // The next refresh gets no answer yet. The section stays during that try.
+    await page.unroute('**/v1/browser-connections');
+    let waiting = false;
+    await page.route('**/v1/browser-connections', () => void (waiting = true));
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return waiting;
+      }, PAGE_WAIT)
+      .toBe(true);
+    await logins.getByText('Loading', { exact: false }).waitFor();
+  }, BROWSER_TIMEOUT_MS);
+
+  it('connections: an application with no browser module shows no error', async () => {
+    for (const person of [instance.bob, instance.alice]) {
+      const { page } = await signedIn(person);
+      await page.route('**/v1/browser-connections', (route) =>
+        route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'Not found.' } } }),
+      );
+      await page.goto('/connections');
+      await page.getByRole('region', { name: 'Connected as you' }).waitFor();
+      await page.waitForLoadState('networkidle');
+      expect(await page.getByRole('alert').count()).toBe(0);
+      expect(await page.locator('[data-connections-empty]').count()).toBe(person === instance.alice ? 1 : 0);
+    }
   }, BROWSER_TIMEOUT_MS);
 
   it('a person without zelkova:secrets opens /admin/secrets and sees the message that names it, after a 403', async () => {
@@ -2146,7 +2301,7 @@ describe('console in the browser', () => {
     await page.getByText('This page needs a connection request from a client. Start the connection in the client.').waitFor();
   }, BROWSER_TIMEOUT_MS);
 
-  it('my account: Bob sees his profile and only his own grants, revokes a grant after the confirmation, and its token gets 401', async () => {
+  it('my account: Bob sees his profile, and on Connections he sees only his own grants, revokes one after the confirmation, and its token gets 401', async () => {
     // Earlier tests possibly gave Bob other grants. This test needs one grant only, so it revokes the others first.
     await instance.pg.query('update client_grants set revoked_at = now() where account_id = $1 and revoked_at is null', [instance.bob.id]);
     const tokens = await requestAccessToken(instance.url, {
@@ -2176,6 +2331,16 @@ describe('console in the browser', () => {
       'reports:run',
     ]);
 
+    // My account links to the grants. It does not show them.
+    expect(await page.getByRole('region', { name: 'Connected clients' }).count()).toBe(0);
+    await page.getByRole('link', { name: 'Open Connected as you' }).click();
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
+    expect(new URL(page.url()).hash).toBe('#connected-as-you');
+    // Bob has no browser connection. He also opens the page from the menu.
+    await navLinks(page).getByText('Home').click();
+    await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
+    await navLinks(page).getByText('Connections', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
     const grants = page.getByRole('region', { name: 'Connected clients' });
     const row = grants.locator('[data-grant-id]');
     await row.first().waitFor();
@@ -2206,16 +2371,16 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('my account: a hostile client name shows as text in the list and in the confirmation, and the page loads no logo', async () => {
+  it('connections: a hostile client name shows as text in the list and in the confirmation, and the page loads no logo', async () => {
     const { page, problems, dialogs } = await signedIn(instance.alice);
     const requested: string[] = [];
     page.on('request', (request) => requested.push(request.url()));
     await requestAccessToken(instance.url, { email: instance.alice.email, password: PASSWORD, clientId: OAUTH_CLIENTS.named });
-    await page.goto('/account');
+    await page.goto('/connections');
     const hostile = '<img src=x onerror="alert(1)">Hostile client';
     const grants = page.getByRole('region', { name: 'Connected clients' });
     await grants.getByText(hostile, { exact: true }).first().waitFor();
-    expect(await page.locator('main img, main a').count()).toBe(0);
+    expect(await grants.locator('img, a').count()).toBe(0);
 
     const row = grants.locator('[data-grant-id]').filter({ hasText: OAUTH_CLIENTS.named });
     await row.getByRole('button', { name: `Revoke the access of ${hostile}` }).click();
@@ -2283,7 +2448,7 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('my account: Bob removes a link of a chat account after the confirmation that names it', async () => {
+  it('connections: Bob removes a link of a chat account after the confirmation that names it', async () => {
     // `DELETE /v1/me/links/<id>` takes only an ID in the format of identity.
     const id = `lnk_${ulid()}`;
     await instance.pg.query(
@@ -2292,7 +2457,7 @@ describe('console in the browser', () => {
       [id, instance.bob.id],
     );
     const { page, problems, dialogs } = await signedIn(instance.bob);
-    await page.goto('/account');
+    await page.goto('/connections');
     const links = page.getByRole('region', { name: 'Chat accounts' });
     const row = links.locator(`[data-link-id="${id}"]`);
     await row.waitFor();
@@ -2318,16 +2483,16 @@ describe('console in the browser', () => {
     expect(dialogs).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
-  it('my account: Bob connects Slack for chat, and the sign-in returns to My account, which shows the new link', async () => {
+  it('connections: Bob connects Slack for chat, and the sign-in returns to Connections, which shows the new link', async () => {
     instance.oidc.user = { sub: 'U-connect', team: 'T-connect', name: 'bob.connect' };
     const { page, problems, dialogs } = await signedIn(instance.bob);
-    await page.goto('/account');
+    await page.goto('/connections');
     const links = page.getByRole('region', { name: 'Chat accounts' });
     await links.getByRole('button', { name: 'Connect Slack for chat' }).click();
-    // The fake sign-in sends the browser back to /account/link-callback, and the page opens My account.
+    // The fake sign-in sends the browser back to /account/link-callback, and the page opens Connections.
     const row = links.locator('tr', { hasText: 'U-connect' });
     await row.waitFor();
-    expect(new URL(page.url()).pathname).toBe('/account');
+    expect(new URL(page.url()).pathname).toBe('/connections');
     expect(await row.locator('[data-verified-via]').textContent()).toBe('Sign-in with the provider');
     expect(await row.textContent()).toContain('bob.connect');
     const { rows } = await instance.pg.query(
@@ -2338,9 +2503,9 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('my account: Bob connects Discord and a generic OpenID Connect account, each with its own button', async () => {
+  it('connections: Bob connects Discord and a generic OpenID Connect account, each with its own button', async () => {
     const { page, problems, dialogs } = await signedIn(instance.bob);
-    await page.goto('/account');
+    await page.goto('/connections');
     const links = page.getByRole('region', { name: 'Chat accounts' });
     for (const [button, sub] of [
       ['Connect Discord for chat', 'D-connect'],
@@ -2349,7 +2514,7 @@ describe('console in the browser', () => {
       instance.oidc.user = { sub, team: 'T-unused', name: `bob.${sub}` };
       await links.getByRole('button', { name: button }).click();
       await links.locator('tr', { hasText: sub }).waitFor();
-      expect(new URL(page.url()).pathname).toBe('/account');
+      expect(new URL(page.url()).pathname).toBe('/connections');
     }
     const { rows } = await instance.pg.query(
       `select provider, tenant, display_name from linked_identities where external_id in ('D-connect', 'O-connect') order by provider`,
@@ -2362,17 +2527,16 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('my account: the Chat accounts section shows no connect button when identity.linkProviders is empty', async () => {
+  it('connections: the Chat accounts section shows no connect button when identity.linkProviders is empty', async () => {
     const { page, problems } = await signedIn(instance.bob);
     await page.route('**/v1/me', async (route) => {
       const response = await route.fetch();
       const me = (await response.json()) as { console: { linkProviders: string[] } };
       await route.fulfill({ response, json: { ...me, console: { ...me.console, linkProviders: [] } } });
     });
-    await page.goto('/account');
+    await page.goto('/connections');
     const links = page.getByRole('region', { name: 'Chat accounts' });
     await links.getByText('These chat accounts act as you', { exact: false }).waitFor();
-    await page.getByRole('region', { name: 'Profile' }).waitFor();
     expect(await links.getByRole('button', { name: /^Connect / }).count()).toBe(0);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
@@ -2383,8 +2547,8 @@ describe('console in the browser', () => {
     await page.getByText('This sign-in does not exist, was used, or expired.', { exact: false }).waitFor();
     await page.goto('/account/link-callback?error=access_denied&state=wrong');
     await page.getByText('The sign-in to the chat service did not finish, so Zelkova made no link.').waitFor();
-    await page.getByRole('link', { name: 'Back to My account' }).click();
-    await page.getByRole('heading', { name: 'My account', level: 1 }).waitFor();
+    await page.getByRole('link', { name: 'Back to Connections' }).click();
+    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -2393,6 +2557,13 @@ describe('console in the browser', () => {
     const { page, problems } = await signedIn(instance.alice);
     await navLinks(page).getByText('Schedules').click();
     await page.getByRole('heading', { name: 'Schedules', level: 1 }).waitFor();
+    // The Schedules page has no create form.
+    await page.getByRole('heading', { name: 'All schedules' }).waitFor();
+    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    await page.getByRole('link', { name: 'New schedule' }).click();
+    await page.getByRole('heading', { name: 'Create a schedule', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/schedules/new');
+    expect(await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Schedules', exact: true }).getAttribute('aria-current')).toBe('page');
     await page.getByLabel('Name', { exact: true }).fill('nightly-sales-kr');
     await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
     // The form of the input comes from the input schema of the workflow.
@@ -2415,15 +2586,17 @@ describe('console in the browser', () => {
     expect(seoul).toBe('02:00');
     expect(new Date(due ?? '').getTime()).toBeGreaterThan(Date.now());
     expect(await row.locator('[data-next-due]').textContent()).toContain('(Asia/Seoul)');
-    // The create form is empty again.
-    expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('');
+    // The save opened the Schedules page.
+    expect(new URL(page.url()).pathname).toBe('/admin/schedules');
+    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    expect(await page.getByRole('link', { name: 'New schedule' }).count()).toBe(1);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
   it('schedules: a save for an account without the permission of the workflow shows permission_denied with the account', async () => {
     const id = await serviceAccount('plain-job', 'Plain job', []);
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/schedules');
+    await page.goto('/admin/schedules/new');
     await page.getByLabel('Name', { exact: true }).fill('plain-report');
     await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
     await page.getByLabel(/^month/).fill('2026-10');
@@ -2436,16 +2609,18 @@ describe('console in the browser', () => {
       .locator('[data-schedule-error="permission_denied"]')
       .getByText('The account Plain job may not start the workflow monthly-sales-report. It does not have: reports:run.')
       .waitFor();
-    // The form keeps the values, and no schedule exists.
+    // The page stays open with the values, and no schedule exists.
+    expect(new URL(page.url()).pathname).toBe('/admin/schedules/new');
     expect(await page.getByLabel('Name', { exact: true }).inputValue()).toBe('plain-report');
-    expect(await page.locator('tr', { hasText: 'plain-report' }).count()).toBe(0);
+    const { rows } = await instance.pg.query('select id from schedules where name = $1', ['plain-report']);
+    expect(rows).toEqual([]);
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
   it('schedules: the form of a workflow that the owner may not start comes from its input schema', async () => {
     const id = await serviceAccount('payroll-job', 'Payroll job', ['payroll']);
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/schedules');
+    await page.goto('/admin/schedules/new');
     // Alice does not hold finance:run, so GET /v1/workflows does not list payroll.
     const startable = await aliceRequest('GET', '/v1/workflows');
     expect(((await startable.json()) as { items: { name: string }[] }).items.map((item) => item.name)).not.toContain('payroll');
@@ -2463,6 +2638,101 @@ describe('console in the browser', () => {
     expect(response.status()).toBe(201);
     expect(response.request().postDataJSON()).toMatchObject({ workflow: 'payroll', input: {} });
     await page.locator('tr', { hasText: 'monthly-payroll' }).locator('[data-schedule-status="enabled"]').waitFor();
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: the workflow name links to the workflow page, and a workflow that the owner may not start has no link', async () => {
+    await scheduleId('linked-report', await serviceAccount('link-job', 'Link job', ['reporter']));
+    const payroll = await aliceRequest('POST', '/v1/admin/schedules', {
+      name: 'unlinked-payroll',
+      workflow: 'payroll',
+      input: {},
+      when: { cron: '0 4 1 * *' },
+      runAs: await serviceAccount('unlinked-job', 'Unlinked job', ['payroll']),
+    });
+    expect(payroll.status).toBe(201);
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/admin/schedules');
+    const link = page.locator('tr', { hasText: 'linked-report' }).getByRole('link', { name: 'monthly-sales-report', exact: true });
+    await link.waitFor();
+    // The other link shows, so the page has the workflows of Alice. That list does not hold payroll.
+    const row = page.locator('tr', { hasText: 'unlinked-payroll' });
+    await row.getByRole('cell', { name: 'payroll', exact: true }).waitFor();
+    expect(await row.getByRole('link').count()).toBe(0);
+
+    await link.click();
+    await page.getByRole('heading', { name: 'monthly-sales-report', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/workflows/monthly-sales-report');
+    await page.goBack();
+    await page.getByRole('heading', { name: 'Schedules', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/admin/schedules');
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: the list shows the workflow names without links when GET /v1/workflows fails', async () => {
+    await scheduleId('no-workflows-report', await serviceAccount('no-workflows-job', 'No workflows job', ['reporter']));
+    const { page, problems } = await signedIn(instance.alice);
+    let reads = 0;
+    await page.route('**/v1/workflows', (route) => {
+      reads += 1;
+      return route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'The server failed.' } } });
+    });
+    await page.goto('/admin/schedules');
+    // The console tries a failed read again once. After the second answer, the read has failed.
+    await expect.poll(() => reads, PAGE_WAIT).toBe(2);
+    await page.waitForLoadState('networkidle');
+    const row = page.locator('tr', { hasText: 'no-workflows-report' });
+    await row.getByRole('cell', { name: 'monthly-sales-report', exact: true }).waitFor();
+    expect(await row.getByRole('link').count()).toBe(0);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: Cancel and the Back button of the browser leave the new schedule page, and no schedule exists', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    // An empty list also shows the link to the new page.
+    await page.route((url) => url.pathname === '/v1/admin/schedules', (route) => route.fulfill({ json: { items: [] } }));
+    await page.goto('/admin/schedules');
+    await page.getByText('No schedule exists.').waitFor();
+    for (const leave of [() => page.getByRole('button', { name: 'Cancel', exact: true }).click(), () => page.goBack()]) {
+      await page.getByRole('link', { name: 'New schedule' }).click();
+      await page.getByLabel('Name', { exact: true }).fill('left-report');
+      await leave();
+      await page.getByRole('heading', { name: 'Schedules', level: 1 }).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/admin/schedules');
+    }
+    const { rows } = await instance.pg.query('select id from schedules where name = $1', ['left-report']);
+    expect(rows).toEqual([]);
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('schedules: the end of a save does not move a person who left the new schedule page', async () => {
+    const id = await serviceAccount('slow-job', 'Slow job', ['reporter']);
+    const { page, problems } = await signedIn(instance.alice);
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route((url) => url.pathname === '/v1/admin/schedules', async (route) => {
+      if (route.request().method() === 'POST') await held;
+      await route.continue();
+    });
+    await page.goto('/admin/schedules/new');
+    await page.getByLabel('Name', { exact: true }).fill('slow-report');
+    await page.getByLabel('Workflow', { exact: true }).fill('monthly-sales-report');
+    await page.getByLabel(/^month/).fill('2026-10');
+    await page.getByLabel('Cron expression').fill('0 5 * * *');
+    await page.getByLabel('Run as').selectOption(id);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    // Cancel cannot stop a save that the server already has.
+    await expect.poll(() => page.getByRole('button', { name: 'Cancel', exact: true }).isDisabled()).toBe(true);
+    await navLinks(page).getByText('Runs', { exact: true }).click();
+    await page.getByRole('heading', { name: 'Runs', level: 1 }).waitFor();
+    const saved = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/admin/schedules');
+    release();
+    expect((await saved).status()).toBe(201);
+    // A wrong navigation follows the response at once.
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).pathname).toBe('/runs');
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -2662,8 +2932,14 @@ describe('console in the browser', () => {
     const id = await scheduleId('conflict-report', await serviceAccount('conflict-job', 'Conflict job', ['reporter']));
     const { page, problems } = await signedIn(instance.alice);
     await page.goto('/admin/schedules');
+    const heading = page.getByRole('heading', { name: 'Change conflict-report' });
+    // Cancel closes the form.
     await rowAction(page, 'conflict-report', 'Edit');
-    await page.getByRole('heading', { name: 'Change conflict-report' }).waitFor();
+    await heading.waitFor();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect.poll(() => heading.count()).toBe(0);
+    await rowAction(page, 'conflict-report', 'Edit');
+    await heading.waitFor();
     expect(await page.getByLabel(/^month/).inputValue()).toBe('2026-10');
 
     // A firing without a run blocks a change of the input.
@@ -2687,7 +2963,8 @@ describe('console in the browser', () => {
     const save = page.waitForRequest((request) => request.method() === 'PATCH');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     expect((await save).postDataJSON()).toEqual({ input: { month: '2026-11' } });
-    await page.getByRole('heading', { name: 'Create a schedule' }).waitFor();
+    await expect.poll(() => heading.count(), PAGE_WAIT).toBe(0);
+    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
     const response = await aliceRequest('GET', `/v1/admin/schedules/${id}`);
     expect(((await response.json()) as { input: unknown; overlap: string })).toMatchObject({ input: { month: '2026-11' }, overlap: 'parallel' });
     expect(problems).toEqual([]);
@@ -2709,13 +2986,16 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('schedules: a member who opens /admin/schedules sees the message with zelkova:schedules', async () => {
+  it('schedules: a member who opens /admin/schedules or /admin/schedules/new sees one message with zelkova:schedules', async () => {
     const { page, problems } = await signedIn(instance.bob);
     expect(await navLinks(page).allTextContents()).not.toContain('Schedules');
-    await page.goto('/admin/schedules');
-    await page.getByText('This needs a permission that you do not have: zelkova:schedules.').waitFor();
-    expect(await page.getByRole('table').count()).toBe(0);
-    expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    for (const path of ['/admin/schedules', '/admin/schedules/new']) {
+      await page.goto(path);
+      await page.getByText('This needs a permission that you do not have: zelkova:schedules.').waitFor();
+      expect(await page.getByRole('alert').count()).toBe(1);
+      expect(await page.getByRole('table').count()).toBe(0);
+      expect(await page.getByLabel('Name', { exact: true }).count()).toBe(0);
+    }
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
@@ -3128,7 +3408,8 @@ describe('console in the browser: browser connections', () => {
     expect(await row.textContent()).toContain('Expired');
     expect(await row.textContent()).toContain('https://portal.example.test');
     expect(await row.textContent()).toContain('Dana');
-    // Dana owns only portal.
+    // Dana owns only portal. She sees no other section of the application.
+    expect(await page.getByRole('region', { name: `${CONSOLE_TITLE} connects to` }).getByRole('heading', { level: 3 }).allTextContents()).toEqual(['Website logins']);
     expect(await page.locator('[data-browser-connection]').count()).toBe(1);
 
     await row.getByRole('link', { name: 'portal' }).click();
@@ -3151,13 +3432,8 @@ describe('console in the browser: browser connections', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('a member who owns no connection opens /connections and sees a message that names zelkova:adapters', async () => {
+  it('a member who opens the page of a connection of a different person sees the message with zelkova:adapters', async () => {
     const { page, problems } = await signedIn(instance.bob);
-    await page.goto('/connections');
-    await page.getByRole('heading', { name: 'Connections', level: 1 }).waitFor();
-    await page.locator('[data-connections-empty]').getByText('zelkova:adapters', { exact: false }).waitFor();
-    expect(await page.locator('[data-browser-connection]').count()).toBe(0);
-    expect(await navLinks(page).allTextContents()).not.toContain('Connections');
     // The API refuses the page of a connection that Bob does not own.
     await page.goto('/connections/portal');
     await page.getByText('This needs a permission that you do not have: zelkova:adapters.').waitFor();
@@ -3216,9 +3492,9 @@ describe('console in the browser: browser connections', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
-  it('adapters: the Adapters page links a browser adapter to the page of its connection', async () => {
+  it('connections: the data sources link a browser adapter to the page of its connection', async () => {
     const { page, problems } = await signedIn(instance.alice);
-    await page.goto('/admin/adapters');
+    await page.goto('/connections');
     await page.locator('[data-connection="portal-site"]').getByRole('link', { name: 'Open the connection portal' }).click();
     await page.getByRole('heading', { name: 'portal', level: 1 }).waitFor();
     expect(new URL(page.url()).pathname).toBe('/connections/portal');

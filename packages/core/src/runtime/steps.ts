@@ -3,7 +3,7 @@ import type { ErrorCode, StepView } from '../contracts/index.js';
 import { LOST, unlessLost } from '../store/index.js';
 import type { SystemStore } from '../store/index.js';
 
-import { FINISH_STEP, stepEncContext } from './execution.js';
+import { FINISH_STEP, SECTION_PREFIX, stepEncContext } from './execution.js';
 import type { AttemptOutcome } from './execution.js';
 import type { EngineStep } from './executor.js';
 import { FINISHED_STATUSES } from './records.js';
@@ -41,11 +41,11 @@ function isOutcome(value: unknown): value is AttemptOutcome {
 }
 
 /**
- * True if the wrapper moved past the step: a later attempt of a different step, a wait
- * or the end of the run follows it. The engine's own sleeps and receives do not count.
+ * True if the wrapper moved past the step: a later attempt of a different step, a wait,
+ * the start or the end of a section, or the end of the run follows it. The engine's own sleeps and receives do not count.
  */
 function isProgress(step: EngineStep): boolean {
-  return stepNameOf(step) !== undefined || step.name.startsWith('$wait:') || step.name === FINISH_STEP;
+  return stepNameOf(step) !== undefined || step.name.startsWith('$wait:') || step.name.startsWith(SECTION_PREFIX) || step.name === FINISH_STEP;
 }
 
 /** True if the wrapper retries a step after this error: the rule of `ctx.step`. */

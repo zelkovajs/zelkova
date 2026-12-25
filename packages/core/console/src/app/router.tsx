@@ -7,9 +7,7 @@ import { ErrorAlert, ErrorMessage, Loading } from './components.js';
 import { isUnauthenticated } from './errors.js';
 import { t } from './messages.js';
 import { AccountPage } from './pages/account.js';
-import { AdaptersPage } from './pages/adapters.js';
 import { AdminsPage } from './pages/admins.js';
-import { ChatServicesPage } from './pages/chat-services.js';
 import { ConnectionPage, ConnectionsPage } from './pages/connections.js';
 import { ConsentPage } from './pages/consent.js';
 import { ContextsPage } from './pages/contexts.js';
@@ -28,7 +26,7 @@ import { PeoplePage } from './pages/people.js';
 import { RolesPage } from './pages/roles.js';
 import { RunPage } from './pages/run.js';
 import { RunsPage } from './pages/runs.js';
-import { SchedulesPage } from './pages/schedules.js';
+import { NewSchedulePage, SchedulesPage } from './pages/schedules.js';
 import { SecretsPage } from './pages/secrets.js';
 import { SignInPage } from './pages/sign-in.js';
 import { SystemPage } from './pages/system.js';
@@ -214,9 +212,25 @@ const peopleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/
 
 const schedulesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/schedules', component: SchedulesPage });
 
-const chatServicesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/chat-services', component: ChatServicesPage });
+const newScheduleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/schedules/new', component: NewSchedulePage });
 
-const adaptersRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/adapters', component: AdaptersPage });
+/** The old address of the chat services. The Connections page shows them since #942. */
+const chatServicesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/admin/chat-services',
+  beforeLoad: () => {
+    throw redirect({ to: '/connections', hash: 'chat-services', replace: true });
+  },
+});
+
+/** The old address of the data and storage adapters. The Connections page shows them since #942. */
+const adaptersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/admin/adapters',
+  beforeLoad: () => {
+    throw redirect({ to: '/connections', hash: 'data-sources', replace: true });
+  },
+});
 
 const secretsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/secrets', component: SecretsPage });
 
@@ -237,7 +251,7 @@ const routeTree = rootRoute.addChildren([
   enrollRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, loginViewRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, systemRoute, adminsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, loginViewRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, newScheduleRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, systemRoute, adminsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

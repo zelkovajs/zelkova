@@ -78,6 +78,8 @@ export interface RunWaitsTable {
   answered_at: Date | null;
   delivered_at: Date | null;
   created_at: ColumnType<Date, Date | undefined, never>;
+  /** The tool of an approval wait. `null` for each other wait, and for a wait from before the column existed. */
+  tool: ColumnType<string | null, string | null | undefined, never>;
 }
 
 /** A row of the `run_unsafe_calls` table of the core contracts: a tool that must never run twice. */
@@ -201,6 +203,12 @@ export const runtimeMigrations: Migration[] = [
     // so an older instance runs on the new schema during a rolling restart.
     id: '202612070400_runtime_restricted-contexts',
     sql: [`alter table runs add column restricted_contexts jsonb`],
+  },
+  {
+    // The sections of issue #926. The migration only adds a nullable column, so an older
+    // instance runs on the new schema during a rolling restart.
+    id: '202612240300_runtime_run-waits-tool',
+    sql: [`alter table run_waits add column tool text`],
   },
 ];
 

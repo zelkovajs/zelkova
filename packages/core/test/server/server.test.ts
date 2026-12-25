@@ -29,6 +29,7 @@ import type {
   RoleList,
   RunId,
   RunPage,
+  SectionList,
   StepList,
   SystemInfo,
   ToolsDescription,
@@ -303,11 +304,13 @@ describe('entry points acceptance tests', () => {
     const h = await open();
     const response = await send(h, '/v1/workflows', { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
-    const body = response.json<{ items: { name: string; version: number; inputSchema: object }[]; next?: string }>();
+    const body = response.json<{ items: { name: string; version: number; inputSchema: object; diagram?: object }[]; next?: string }>();
     expect(body.items.map((workflow) => workflow.name)).toEqual(['monthly-sales-report', 'weekly-digest']);
     expect(body.next).toBeUndefined();
     expect(body.items[0]).toMatchObject({ version: 1, description: 'Drafts the sales report.' });
     expect(body.items[0]?.inputSchema).toMatchObject({ type: 'object' });
+    // Only the digest has a section in its code. No run of it exists.
+    expect(body.items.map(({ diagram }) => diagram)).toEqual([undefined, { sections: ['Write'], arrows: [{ from: 0, to: 1 }, { from: 1, to: 2 }] }]);
   });
 
   it('after close, /readyz answers 503 at once, and the request in flight completes', async () => {
@@ -1229,6 +1232,45 @@ describe('GET /v1/runs/{id}/steps', () => {
     const response = await send(h, `/v1/runs/${run}/steps`, { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
     expect(response.json<StepList>()).toEqual({ items: [] });
+  });
+});
+
+describe('GET /v1/runs/{id}/sections', () => {
+  it('returns the sections with the waits to the starter, without them to an approver, and 404 to a stranger', async () => {
+    const h = await open();
+    const run = await startRun(h);
+    await h.runtime.records.transition({ id: run, from: 'queued', to: 'running' });
+    const read = (cookie: string) => send(h, `/v1/runs/${run}/sections`, { cookie });
+    const stranger = await read(h.bob.cookie);
+    expect(stranger.statusCode).toBe(404);
+    expect(stranger.json()).toMatchObject({ error: { code: 'not_found', runId: run } });
+
+    const waits = createWaitStore({ store: h.store, records: h.runtime.records, logger: h.logger, clock: systemClock });
+    await waits.open({
+      id: ids('wait') as WaitId,
+      runId: run,
+      name: 'mail/tool-1-1/approval',
+      question: 'Send the mail?',
+      answerSchema: { type: 'boolean' },
+      answerableBy: { permission: 'reports:run', excludeStarter: true },
+      tool: 'send_mail',
+    });
+    h.executor.engineSteps.set(run, [
+      { name: '$section:1:start', output: { name: 'Load' } },
+      { name: '$section:1:end', output: { ok: true } },
+      { name: '$section:2:start', output: { name: 'Mail' } },
+      { name: '$wait:mail/tool-1-1/approval#open', output: 'wait' },
+    ]);
+    const starter = await read(h.alice.cookie);
+    expect(starter.statusCode).toBe(200);
+    expect(starter.json<SectionList>()).toEqual({
+      items: [
+        { name: 'Load', status: 'completed', waits: [] },
+        { name: 'Mail', status: 'waiting', waits: [{ name: 'mail/tool-1-1/approval', status: 'open', tool: 'send_mail' }] },
+      ],
+    });
+    const approver = await read(h.bob.cookie);
+    expect(approver.json<SectionList>()).toEqual({ items: [{ name: 'Load', status: 'completed' }, { name: 'Mail', status: 'waiting' }] });
   });
 });
 

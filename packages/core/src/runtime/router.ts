@@ -12,6 +12,7 @@ import type { Executor } from './executor.js';
 import { IDEMPOTENCY_SECRET } from './migrations.js';
 import { RUNS_CHANNEL, encContext, storedCaller } from './records.js';
 import type { RunRecords, RunRow } from './records.js';
+import { workflowView } from './registry.js';
 import type { WorkflowRegistry } from './registry.js';
 import { viewOf } from './runs.js';
 import type { RuntimeSettings } from './settings.js';
@@ -256,12 +257,7 @@ export function createRouter(options: RouterOptions): Router {
       return workflows
         .all()
         .filter((workflow) => workflow.managedBy === undefined && workflow.permissions.every((permission) => held.has(permission)))
-        .map((workflow) => ({
-          name: workflow.name,
-          description: workflow.description,
-          version: workflow.version,
-          inputSchema: workflow.inputSchema,
-        }))
+        .map(workflowView)
         .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     },
   };

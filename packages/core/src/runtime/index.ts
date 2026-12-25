@@ -11,7 +11,7 @@ export type { ApprovalAnswer, Restriction, RunHooks, ToolCaller } from './hooks.
 // Access management defines `AnswerRule`. The runtime exports it again, so that a
 // workflow can import it from the runtime.
 export type { AnswerRule } from '../access/index.js';
-export { defineWorkflows } from './registry.js';
+export { defineWorkflows, workflowView } from './registry.js';
 export type { BuiltInWorkflow, DefineWorkflowsOptions, WorkflowDefinition, WorkflowRegistry } from './registry.js';
 export {
   IDEMPOTENCY_SECRET,

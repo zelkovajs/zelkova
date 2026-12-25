@@ -80,6 +80,9 @@ export type AttemptOutcome =
 export const START_STEP = '$start';
 export const FINISH_STEP = '$finish';
 
+/** The engine name of a mark of a section: `$section:<n>:start` or `$section:<n>:end`. */
+export const SECTION_PREFIX = '$section:';
+
 /** The jitter of a retry backoff: ±20%. */
 export const BACKOFF_JITTER = 0.2;
 
@@ -128,7 +131,7 @@ interface RunFrame {
   /** Reserves a name in this execution of the run. A step and a model call share these names. */
   reserve(name: string): void;
   /** Opens a wait with this answer rule, and returns the answer and its account. `ctx.waitForInput` and `RunHooks.approval` use it. */
-  wait(options: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<WaitAnswer>;
+  wait(options: WaitOptions<z.ZodTypeAny>, rule: AnswerRule, tool?: string): Promise<WaitAnswer>;
   /** Records a `repeatSafe: false` tool of the current step in `run_unsafe_calls`. */
   markUnsafe(tool: string): Promise<void>;
   /** Narrows `runs.restricted_models` of this run, adds the context to `runs.restricted_contexts`, and commits at once. */
@@ -199,10 +202,10 @@ export const runHooks: RunHooks = {
     return currentFrame('RunHooks.autoApproved').workflow.autoApprove.includes(tool);
   },
   markUnsafe: (tool) => currentFrame('RunHooks.markUnsafe').markUnsafe(tool),
-  async approval(name, question, answerable) {
+  async approval(name, question, answerable, tool) {
     const frame = currentFrame('RunHooks.approval');
     // An approval of an action tool always comes from a person. It has no default answer, so a person answered it.
-    const { value, answeredBy } = await frame.wait({ name, question, schema: APPROVAL_SCHEMA }, { ...answerable, humanOnly: true });
+    const { value, answeredBy } = await frame.wait({ name, question, schema: APPROVAL_SCHEMA }, { ...answerable, humanOnly: true }, tool);
     if (answeredBy === null) throw new ZelkovaError('internal', `The approval "${name}" has no account that answered it.`, { wait: name });
     return { ...(value as z.infer<typeof APPROVAL_SCHEMA>), approver: answeredBy };
   },
@@ -595,7 +598,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
      * limit (decision 0002). The engine names of its steps start with `$wait:`. A user
      * step always has `#<attempt>` after its name, so the names never collide.
      */
-    const wait = async (waitOptions: WaitOptions<z.ZodTypeAny>, rule: AnswerRule): Promise<WaitAnswer> => {
+    const wait = async (waitOptions: WaitOptions<z.ZodTypeAny>, rule: AnswerRule, tool?: string): Promise<WaitAnswer> => {
       checkStopped();
       if (frames.getStore()?.current !== undefined) {
         throw new ZelkovaError('internal', 'A wait cannot open inside a step.', { step: frames.getStore()!.current!.name });
@@ -640,6 +643,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
           question: waitOptions.question,
           answerSchema,
           answerableBy: rule,
+          ...(tool !== undefined ? { tool } : {}),
           ...(waitOptions.default !== undefined ? { defaultAnswer: waitOptions.default } : {}),
           timeoutAtMs: clock.now().getTime() + waitTimeoutMs,
         }),
@@ -727,6 +731,50 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
       return true;
     };
 
+    let sections = 0;
+    let openSection: string | undefined;
+
+    /**
+     * A section. It saves one engine step at its start and one at its end. Each step and
+     * wait between the two marks belongs to it, so the marks need no other record.
+     */
+    const section = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+      checkStopped();
+      const current = frames.getStore()?.current;
+      if (current !== undefined) {
+        throw new ZelkovaError('internal', `The section "${name}" runs inside the step "${current.name}".`, { section: name, step: current.name });
+      }
+      if (openSection !== undefined) {
+        throw new ZelkovaError('internal', `The section "${name}" starts before the section "${openSection}" ends.`, { section: name, open: openSection });
+      }
+      // The startup reads the sections in `run()`. A section in a helper function would run outside the diagram.
+      if (workflow.diagram?.sections.includes(name) !== true) {
+        throw new ZelkovaError('internal', `The section "${name}" is not directly in run(), so the diagram of the workflow does not show it.`, { section: name });
+      }
+      openSection = name;
+      const prefix = `${SECTION_PREFIX}${++sections}`;
+      const end = (ok: boolean) => durable.step(`${prefix}:end`, async () => ({ ok }));
+      try {
+        await durable.step(`${prefix}:start`, async () => ({ name }));
+        checkStopped();
+        let value: T;
+        try {
+          value = await fn();
+        } catch (error) {
+          // A run that stopped saves no more steps. The status of the run then gives the status of the section.
+          checkStopped();
+          await end(false);
+          throw error;
+        }
+        checkStopped();
+        await end(true);
+        checkStopped();
+        return value;
+      } finally {
+        openSection = undefined;
+      }
+    };
+
     const ctx: WorkflowContext = {
       runId,
       get signal() {
@@ -738,6 +786,7 @@ export function createRunExecution(options: RunExecutionOptions): RunExecution {
         return `${runId}:${current.name}`;
       },
       step,
+      section,
       waitForInput<S extends z.ZodTypeAny>(waitOptions: WaitOptions<S>): Promise<z.infer<S>> {
         const { from, humanOnly } = waitOptions ?? {};
         // A role can grant only a declared permission. So an undeclared answer permission

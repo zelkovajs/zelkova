@@ -219,6 +219,7 @@ export type ResponseSchema =
   | 'RunPage'
   | 'LogPage'
   | 'StepList'
+  | 'SectionList'
   | 'Me'
   | 'ClientGrantList'
   | 'LinkChallenge'
@@ -302,6 +303,7 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     response: 'RunView',
   },
   'GET /runs/:id/logs': { summary: 'Read the log entries of a run.', params: runParams, query: listRunLogsQuery, status: 200, response: 'LogPage' },
+  'GET /runs/:id/sections': { summary: 'Read the sections of a run.', params: runParams, status: 200, response: 'SectionList' },
   'GET /runs/:id/steps': { summary: 'Read the steps of a run.', params: runParams, status: 200, response: 'StepList' },
   'POST /runs/:id/answer': { summary: 'Answer the open wait of a run.', params: runParams, body: answerBody, status: 200, response: 'RunView' },
   'POST /runs/:id/cancel': { summary: 'Cancel a run.', params: runParams, body: cancelBody, status: 200, response: 'RunView' },

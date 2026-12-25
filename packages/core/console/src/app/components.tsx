@@ -1,12 +1,14 @@
 import { Link } from '@tanstack/react-router';
+import { ExternalLinkIcon } from 'lucide-react';
 import { useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import type { AccountFactors } from '../../../src/contracts/views.js';
 import { ApiError } from './api.js';
-import type { RunStatus, RunView } from './api.js';
+import type { Me, RunStatus, RunView } from './api.js';
 import { describeError, inputIssues } from './errors.js';
 import { formatTime, formatValue } from './format.js';
+import { cn } from './lib/utils.js';
 import { t } from './messages.js';
 import type { MessageKey } from './messages.js';
 import { Alert, AlertDescription } from './ui/alert.js';
@@ -55,12 +57,33 @@ export function PageTitle({ children }: { children: ReactNode }) {
   return <h1 className="mb-4 text-2xl font-semibold tracking-tight">{children}</h1>;
 }
 
-/** A section heading of level 2. */
-export function SectionTitle({ id, children }: { id?: string; children: ReactNode }) {
+const SECTION_TITLE_SIZES = { 2: 'text-lg', 3: 'text-base', 4: 'text-sm' } as const;
+
+/** A section heading of level 2, or of level 3 or 4 for a section inside a section. */
+export function SectionTitle({ id, level = 2, children }: { id?: string; level?: 2 | 3 | 4; children: ReactNode }) {
+  const Heading = `h${level}` as const;
   return (
-    <h2 id={id} className="mt-6 mb-3 text-lg font-semibold">
+    <Heading id={id} className={`mt-6 mb-3 font-semibold ${SECTION_TITLE_SIZES[level]}`}>
       {children}
-    </h2>
+    </Heading>
+  );
+}
+
+/**
+ * One link of `console.links`. It is a plain `a`, not the router `Link`: the page of a link is
+ * not a console page, so the browser loads it in full. An `https` link has the mark of a different site.
+ */
+export function AppLink({ link, className, ...props }: { link: Me['console']['links'][number] } & Omit<ComponentProps<'a'>, 'href' | 'children'>) {
+  return (
+    <a href={link.href} className={cn('inline-flex items-center gap-1', className)} {...props}>
+      {link.label}
+      {link.href.startsWith('https:') && (
+        <>
+          <ExternalLinkIcon aria-hidden="true" className="size-4" />
+          <span className="sr-only">{t('landing.otherSite')}</span>
+        </>
+      )}
+    </a>
   );
 }
 

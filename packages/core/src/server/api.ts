@@ -60,6 +60,7 @@ import type {
   ScheduleList,
   ServiceCredentialId,
   StartableWorkflowList,
+  SectionList,
   StepList,
   ThreadRef,
   ToolsDescription,
@@ -152,7 +153,7 @@ export { API_LIST_LIMIT_MAX, SECRETS_PERMISSION };
 export interface ApiOptions {
   modules: ServerModules;
   origins: ReadonlySet<string>;
-  /** The links of `console.links`. `GET /v1/me` returns them, and the console shows them on its Apps page. */
+  /** The links of `console.links`. `GET /v1/me` returns them, and the console shows them in the sidebar and on the Apps page. */
   consoleLinks: readonly ConsoleLink[];
   clock: Clock;
   /** Returns the request ID that the server gave to the request. */
@@ -176,6 +177,7 @@ export interface ApiResponses {
   'GET /runs/:id': RunView;
   'GET /runs/:id/logs': LogPage;
   'GET /runs/:id/steps': StepList;
+  'GET /runs/:id/sections': SectionList;
   'POST /runs/:id/answer': RunView;
   'POST /runs/:id/cancel': RunView;
   'GET /me': Me;
@@ -417,6 +419,12 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
     // runs.steps gives the steps to the starter and to an administrator in a session. Each
     // other caller gets not_found, also a caller who may answer the wait of the run.
     return { items: await runs.steps(caller, id as RunId) };
+  });
+
+  route('GET /runs/:id/sections', async ({ request, caller }) => {
+    const { id } = parse(runParams, request.params, 'path');
+    // Each caller who sees the run gets the sections. runs.sections leaves out the waits for a caller who may only answer.
+    return { items: await runs.sections(caller, id as RunId) };
   });
 
   route('POST /runs/:id/answer', async ({ request, caller }) => {

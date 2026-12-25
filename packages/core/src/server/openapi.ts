@@ -67,6 +67,23 @@ const SCHEMAS: Json = {
       description: { type: 'string' },
       version: { type: 'integer' },
       inputSchema: { type: 'object', description: 'The input schema of the workflow, as a JSON Schema.' },
+      diagram: {
+        type: 'object',
+        description: 'The sections in `run()` and the paths between them. Absent for a workflow with no section.',
+        required: ['sections', 'arrows'],
+        properties: {
+          sections: { type: 'array', items: { type: 'string' } },
+          arrows: {
+            type: 'array',
+            items: {
+              type: 'object',
+              description: 'The position 0 is the start, `n` is the section `n`, and the position after the last section is the end.',
+              required: ['from', 'to'],
+              properties: { from: { type: 'integer' }, to: { type: 'integer' }, when: { type: 'string', description: 'The condition of the path, as the code states it.' } },
+            },
+          },
+        },
+      },
     },
   },
   StartableWorkflowList: list('StartableWorkflow'),
@@ -184,6 +201,27 @@ const SCHEMAS: Json = {
         type: 'array',
         items: { type: 'string', enum: ['result'] },
         description: 'The result is lost after zelkova keys reset, and the step has no result. Absent when nothing is lost.',
+      },
+    },
+  }),
+  SectionList: list({
+    type: 'object',
+    required: ['name', 'status'],
+    properties: {
+      name: { type: 'string' },
+      status: { type: 'string', enum: ['running', 'waiting', 'completed', 'failed', 'cancelled'] },
+      waits: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'status'],
+          properties: {
+            name: { type: 'string' },
+            status: { type: 'string', enum: ['open', 'answered', 'timed_out', 'cancelled'] },
+            tool: { type: 'string', description: 'Only on the approval of a tool call: the tool.' },
+          },
+        },
+        description: 'The waits of the section, in order. Absent for a caller who may only answer the open wait of the run.',
       },
     },
   }),

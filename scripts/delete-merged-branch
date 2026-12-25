@@ -1,0 +1,25 @@
+#!/bin/sh
+# Delete the branch of a merged pull request on origin.
+# Usage: scripts/delete-merged-branch <branch> <pr-head-sha>
+# The caller checks that the pull request is merged. The script skips each branch
+# that is not a task branch, so it never deletes staging or main. If the branch has
+# a commit that the pull request does not have, the script keeps it and fails.
+set -e
+[ $# -eq 2 ] && [ -n "$2" ] || { sed -n '3p' "$0" >&2; exit 2; }
+branch=$1 head=$2
+. "$(dirname "$0")/../.githooks/branch-name"
+if ! valid_branch "$branch"; then
+  echo "delete-merged-branch: '$branch' is not a task branch. Keep it."
+  exit 0
+fi
+left=$(git ls-remote --heads origin "refs/heads/$branch")
+# The lease makes the delete fail if the branch is not at the PR head. It also fails
+# if a different process deleted the branch first. That second case is a success.
+if [ -n "$left" ] && ! git push -q origin --force-with-lease="refs/heads/$branch:$head" ":refs/heads/$branch"; then
+  left=$(git ls-remote --heads origin "refs/heads/$branch")
+  if [ -n "$left" ]; then
+    echo "delete-merged-branch: origin did not delete $branch. Look for new commits on it." >&2
+    exit 1
+  fi
+fi
+echo "delete-merged-branch: $branch is not on origin."

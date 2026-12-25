@@ -115,6 +115,11 @@ export function runStepsPath(id: string): string {
   return `${runPath(id)}/steps`;
 }
 
+/** The path of `GET /v1/runs/<id>/sections`. */
+export function runSectionsPath(id: string): string {
+  return `${runPath(id)}/sections`;
+}
+
 /** The path of `POST /v1/runs/<id>/cancel`. */
 export function runCancelPath(id: string): string {
   return `${runPath(id)}/cancel`;
@@ -281,11 +286,18 @@ export function loginViewSocketUrl(name: string, viewport: { width: number; heig
 
 /**
  * The browser connections that the person owns, or each connection for `zelkova:adapters`.
- * The sidebar, the Inbox and the Connections page share this query. An application with
- * no browser module answers `404`.
+ * The Inbox and the Connections page share this query. An application with no browser
+ * module answers `404`: it has no browser connection, so the list is empty.
  */
 export const browserConnectionsQuery = queryOptions({
   queryKey: ['browser-connections'],
-  queryFn: async ({ signal }) => (await api.request<BrowserConnectionList>(browserConnectionsPath(), { signal })).items,
+  queryFn: async ({ signal }) => {
+    try {
+      return (await api.request<BrowserConnectionList>(browserConnectionsPath(), { signal })).items;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return [];
+      throw error;
+    }
+  },
   refetchInterval: LIST_REFRESH_MS,
 });

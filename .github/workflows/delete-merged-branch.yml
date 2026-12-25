@@ -1,0 +1,29 @@
+name: Delete merged branch
+
+# After a task pull request merges, this workflow deletes its branch. It replaces the
+# GitHub setting "Automatically delete head branches", which can delete main after a
+# pull request from main to staging. scripts/delete-merged-branch never deletes main
+# or staging.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  delete:
+    name: Delete
+    # A fork holds its own branch, and the token cannot change it.
+    if: github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      # Take the script from the base branch, not from the pull request.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+
+      - run: sh scripts/delete-merged-branch "$BRANCH" "$HEAD_SHA"
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}

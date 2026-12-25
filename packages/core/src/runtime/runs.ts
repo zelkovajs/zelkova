@@ -11,6 +11,7 @@ import { FINISHED_STATUSES } from './records.js';
 import type { RunRecords, RunRow } from './records.js';
 import type { EngineStep } from './executor.js';
 import { readRunStats } from './stats.js';
+import { sectionViews } from './sections.js';
 import { stepViews } from './steps.js';
 import type { RunView, Runs } from './types.js';
 import { loginViewUrl, reloginConnection } from './relogins.js';
@@ -463,6 +464,15 @@ export function createRunService(options: RunServiceOptions): RunService {
       }
       const engineSteps = (await options.steps?.(row.id as RunId)) ?? [];
       return stepViews(crypto, row, engineSteps);
+    },
+
+    async sections(caller, id) {
+      // A caller who may answer the open wait sees the names and the status of the sections, but no waits.
+      const { row, full } = await visible(caller, id);
+      const engineSteps = (await options.steps?.(row.id as RunId)) ?? [];
+      const waits = await db.selectFrom('run_waits').select(['name', 'status', 'tool']).where('run_id', '=', row.id).execute();
+      const views = sectionViews(row.status, engineSteps, waits);
+      return full ? views : views.map(({ name, status }) => ({ name, status }));
     },
 
     async stats(caller) {

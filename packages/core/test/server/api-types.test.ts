@@ -46,6 +46,7 @@ import type {
   ScheduleList,
   StartableWorkflow,
   StartableWorkflowList,
+  SectionList,
   StepList,
   StepView,
   SystemInfo,
@@ -81,6 +82,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'GET /runs/:id': true,
   'GET /runs/:id/logs': true,
   'GET /runs/:id/steps': true,
+  'GET /runs/:id/sections': true,
   'POST /runs/:id/answer': true,
   'POST /runs/:id/cancel': true,
   'GET /me': true,
@@ -155,6 +157,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['GET /runs/:id']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['GET /runs/:id/logs']>().toEqualTypeOf<LogPage>();
     expectTypeOf<ApiResponses['GET /runs/:id/steps']>().toEqualTypeOf<StepList>();
+    expectTypeOf<ApiResponses['GET /runs/:id/sections']>().toEqualTypeOf<SectionList>();
     expectTypeOf<ApiResponses['POST /runs/:id/answer']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['POST /runs/:id/cancel']>().toEqualTypeOf<RunView>();
     expectTypeOf<ApiResponses['GET /me']>().toEqualTypeOf<Me>();

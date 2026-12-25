@@ -69,10 +69,10 @@ The `tools` field of `llm.generate` names the tools that the model may call:
   the starter of the run approves. Only a person in the console can approve.
 - The wait `approve` of the report approver stays. So a run can wait twice.
 - The workflow had `version: 3`, because the model call now has tools. The example
-  now has `version: 6`. [Every night, and from Slack](./every-night-and-from-slack.md)
+  now has `version: 7`. [Every night, and from Slack](./every-night-and-from-slack.md)
   makes the month optional, and [Safe with real data](./safe-with-real-data.md) adds
   the self-hosted model. [Automate a website](../guides/browser-adapter.md) adds the
-  supplier report.
+  supplier report. Version 7 adds the [sections](../concepts/workflows-and-runs.md#sections).
 
 [Offer tools to a model](../guides/model-tools.md) explains the tool loop and the
 `approval` field.
@@ -126,7 +126,7 @@ console.
 
 ## 8. Revoke the access of Claude
 
-Open **My account** in the console as Alice. Click **Revoke** in the row of Claude
+Open **Connections** in the console as Alice. Click **Revoke** in the row of Claude
 Code, and confirm. The next request of Claude Code then gets `401`.
 [The console](../concepts/console.md#revoke-the-access-of-a-client) states the steps.
 

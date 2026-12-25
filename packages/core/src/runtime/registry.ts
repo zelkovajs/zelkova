@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
 import { ZelkovaError, isPermission, isValidName, isWorkflowName, parseDuration, standardOutput, writeLine } from '../contracts/index.js';
-import type { OutputLine, Permission } from '../contracts/index.js';
+import type { OutputLine, Permission, StartableWorkflow, WorkflowDiagram } from '../contracts/index.js';
 import type { DeclaredPermissions } from '../access/index.js';
 
+import { workflowDiagram } from './workflow-diagram.js';
 import { workflowOptionsOf } from './workflow.js';
 import type { WorkflowClass } from './workflow.js';
 
@@ -19,6 +20,8 @@ export interface WorkflowDefinition {
   output: z.ZodType | undefined;
   /** The input schema as JSON Schema, made once at startup. */
   inputSchema: object;
+  /** The diagram of the sections in `run()`, made once at startup. `undefined` for a workflow with no section. */
+  diagram: WorkflowDiagram | undefined;
   /** The run timeout in milliseconds, or `undefined` for `runtime.defaultRunTimeout`. */
   timeoutMs: number | undefined;
   /** The retention in milliseconds, or `undefined` for `runtime.defaultRetention`. */
@@ -123,6 +126,9 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
       problems.push(`${label} has an output that is not a zod schema.`);
     }
 
+    const { diagram, problems: sectionProblems } = workflowDiagram(target.prototype.run);
+    for (const problem of sectionProblems) problems.push(`${label} has a section that its diagram cannot show. ${problem}`);
+
     const timeoutMs = durationOf(problems, label, 'timeout', opts.timeout);
     const retentionMs = durationOf(problems, label, 'retention', opts.retention);
     if (opts.concurrency !== undefined && (!Number.isSafeInteger(opts.concurrency) || opts.concurrency < 1)) {
@@ -145,6 +151,7 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
       input: opts.input,
       output: opts.output,
       inputSchema,
+      diagram,
       timeoutMs,
       retentionMs,
       concurrency: opts.concurrency,
@@ -179,6 +186,11 @@ export function defineWorkflows(classes: readonly WorkflowClass[], options: Defi
     all: () => all,
     declared: () => ({ all: () => declared }),
   };
+}
+
+/** The workflow as the API shows it. */
+export function workflowView({ name, description, version, inputSchema, diagram }: WorkflowDefinition): StartableWorkflow {
+  return { name, description, version, inputSchema, ...(diagram !== undefined ? { diagram } : {}) };
 }
 
 function isZodSchema(value: unknown): value is z.ZodType {

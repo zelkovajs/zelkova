@@ -419,8 +419,9 @@ describe('the routes of /v1/admin/schedules', () => {
     expect(startable.json<{ items: { name: string }[] }>().items.map((w) => w.name)).not.toContain('payroll');
     const response = await h.modules.server.fastify.inject({ method: 'GET', url: '/v1/admin/schedules/workflows', headers });
     expect(response.statusCode).toBe(200);
-    const items = response.json<{ items: { name: string; inputSchema: { properties?: object } }[] }>().items;
+    const items = response.json<{ items: { name: string; inputSchema: { properties?: object }; diagram?: unknown }[] }>().items;
     expect(items.map((w) => w.name)).toEqual(['hourly-report', 'long-report', 'payroll']);
+    expect(items[2]!.diagram).toEqual({ sections: ['Pay'], arrows: [{ from: 0, to: 1 }, { from: 1, to: 2 }] });
     expect(items[0]!.inputSchema.properties).toHaveProperty('region');
     const member = { accountId: h.reporter, accountKind: 'service' as const, via: { kind: 'session' as const } };
     const error = await errorOf(h.modules.access.scope(() => h.modules.scheduler.admin.workflows(member)));

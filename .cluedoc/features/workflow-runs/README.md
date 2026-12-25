@@ -23,7 +23,7 @@ flowchart LR
         record[("Run record")]
         exec["Executor: durable engine"]
         wrapper["Run wrapper: steps, retries, timeouts"]
-        service["Run service: get, list, answer, cancel, settle, steps"]
+        service["Run service: get, list, answer, cancel, settle, steps, sections"]
     end
     caller["Caller"]
 
@@ -147,6 +147,23 @@ sequenceDiagram
 - **Timeouts.** A step has a timeout of 5 minutes by default. A run has a timeout of 1 hour of active time by default. A run timeout fails the run, and nothing retries it. The step retries a step timeout. It does not retry a timeout from an [adapter](../../terms/adapter/README.md) call, because that call already waited its full limit. An HTTP 408 reply is not a timeout. The server stopped the request early, so the HTTP API, Google Drive and [model adapters](../../terms/adapter/model-adapter/README.md) map it to "source unavailable". The step retries it.
 - **Limits.** An instance runs 10 runs at once by default, across all its queues. A workflow can also limit how many of its runs execute at once, across all instances. On each instance, the queue of such a workflow takes the lower of the two limits. The engine refuses a limit per instance above the limit across instances (#678).
 - **Results.** A step result must be JSON and 4 MiB or less by default. The engine saves only ciphertext and safe metadata.
+
+### Sections
+
+`ctx.section` gives a name to a part of the run. The run wrapper saves one engine step at the start of the [section](../../terms/section/README.md) and one at its end.
+
+```mermaid
+flowchart LR
+    start["$section:1:start, with the name"] --> work["steps, waits and model calls"] --> finish["$section:1:end, ok or not"]
+    finish --> next["$section:2:start"]
+```
+
+- **Definition.** At startup, `workflow-diagram.ts` parses the source of `run()` and makes the diagram: the sections and the paths between them. A section that is not directly in `run()`, or that has no fixed name, stops the startup. If `run()` has no section with the same name, a section from a helper function fails the run.
+- **Order.** The run service reads the saved steps in order. Each wait between the two marks belongs to the section. So two sections cannot be open at the same time.
+- **Status.** The end mark gives "completed" or "failed". A run that stops saves no end mark, so the open section gets its status from the run.
+- **Replay.** The marks are engine steps, so a replay does not save them again. The body of a section runs again, and its finished steps return their saved results.
+- **Rights.** A caller who may only answer the open wait gets the names and the status, but no waits.
+- **Tool of an approval.** `run_waits.tool` holds the tool name of an approval wait. It is empty for a wait from before the column existed.
 
 ### Waits
 
@@ -374,12 +391,12 @@ The run service gives these reads.
 
 The starter of the run, a caller who may answer its open wait, and an administrator in a session can see a run. The view of a waiting run holds its wait: the question, the answer schema and whether this caller may answer. An answerer who is not the starter or an administrator does not see the result or the error message. For each other caller, the run does not exist. An internal error shows a generic message in the view, and the real message stays encrypted in the record. If a lost [data key](../../terms/data-key/README.md) encrypted the result or the error message, the view does not hold that value. The field `lost` names it, so one old run does not fail the run list (#683). A lost question of an open wait shows as an empty question, and `lost` names `wait.question`. The person can still answer the wait (#710). When a run ends, its record gets a purge time 30 days later by default.
 
-**Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. A lost result does not fail the list: the step then has no result and has `lost: ['result']` (#710). It leaves out the steps of the wrapper, such as `$start`, `$finish` and the `$wait:` steps, and the engine's own sleeps and receives.
+**Steps of a run.** `runs.steps` asks the executor for the saved engine steps. On DBOS, the executor calls `DBOS.listWorkflowSteps`. The service groups the attempts `<name>#<n>` under the step name, and decrypts the result of the last attempt. A lost result does not fail the list: the step then has no result and has `lost: ['result']` (#710). It leaves out the steps of the wrapper, such as `$start`, `$finish`, the `$section:` marks and the `$wait:` steps. It also leaves out the engine's own sleeps and receives.
 
 | Status | When |
 | --- | --- |
 | completed | the last attempt saved a result |
-| retrying | the last attempt failed with an error that the step retries, the run is not finished, and no later step, wait or end follows |
+| retrying | the last attempt failed with an error that the step retries, the run is not finished, and no later step, section, wait or end follows |
 | failed | each other failed last attempt. The item holds the error code |
 
 The engine does not save the number of attempts that a step allows. So the status rule above uses the later steps to find the end of the retries. Only the starter and an administrator in a session see the steps. A caller who may answer the wait sees the run, but gets "not_found" for its steps.

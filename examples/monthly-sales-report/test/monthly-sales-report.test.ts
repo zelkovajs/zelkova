@@ -4,11 +4,13 @@ import { z } from 'zod';
 import { createTestingModule, fakeContext, fakeFileContext, scriptedLlm } from '@zelkovajs/core/testing';
 import type { ScriptedTurn, TestCaller, TestingModule } from '@zelkovajs/core/testing';
 
+import { workflowDiagram } from '../../../packages/core/src/runtime/workflow-diagram.js';
 import { CrmContext } from '../src/contexts/crm.context.js';
 import type { Customer, ReminderRequest } from '../src/queries/crm.js';
 import { roles } from '../src/roles.js';
 import { tools } from '../src/tools/index.js';
 import { DRAFT_INSTRUCTIONS, MonthlySalesReport, ReportInput, SUMMARY_INSTRUCTIONS, currentMonth } from '../src/workflows/monthly-sales-report.workflow.js';
+import { expectDiagramPath } from './support/diagram.js';
 
 const DRAFT = '# Sales summary\nAcme led November.';
 const ALICE: TestCaller = { name: 'alice', permissions: roles['sales-analyst'] };
@@ -78,6 +80,12 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     expect(run.result).toEqual({ status: 'published', path: 'monthly/kr/2026-11.md' });
     expect(await reports.read('monthly/kr/2026-11.md')).toBe(DRAFT);
     // #endregion approval-test
+    expect(run.sections).toEqual([
+      { name: 'Load sales', status: 'completed', waits: [] },
+      { name: 'Draft report', status: 'completed', waits: [] },
+      { name: 'Approve', status: 'completed', waits: [{ name: 'approve', status: 'answered' }] },
+      { name: 'Save report', status: 'completed', waits: [] },
+    ]);
     expect(t.stepCalls(run)).toEqual([
       { step: 'load-sales', calls: 1 },
       { step: 'save-report', calls: 1 },
@@ -104,10 +112,13 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     expect(run.wait?.question).toContain('send_invoice_reminder');
     expect(run.wait?.question).toContain('INV-2026-0912');
     expect(reminders).toEqual([]);
+    const approval = { name: 'draft-report/tool-2-1/approval', tool: 'send_invoice_reminder' };
+    expect(run.sections.at(-1)).toEqual({ name: 'Draft report', status: 'waiting', waits: [{ ...approval, status: 'open' }] });
     await expect(run.approve({ as: BOB })).rejects.toMatchObject({ code: 'permission_denied' });
 
     await run.approve({ as: ALICE });
     expect(reminders).toEqual([REMINDER]);
+    expect(run.sections[1]).toEqual({ name: 'Draft report', status: 'completed', waits: [{ ...approval, status: 'answered' }] });
 
     // The model wrote the draft. The run now waits for the report approver.
     expect(run.status).toBe('waiting');
@@ -156,6 +167,47 @@ describe('MonthlySalesReport, with fake contexts and a scripted model', () => {
     expect(run.result).toEqual({ status: 'rejected' });
     expect(await reports.list('monthly/')).toEqual([]);
     expect(t.toolCalls(run).map((call) => call.tool)).toEqual(['sales_by_month']);
+    expect(run.sections.map(({ name }) => name)).toEqual(['Load sales', 'Draft report', 'Approve']);
+  });
+
+  it('shows each section one time after a restart', async () => {
+    const { t } = await testing();
+
+    const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' });
+    await run.restart();
+    expect(run.sections.map(({ name, status }) => [name, status])).toEqual([
+      ['Load sales', 'completed'],
+      ['Draft report', 'completed'],
+      ['Approve', 'waiting'],
+    ]);
+
+    await run.answer({ approve: true }, { as: BOB });
+    expect(run.sections.map(({ name }) => name)).toEqual(['Load sales', 'Draft report', 'Approve', 'Save report']);
+  });
+
+  it('defines its diagram in run(), and each run follows the arrows of the diagram', async () => {
+    const { diagram } = workflowDiagram(MonthlySalesReport.prototype.run);
+    expect(diagram).toEqual({
+      sections: ['Load sales', 'Supplier report', 'Draft report', 'Approve', 'Save report'],
+      arrows: [
+        { from: 0, to: 1 },
+        { from: 1, to: 2, when: 'input.supplier' },
+        { from: 2, to: 3 },
+        { from: 1, to: 3, when: '!input.supplier' },
+        { from: 3, to: 4 },
+        { from: 4, to: 5, when: 'approve' },
+        { from: 4, to: 6, when: '!approve' },
+        { from: 5, to: 6 },
+      ],
+    });
+
+    for (const approve of [true, false]) {
+      const { t } = await testing();
+      const run = await t.start('monthly-sales-report', { month: '2026-11', region: 'kr' });
+      await run.answer({ approve }, { as: BOB });
+      expectDiagramPath(run);
+      await t.close();
+    }
   });
 
   it('refuses a caller without crm:read, and the model gets no call', async () => {

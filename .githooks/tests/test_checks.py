@@ -116,39 +116,84 @@ class CheckCommit(Repo):
         self.git("git commit -q --allow-empty -m x", check=True)
 
 
-class TestLock(Repo):
-    """The pre-commit hook runs TEST_CMD under one lock for all the worktrees."""
+class TestCommand(Repo):
+    """The hooks run TEST_CMD under one lock for all the worktrees."""
 
     def setUp(self):
         super().setUp()
         self.tree = self.tmp / "tree"
         self.git(f"git worktree add -q -b fix/1-a {self.tree}", check=True)
+        # The stub writes one line for each argument. The full suite gets no argument.
         self.marker = self.tmp / "tests-ran"
-        hook = self.tree / ".githooks/pre-commit"
-        hook.write_text(hook.read_text().replace('TEST_CMD=""', f'TEST_CMD="touch {self.marker}"'))
+        stub = self.tmp / "bin/run-stub"
+        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> {self.marker}\nexit ${{TEST_STATUS:-0}}\n')
+        stub.chmod(0o755)
+        for name in ("pre-commit", "pre-push"):
+            hook = self.tree / ".githooks" / name
+            hook.write_text(hook.read_text().replace('TEST_CMD=""', 'TEST_CMD="run-stub"'))
+        self.git("git commit -q --no-verify -am hooks", cwd=self.tree, check=True)
+
+    def stage(self, name):
+        (self.tree / name).write_text("x")
+        self.git(["git", "add", name], cwd=self.tree, check=True)
+
+    def test_commit_gives_each_staged_file_to_the_tests(self):
+        for name in ("a.ts", "old.ts"):
+            self.stage(name)
+        self.git("git commit -q --no-verify -m files", cwd=self.tree, check=True)
+        self.git("git rm -q old.ts", cwd=self.tree, check=True)
+        self.git("git mv a.ts moved.ts", cwd=self.tree, check=True)
+        self.stage("with space.ts")
+        (self.tree / "unstaged.ts").write_text("x")
+        self.git("git commit -q -m x", cwd=self.tree, check=True)
+        self.assertEqual(self.marker.read_text().splitlines(), ["moved.ts", "with space.ts"])
+
+    def test_commit_with_no_remaining_file_runs_no_test(self):
+        self.git("git commit -q --allow-empty -m x", cwd=self.tree, check=True)
+        self.assertFalse(self.marker.exists())
+
+    def test_failed_test_stops_the_commit(self):
+        self.stage("a.ts")
+        result = self.git("TEST_STATUS=1 git commit -q -m x", cwd=self.tree)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.marker.exists())
+
+    def test_push_runs_the_full_suite(self):
+        result = self.git("TEST_STATUS=1 git push -q origin fix/1-a", cwd=self.tree)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.marker.read_text(), "\n")
+        self.assertEqual(self.git("git ls-remote origin fix/1-a").stdout, "")
+        self.git("git push -q origin fix/1-a", cwd=self.tree, check=True)
+        # A push that sends no new commit runs no test.
+        self.marker.unlink()
+        self.git("git push -q origin fix/1-a:refs/heads/fix/1-b", cwd=self.tree, check=True)
+        self.assertFalse(self.marker.exists())
 
     @unittest.skipUnless(shutil.which("flock"), "flock is not installed")
-    def test_second_hook_waits_for_the_lock(self):
-        lock = open(self.work / ".git/test.lock", "w")
-        self.addCleanup(lock.close)
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        err = self.tmp / "err"
-        with open(err, "w") as err_file:
-            commit = subprocess.Popen(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.tree,
-                                      env=self.env, stdout=subprocess.DEVNULL, stderr=err_file)
-            self.addCleanup(commit.kill)
-            # The hook runs the template checks first. Wait until it reaches the lock.
-            for _ in range(600):
-                if "waits for the lock" in err.read_text() or commit.poll() is not None:
-                    break
-                time.sleep(0.1)
-            self.assertIn("waits for the lock", err.read_text())
-            time.sleep(0.5)
-            self.assertIsNone(commit.poll())
-            self.assertFalse(self.marker.exists())
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            self.assertEqual(commit.wait(timeout=60), 0, err.read_text())
-        self.assertTrue(self.marker.exists())
+    def test_each_hook_waits_for_the_lock(self):
+        for command in ("git commit -q -m x", "git push -q origin fix/1-a"):
+            with self.subTest(command):
+                self.stage("a.ts")
+                self.marker.unlink(missing_ok=True)
+                with open(self.work / ".git/test.lock", "w") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    err = self.tmp / "err"
+                    with open(err, "w") as err_file:
+                        hook = subprocess.Popen(command.split(), cwd=self.tree, env=self.env,
+                                                stdout=subprocess.DEVNULL, stderr=err_file)
+                    self.addCleanup(hook.kill)
+                    # The hook runs the template checks first. Wait until it reaches the lock.
+                    for _ in range(600):
+                        if "waits for the lock" in err.read_text() or hook.poll() is not None:
+                            break
+                        time.sleep(0.1)
+                    self.assertIn("waits for the lock", err.read_text())
+                    time.sleep(0.5)
+                    self.assertIsNone(hook.poll())
+                    self.assertFalse(self.marker.exists())
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    self.assertEqual(hook.wait(timeout=60), 0, err.read_text())
+                self.assertTrue(self.marker.exists())
 
     def test_hook_runs_the_tests_without_flock(self):
         # A PATH that holds each command of the real PATH, but not flock.
@@ -160,8 +205,9 @@ class TestLock(Repo):
             for name in os.listdir(directory):
                 if name != "flock" and not (bin_dir / name).exists():
                     (bin_dir / name).symlink_to(Path(directory) / name)
+        self.stage("a.ts")
         env = dict(self.env, PATH=str(bin_dir))
-        result = run("git commit -q --allow-empty -m x", self.tree, env=env)
+        result = run("git commit -q -m x", self.tree, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("flock is not installed", result.stderr)
         self.assertTrue(self.marker.exists())
@@ -756,6 +802,78 @@ class FinishPr(Repo):
         (self.work / ".worktrees/7-a/new.txt").write_text("x")
         self.assertNotEqual(self.git("sh scripts/finish-pr 9").returncode, 0)
         self.assertIn("refs/heads/fix/7-a", self.git("git ls-remote origin", check=True).stdout)
+
+    def test_a_branch_that_the_workflow_deleted_first_passes(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        self.answer({"--json state,headRefName": f"MERGED fix/7-a staging {self.head('fix/7-a')}",
+                     "--json state --jq": "OPEN"})
+        self.git("git push -q --no-verify origin --delete fix/7-a", check=True)
+        result = self.git("sh scripts/finish-pr 9")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("stale info", result.stderr)
+        self.assertIn("issue close 7", self.gh_calls())
+
+    def test_a_new_commit_on_origin_stops_before_the_cleanup(self):
+        self.git("sh scripts/claim-issue 7 fix a", check=True)
+        merged = self.head("fix/7-a")
+        self.git("git commit -q --no-verify --allow-empty -m new", check=True)
+        self.git("git push -q --no-verify origin HEAD:refs/heads/fix/7-a", check=True)
+        self.answer({"--json state,headRefName": f"MERGED fix/7-a staging {merged}"})
+        self.git("git reset -q --hard HEAD~1", check=True)
+        result = self.git("sh scripts/finish-pr 9")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Look for new commits", result.stderr)
+        self.assertTrue((self.work / ".worktrees/7-a").is_dir())
+        self.assertIn("refs/heads/fix/7-a", self.git("git ls-remote origin", check=True).stdout)
+
+
+class DeleteMergedBranch(Repo):
+    def delete(self, branch, sha=None):
+        return self.git(["sh", "scripts/delete-merged-branch", branch, sha or self.head("staging")])
+
+    def push(self, *branches):
+        for branch in branches:
+            self.git(f"git push -q --no-verify origin staging:refs/heads/{branch}", check=True)
+
+    def heads(self):
+        out = self.git("git ls-remote --heads origin", check=True).stdout
+        return {line.split("refs/heads/")[1] for line in out.splitlines()}
+
+    def test_a_task_branch_and_a_hotfix_branch_go_away(self):
+        self.push("fix/7-a", "hotfix/8-b", "fix/7-a-b")
+        for branch in ("fix/7-a", "hotfix/8-b"):
+            result = self.delete(branch)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.heads(), {"staging", "fix/7-a-b"})
+
+    def test_a_protected_or_unknown_branch_stays(self):
+        self.push("main", "gh-pages")
+        for branch in ("main", "staging", "gh-pages"):
+            result = self.delete(branch)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Keep it", result.stdout)
+        self.assertEqual(self.heads(), {"main", "staging", "gh-pages"})
+
+    def test_a_branch_with_a_new_commit_stays(self):
+        merged = self.head("staging")
+        self.git("git commit -q --no-verify --allow-empty -m new", check=True)
+        self.push("fix/7-a")
+        result = self.delete("fix/7-a", merged)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("fix/7-a", self.heads())
+
+    def test_a_branch_that_is_gone_passes(self):
+        result = self.delete("fix/7-a")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_an_origin_that_does_not_answer_fails(self):
+        self.git("git remote set-url origin /nowhere", check=True)
+        self.assertNotEqual(self.delete("fix/7-a").returncode, 0)
+
+    def test_the_workflow_runs_only_for_a_merge_in_this_repository(self):
+        text = (ROOT / ".github/workflows/delete-merged-branch.yml").read_text()
+        self.assertIn("    if: github.event.pull_request.merged && "
+                      "github.event.pull_request.head.repo.full_name == github.repository\n", text)
 
 
 if __name__ == "__main__":

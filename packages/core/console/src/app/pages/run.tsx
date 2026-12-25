@@ -1,10 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { UseQueryResult } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
 import { AnswerForm } from '../answer-form.js';
 import { ADAPTERS_PERMISSION, ApiError, CANCEL_REASONS, defaultSleep, isFinished } from '../api.js';
-import type { CancelReason, LogPage, RunStatus, RunView, StepList, StepView } from '../api.js';
+import type { CancelReason, LogPage, RunStatus, RunView, SectionView, StepView } from '../api.js';
 import {
   LIST_REFRESH_MS,
   api,
@@ -15,6 +16,7 @@ import {
   runLogsPath,
   runPath,
   runQuery,
+  runSectionsPath,
   runStepsPath,
 } from '../client.js';
 import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle, StatusBadge, ValueText } from '../components.js';
@@ -24,6 +26,7 @@ import { LogTable } from '../log-table.js';
 import { renderQuestion } from '../markdown.js';
 import { t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
+import { SectionDiagram } from '../section-diagram.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
 import type { BadgeVariant } from '../components.js';
@@ -133,7 +136,7 @@ const STEP_VARIANTS: Record<StepView['status'], BadgeVariant> = {
  * attempts, its times, and its saved result or its error code. The result shows as text
  * or as formatted JSON, never as HTML.
  */
-function RunSteps({ steps }: { steps: ReturnType<typeof useRunSteps> }) {
+function RunSteps({ steps }: { steps: UseQueryResult<StepView[]> }) {
   const items = steps.data ?? [];
   return (
     <section aria-labelledby="run-steps">
@@ -189,16 +192,18 @@ function RunSteps({ steps }: { steps: ReturnType<typeof useRunSteps> }) {
 }
 
 /**
- * Reads the steps of the run. Only the starter and an administrator may read them. Each
- * other person gets a `404`, so the same answer also tells the page to show no Cancel
- * button. The steps refresh at once when the status of the run changes, and at the list
- * interval while the run is unfinished, because a retry does not change the status.
+ * Reads the steps or the sections of the run. The list refreshes at once when the status
+ * of the run changes, and at the list interval while the run is unfinished, because a
+ * retry or a new section does not change the status.
+ *
+ * Only the starter and an administrator may read the steps. Each other person gets a
+ * `404`, so the same answer also tells the page to show no Cancel button.
  */
-function useRunSteps(id: string, status: RunStatus | undefined) {
+function useRunList<T>(kind: 'run-steps' | 'run-sections', path: string, status: RunStatus | undefined) {
   const queryClient = useQueryClient();
-  const steps = useQuery({
-    queryKey: ['run-steps', id],
-    queryFn: async ({ signal }) => (await api.request<StepList>(runStepsPath(id), { signal })).items,
+  const list = useQuery({
+    queryKey: [kind, path],
+    queryFn: async ({ signal }) => (await api.request<{ items: T[] }>(path, { signal })).items,
     enabled: status !== undefined,
     refetchInterval: status !== undefined && !isFinished(status) ? LIST_REFRESH_MS : false,
   });
@@ -206,9 +211,20 @@ function useRunSteps(id: string, status: RunStatus | undefined) {
   useEffect(() => {
     if (shown.current === status) return;
     shown.current = status;
-    if (status !== undefined) void queryClient.invalidateQueries({ queryKey: ['run-steps', id] });
-  }, [id, status, queryClient]);
-  return steps;
+    if (status !== undefined) void queryClient.invalidateQueries({ queryKey: [kind, path] });
+  }, [kind, path, status, queryClient]);
+  return list;
+}
+
+/** The diagram of the sections. A run with no section shows nothing. */
+function RunSections({ sections, status }: { sections: UseQueryResult<SectionView[]>; status: RunStatus }) {
+  if (sections.isPending || (sections.isError && isNotFound(sections.error)) || sections.data?.length === 0) return null;
+  return (
+    <section aria-labelledby="run-sections">
+      <SectionTitle id="run-sections">{t('run.sections')}</SectionTitle>
+      {sections.isError ? <ErrorMessage error={sections.error} /> : <SectionDiagram items={sections.data} status={status} />}
+    </section>
+  );
 }
 
 /**
@@ -331,7 +347,9 @@ export function RunPage({ id }: { id: string }) {
   const noticeRef = useRef<AnswerNotice | undefined>(undefined);
   const [hidden, setHidden] = useState(false);
   const unfinished = run.data !== undefined && !isFinished(run.data.status) && !hidden;
-  const steps = useRunSteps(id, hidden ? undefined : run.data?.status);
+  const listStatus = hidden ? undefined : run.data?.status;
+  const steps = useRunList<StepView>('run-steps', runStepsPath(id), listStatus);
+  const sections = useRunList<SectionView>('run-sections', runSectionsPath(id), listStatus);
   const [confirming, setConfirming] = useState(false);
 
   const cancel = useMutation({
@@ -471,6 +489,7 @@ export function RunPage({ id }: { id: string }) {
           )}
         </section>
       )}
+      <RunSections sections={sections} status={view.status} />
       {!answererOnly && <RunSteps steps={steps} />}
       <RunLogs id={view.id} status={view.status} />
     </>

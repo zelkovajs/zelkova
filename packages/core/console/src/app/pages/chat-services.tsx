@@ -4,7 +4,7 @@ import type { FormEvent } from 'react';
 
 import type { AdapterRegistration, AdapterRegistrationList, ChatAdapterState, RegisteredAdapter, RotatedAdapterCredential } from '../api.js';
 import { LIST_REFRESH_MS, adaptersPath, api } from '../client.js';
-import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
+import { ErrorMessage, Loading, SectionTitle } from '../components.js';
 import { formatTime } from '../format.js';
 import { t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
@@ -128,7 +128,7 @@ function InProcessAdapters({ adapters }: { adapters: readonly ChatAdapterState[]
   if (adapters.length === 0) return null;
   return (
     <section aria-labelledby="adapters-in-process">
-      <SectionTitle id="adapters-in-process">{t('chatServices.inProcess')}</SectionTitle>
+      <SectionTitle level={4} id="adapters-in-process">{t('chatServices.inProcess')}</SectionTitle>
       <p className="mb-2 text-muted-foreground">{t('chatServices.inProcessIntro')}</p>
       <Table className="mb-4">
         <TableHeader>
@@ -162,12 +162,11 @@ function InProcessAdapters({ adapters }: { adapters: readonly ChatAdapterState[]
 }
 
 /**
- * `/admin/chat-services`: the chat service adapter registrations, with add, rotate and revoke,
- * and the state of each adapter in the instance process.
- * The navigation shows the page only to a caller with `zelkova:adapters`. The API checks each
- * permission, and a `403` names the missing permission.
+ * The chat services of the Connections page: the chat service adapter registrations, with add,
+ * rotate and revoke, and the state of each adapter in the instance process. The routes need
+ * `zelkova:adapters`.
  */
-export function ChatServicesPage() {
+export function ChatServices() {
   const queryClient = useQueryClient();
   const [shown, setShown] = useState<ShownCredential | null>(null);
   const [revoking, setRevoking] = useState<AdapterRegistration | null>(null);
@@ -247,12 +246,7 @@ export function ChatServicesPage() {
   if (adapters.isPending) return <Loading />;
   // A failed refresh keeps the last list and the values of the form, and shows the error above them.
   if (adapters.data === undefined) {
-    return (
-      <>
-        <PageTitle>{t('chatServices.title')}</PageTitle>
-        <ErrorMessage error={adapters.error} />
-      </>
-    );
+    return <ErrorMessage error={adapters.error} />;
   }
 
   // One action at a time: two answers with a credential must not share the dialog.
@@ -260,12 +254,68 @@ export function ChatServicesPage() {
 
   return (
     <>
-      <PageTitle>{t('chatServices.title')}</PageTitle>
       {adapters.isError && <ErrorMessage error={adapters.error} />}
       {actionError !== null && <ErrorMessage error={actionError} />}
 
+      {adapters.data.items.length === 0 ? (
+        <p className="text-muted-foreground">{t('chatServices.none')}</p>
+      ) : (
+        <Table className="mb-4">
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">{t('chatServices.column.name')}</TableHead>
+              <TableHead scope="col">{t('chatServices.column.provider')}</TableHead>
+              <TableHead scope="col">{t('chatServices.column.tenant')}</TableHead>
+              <TableHead scope="col">{t('chatServices.column.autoLink')}</TableHead>
+              <TableHead scope="col">{t('chatServices.column.status')}</TableHead>
+              <TableHead scope="col">{t('chatServices.column.lastUsed')}</TableHead>
+              <TableHead scope="col">{t('chatServices.column.actions')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {adapters.data.items.map((registration) => (
+              <TableRow key={registration.id} data-adapter-id={registration.id}>
+                <TableCell className="font-medium break-all">{registration.name}</TableCell>
+                <TableCell>{registration.provider}</TableCell>
+                <TableCell className="break-all">{registration.tenant === '' ? t('chatServices.noTenant') : registration.tenant}</TableCell>
+                <TableCell>{registration.autoLinkByEmail ? t('chatServices.yes') : t('chatServices.no')}</TableCell>
+                <TableCell>
+                  <Badge
+                    variant={registration.status === 'active' ? 'secondary' : 'destructive'}
+                    data-adapter-status={registration.status}
+                  >
+                    {t(`chatServices.status.${registration.status}` as MessageKey)}
+                  </Badge>
+                </TableCell>
+                <TableCell>{formatTime(registration.lastUsedAt) ?? t('chatServices.never')}</TableCell>
+                <TableCell>
+                  <RowActions
+                    label={t('table.rowActions', { name: registration.name })}
+                    actions={[
+                      registration.status === 'active' && {
+                        label: t('chatServices.rotate'),
+                        ariaLabel: t('chatServices.rotateLabel', { name: registration.name }),
+                        disabled: busy,
+                        onSelect: () => rotate.mutate(registration),
+                      },
+                      registration.status === 'active' && {
+                        label: t('chatServices.revoke'),
+                        ariaLabel: t('chatServices.revokeLabel', { name: registration.name }),
+                        disabled: busy,
+                        destructive: true,
+                        onSelect: () => setRevoking(registration),
+                      },
+                    ]}
+                  />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+
       <section aria-labelledby="adapters-register">
-        <SectionTitle id="adapters-register">{t('chatServices.register')}</SectionTitle>
+        <SectionTitle level={4} id="adapters-register">{t('chatServices.register')}</SectionTitle>
         <form aria-labelledby="adapters-register" className="grid gap-3 sm:grid-cols-4" onSubmit={submitRegister}>
           <div className="grid gap-1">
             <Label htmlFor="adapter-name">{t('chatServices.name')}</Label>
@@ -289,66 +339,6 @@ export function ChatServicesPage() {
             <Label htmlFor="adapter-auto-link">{t('chatServices.autoLink')}</Label>
           </div>
         </form>
-      </section>
-
-      <section aria-labelledby="adapters-registrations">
-        <SectionTitle id="adapters-registrations">{t('chatServices.registrations')}</SectionTitle>
-        {adapters.data.items.length === 0 ? (
-          <p className="text-muted-foreground">{t('chatServices.none')}</p>
-        ) : (
-          <Table className="mb-4">
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">{t('chatServices.column.name')}</TableHead>
-                <TableHead scope="col">{t('chatServices.column.provider')}</TableHead>
-                <TableHead scope="col">{t('chatServices.column.tenant')}</TableHead>
-                <TableHead scope="col">{t('chatServices.column.autoLink')}</TableHead>
-                <TableHead scope="col">{t('chatServices.column.status')}</TableHead>
-                <TableHead scope="col">{t('chatServices.column.lastUsed')}</TableHead>
-                <TableHead scope="col">{t('chatServices.column.actions')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {adapters.data.items.map((registration) => (
-                <TableRow key={registration.id} data-adapter-id={registration.id}>
-                  <TableCell className="font-medium break-all">{registration.name}</TableCell>
-                  <TableCell>{registration.provider}</TableCell>
-                  <TableCell className="break-all">{registration.tenant === '' ? t('chatServices.noTenant') : registration.tenant}</TableCell>
-                  <TableCell>{registration.autoLinkByEmail ? t('chatServices.yes') : t('chatServices.no')}</TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={registration.status === 'active' ? 'secondary' : 'destructive'}
-                      data-adapter-status={registration.status}
-                    >
-                      {t(`chatServices.status.${registration.status}` as MessageKey)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>{formatTime(registration.lastUsedAt) ?? t('chatServices.never')}</TableCell>
-                  <TableCell>
-                    <RowActions
-                      label={t('table.rowActions', { name: registration.name })}
-                      actions={[
-                        registration.status === 'active' && {
-                          label: t('chatServices.rotate'),
-                          ariaLabel: t('chatServices.rotateLabel', { name: registration.name }),
-                          disabled: busy,
-                          onSelect: () => rotate.mutate(registration),
-                        },
-                        registration.status === 'active' && {
-                          label: t('chatServices.revoke'),
-                          ariaLabel: t('chatServices.revokeLabel', { name: registration.name }),
-                          disabled: busy,
-                          destructive: true,
-                          onSelect: () => setRevoking(registration),
-                        },
-                      ]}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
       </section>
 
       <InProcessAdapters adapters={adapters.data.inProcess} />

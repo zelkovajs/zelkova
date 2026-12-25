@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
-import type { ChangeEvent, DragEvent, FormEvent } from 'react';
+import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useLocation } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
+import type { ChangeEvent, DragEvent, FormEvent, ReactNode } from 'react';
 
 import type { AdminAccount, AdminAccountPage } from '../../../../src/contracts/views.js';
 import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION } from '../api.js';
@@ -10,7 +10,7 @@ import { LIST_REFRESH_MS, accountsPath, api, browserConnectionsPath, browserConn
 import { CopyField, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import type { BadgeVariant } from '../components.js';
 import { formatTime } from '../format.js';
-import { t } from '../messages.js';
+import { APP_TITLE, t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
 import { Alert, AlertDescription } from '../ui/alert.js';
 import { Badge } from '../ui/badge.js';
@@ -20,6 +20,9 @@ import { Input } from '../ui/input.js';
 import { Label } from '../ui/label.js';
 import { NativeSelect, NativeSelectOption } from '../ui/native-select.js';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.js';
+import { DataSources } from './adapters.js';
+import { ChatServices } from './chat-services.js';
+import { Grants, Links } from './connected-as-you.js';
 
 const CONNECTION_KEY = ['browser-connection'] as const;
 const PEOPLE_KEY = ['browser-connection-people'] as const;
@@ -80,35 +83,20 @@ function checkText(connection: BrowserConnection): string {
   return check === null ? t('connections.noCheck') : t('connections.checkAt', { cron: check.cron, zone: check.timezone });
 }
 
-/**
- * `/connections`: the browser connections that the person owns, or each connection for a
- * person with `zelkova:adapters`, from `GET /v1/browser-connections`. The API answers
- * an empty list to a person who owns none, so the page then names `zelkova:adapters`.
- */
-export function ConnectionsPage() {
+/** The browser connections that the person sees, from `GET /v1/browser-connections`. */
+function WebsiteLogins({ items, permissions, error }: { items: readonly BrowserConnection[]; permissions: readonly string[]; error: unknown }) {
   const me = useQuery(meQuery).data;
-  const permissions = me?.access.permissions ?? [];
-  const connections = useQuery(browserConnectionsQuery);
   const people = usePeople(permissions);
-  if (connections.isPending) return <Loading />;
-  // A failed refresh keeps the last list, and shows the error above it.
-  if (connections.data === undefined) {
-    return (
-      <>
-        <PageTitle>{t('connections.title')}</PageTitle>
-        <ErrorMessage error={connections.error} />
-      </>
-    );
-  }
-  const items = connections.data;
   return (
     <>
-      <PageTitle>{t('connections.title')}</PageTitle>
-      {connections.isError && <ErrorMessage error={connections.error} />}
+      {/* A failed refresh keeps the last list, and shows the error above it. */}
+      {error !== null && <ErrorMessage error={error} />}
       {items.length === 0 ? (
-        <p className="text-muted-foreground" data-connections-empty>
-          {permissions.includes(ADAPTERS_PERMISSION) ? t('connections.none') : t('connections.noneOwned', { permission: ADAPTERS_PERMISSION })}
-        </p>
+        error === null && (
+          <p className="text-muted-foreground" data-connections-empty>
+            {t('connections.none')}
+          </p>
+        )
       ) : (
         <Table className="mb-4">
           <TableHeader>
@@ -143,6 +131,81 @@ export function ConnectionsPage() {
           </TableBody>
         </Table>
       )}
+    </>
+  );
+}
+
+/** One section of the Connections page. Its ID is also the hash of its address. */
+function ConnectionsSection({ id, title, intro, children }: { id: string; title: string; intro: string; children: ReactNode }) {
+  return (
+    <section aria-labelledby={id}>
+      <SectionTitle level={3} id={id}>
+        {title}
+      </SectionTitle>
+      <p className="mb-3 text-sm text-muted-foreground">{intro}</p>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Scrolls to the section of the hash again after the first load of each section. The router
+ * scrolls before the lists above the section have their rows. A later refresh does not scroll:
+ * a failed query is `pending` again during each refresh, so this hook reads the update counts.
+ */
+function useScrollToHash(): void {
+  const hash = useLocation({ select: (location) => location.hash });
+  const loaded = useIsFetching({ predicate: ({ state }) => state.dataUpdateCount + state.errorUpdateCount === 0 }) === 0;
+  useEffect(() => {
+    if (loaded && hash !== '') document.getElementById(hash)?.scrollIntoView();
+  }, [hash, loaded]);
+}
+
+/**
+ * `/connections`: each connection in two parts. The first part holds what the application
+ * connects to. A person with `zelkova:adapters` sees all of it, and each other person sees only
+ * the browser connections that they own. The second part holds what acts as the person, and
+ * each person sees it.
+ */
+export function ConnectionsPage() {
+  const permissions = useQuery(meQuery).data?.access.permissions ?? [];
+  const administrator = permissions.includes(ADAPTERS_PERMISSION);
+  const logins = useQuery(browserConnectionsQuery);
+  useScrollToHash();
+  const items = logins.data ?? [];
+  // A new try after a failed first load has no error yet. The section stays during that try.
+  const loginsFailed = logins.isError || (logins.data === undefined && logins.errorUpdateCount > 0);
+  const showLogins = administrator || items.length > 0 || loginsFailed;
+  return (
+    <>
+      <PageTitle>{t('connections.title')}</PageTitle>
+      {showLogins && (
+        <section aria-labelledby="app-connects-to">
+          <SectionTitle id="app-connects-to">{t('connections.appConnectsTo', { app: APP_TITLE })}</SectionTitle>
+          <ConnectionsSection id="website-logins" title={t('connections.logins')} intro={t('connections.loginsIntro')}>
+            {logins.isPending ? <Loading /> : <WebsiteLogins items={items} permissions={permissions} error={logins.error} />}
+          </ConnectionsSection>
+          {administrator && (
+            <>
+              <ConnectionsSection id="data-sources" title={t('adapters.title')} intro={t('adapters.intro')}>
+                <DataSources />
+              </ConnectionsSection>
+              <ConnectionsSection id="chat-services" title={t('chatServices.title')} intro={t('chatServices.intro')}>
+                <ChatServices />
+              </ConnectionsSection>
+            </>
+          )}
+        </section>
+      )}
+      <section aria-labelledby="connected-as-you" className="mt-10">
+        <SectionTitle id="connected-as-you">{t('connections.asYou')}</SectionTitle>
+        <ConnectionsSection id="connected-clients" title={t('account.grants')} intro={t('account.grantsIntro', { app: APP_TITLE })}>
+          <Grants />
+        </ConnectionsSection>
+        <ConnectionsSection id="chat-accounts" title={t('account.links')} intro={t('account.linksIntro')}>
+          <Links />
+        </ConnectionsSection>
+      </section>
     </>
   );
 }

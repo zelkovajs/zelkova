@@ -15,7 +15,7 @@ flowchart TB
     person["Person in a browser"]
     subgraph console["Console: static files in the browser"]
         router["Page router"]
-        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, Connections, My account, People, Roles, Schedules, Chat services, Adapters, Secrets, Data contexts, Models, Logs, Administrators"]
+        pages["Pages: sign-in, invitation, enrollment, consent, link, Home, Inbox, Workflows, Runs, Run detail, Connections, My account, People, Roles, Schedules, Secrets, Data contexts, Models, Logs, Administrators"]
         cache["Query cache in memory"]
         client["API client"]
     end
@@ -44,7 +44,7 @@ The first milestone needs one person to start a workflow and read its result wit
 
 The console can do nothing that a script with the same session cannot do. The API checks each [permission](../../terms/permission/README.md). The console only hides what the person cannot use.
 
-This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the [steps](../../terms/step/README.md) of a run. Then it describes the link page, My account and the logs of a run. It also describes People, [Roles](../../terms/role/README.md), Schedules, Chat services, Adapters, Secrets, [Data contexts](../../terms/data-context/README.md), Models, Logs and Administrators. The other administration pages arrive in later milestones.
+This paper describes the pages of the first milestone and the consent page for an MCP client. It also describes the inbox, the answer form, the cancel action and the [steps](../../terms/step/README.md) of a run. Then it describes the link page, My account and the logs of a run. It also describes People, [Roles](../../terms/role/README.md), Schedules, Secrets, [Data contexts](../../terms/data-context/README.md), Models, Logs and Administrators. The other administration pages arrive in later milestones.
 
 ## Related Work
 
@@ -70,20 +70,20 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
 | `/inbox` | the runs that wait for an answer from the person, and the `expired` [browser connections](../../terms/browser-connection/README.md) that the person must log in to | `GET /v1/runs?waiting=mine`, `GET /v1/browser-connections`, `GET /v1/admin/accounts?status=suspended` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
-| `/workflows/<name>` | a form from the input schema | `POST /v1/workflows/<name>/runs` |
+| `/workflows/<name>` | a form from the input schema, and the diagram of the workflow | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page. For `zelkova:runs-all`, the field "Show" also gives "All runs" and each account, with the columns Account and Trigger (#708) | `GET /v1/runs`, `GET /v1/runs?all=true`, `GET /v1/runs?account=<id>`, `GET /v1/admin/accounts` |
-| `/runs/<id>` | status, times, cancel reason, restricted models, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
-| `/connections` | Connections: the browser connections that the person owns, or each one for `zelkova:adapters` | `GET /v1/browser-connections` |
+| `/runs/<id>` | status, times, cancel reason, restricted models, the process with its sections, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `GET /v1/runs/<id>/sections`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
+| `/connections` | Connections: what the application connects to, and what is connected as the person. The first part holds the browser connections, the data sources with a link from each [browser adapter](../../terms/adapter/database-adapter/browser-adapter/README.md) to its connection, and the [chat service adapter](../../terms/adapter/chat-service-adapter/README.md) registrations. The second part holds the client grants with Revoke and the linked chat accounts with Remove and Connect | `GET /v1/browser-connections`, `GET /v1/admin/connections`, `/v1/admin/adapters`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>` |
 | `/connections/<name>` | one browser connection: the two ways to log in, Log in here and Log in on your computer, then Upload a session file and Log out, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../session-file-keys`, `PUT .../session-file`, `GET /v1/admin/accounts?kind=person` |
 | `/connections/<name>/login` | the login view: the screen of the site on the worker, with Cancel | the WebSocket `GET /v1/browser-connections/<name>/login-view` |
 | `/link/<token>` | link a chat account: name the chat account, confirm, and show the six-digit code | `GET /v1/me/link-challenges/<token>`, `POST /v1/me/link-challenges/<token>/confirm` |
-| `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, the linked chat accounts with Remove and Connect, and the client grants with Revoke | `GET /v1/me`, `GET /v1/me/links`, `POST /v1/me/links`, `DELETE /v1/me/links/<id>`, `GET /v1/me/grants`, `DELETE /v1/me/grants/<id>` |
-| `/account/link-callback` | the end of a link from My account: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
+| `/account` | My account: the profile, the permissions by namespace, the passkeys, two-factor sign-in, and a link to "Connected as you" on the Connections page | `GET /v1/me` |
+| `/account/link-callback` | the end of a link from the Connections page: the sign-in of the chat service returns here | `POST /v1/me/links/callback` |
 | `/admin/people` | the people and the service accounts, the invitation, the client credentials, role assignment, suspension, the chat accounts of a person and the list of the blocks of the link by email | `/v1/admin/accounts`, `/v1/admin/service-accounts`, `/v1/admin/accounts/<id>/credentials`, `/v1/admin/credentials/<id>`, `GET /v1/admin/roles`, `/v1/admin/accounts/<id>/links`, `/v1/admin/links/<id>`, `/v1/admin/link-blocks` |
 | `/admin/roles` | Roles: each role of the roles file with its permissions and the accounts that hold it. Read only | `GET /v1/admin/roles` |
-| `/admin/schedules` | the schedules with create, change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
-| `/admin/chat-services` | Chat services: the [chat service adapter](../../terms/adapter/chat-service-adapter/README.md) registrations with add, rotate and revoke | `/v1/admin/adapters` |
-| `/admin/adapters` | Adapters: the data and storage connections, a link from each [browser adapter](../../terms/adapter/database-adapter/browser-adapter/README.md) to its connection, and a link to the Models page | `GET /v1/admin/connections`, `GET /v1/browser-connections` |
+| `/admin/schedules/new` | the form that creates a schedule | `POST /v1/admin/schedules`, `GET /v1/admin/schedules`, `GET /v1/admin/schedules/workflows`, `GET /v1/admin/accounts` |
+| `/admin/schedules` | the schedules with change, pause, resume, Fire now and delete, and the latest firings of one schedule | `/v1/admin/schedules`, `/v1/admin/schedules/<id>/fire`, `/v1/admin/schedules/<id>/firings`, `GET /v1/admin/schedules/workflows`, `GET /v1/workflows`, `GET /v1/admin/accounts` |
+| `/admin/chat-services`, `/admin/adapters` | the old addresses of the chat services and the data sources. They redirect to `/connections#chat-services` and `/connections#data-sources` (#942) | None |
 | `/admin/secrets` | Secrets: the [secret store](../../terms/adapter/secret-store/README.md) and the [master key](../../terms/master-key/README.md) provider, and each secret with its reference, users and last read. Set, change, delete and reload. Never a value | `/v1/admin/secrets`, `/v1/admin/system` |
 | `/admin/contexts` | Data contexts: each context with its model restriction, adapters and [operations](../../terms/operation/README.md), and each [tool](../../terms/tool/README.md). Read only | `GET /v1/admin/contexts` |
 | `/admin/models` | Models: each model with Allow or Disallow, the budgets with set and remove, and the usage of a month | `/v1/admin/models`, `/v1/admin/budgets`, `GET /v1/admin/usage` |
@@ -95,36 +95,39 @@ Each page after sign-in first reads `GET /v1/me`. Each string on a page comes fr
 
 ### The header and the sidebar
 
-`pages/layout.tsx` is the frame of each page after sign-in. The header starts with the zelkova leaf mark and the name of the console. Both link to `/`. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. The sidebar holds the navigation in two groups.
+`pages/layout.tsx` is the frame of each page after sign-in. The header starts with the zelkova leaf mark and the name of the console. Both link to `/`. It also shows the display name and the email of the signed-in account, the link My account, and Sign out. The sidebar holds the navigation in groups by task (#942).
 
 ```
  [=] Zelkova                         Alice  My account  [Sign out]
 +----------------+-----------------------------------------------+
-| Apps           |   only when `console.links` has a link        |
-| Home           |                                               |
-| Inbox          |   the page                                    |
-| Workflows      |                                               |
-| [Runs]         |   [Runs]: the open page, aria-current="page"  |
-| Connections    |   only for a person who sees a connection     |
-| Administration |   [=]: shows only on a narrow screen          |
+| Start          |                                               |
+|   Home         |                                               |
+|   Inbox        |   the page                                    |
+|   Services     |   each link of `console.links`                |
+| Automation     |                                               |
+|   Workflows    |                                               |
+|   [Runs]       |   [Runs]: the open page, aria-current="page"  |
+|   Schedules    |                                               |
+|                |   [=]: shows only on a narrow screen          |
+|   Connections  |   a group with no title                       |
+|                |                                               |
+| Access         |                                               |
 |   People       |                                               |
 |   Roles        |                                               |
-|   Schedules    |                                               |
-|   Chat services|                                               |
-|   Adapters     |                                               |
-|   Data contexts|                                               |
+|   Administrators|                                              |
+| System         |                                               |
+|   Secrets      |                                               |
 |   Models       |                                               |
+|   Data contexts|                                               |
 |   Logs         |                                               |
 |   System       |                                               |
-|   Administrators|                                              |
 +----------------+-----------------------------------------------+
 ```
 
-- `MAIN_PAGES` lists the main group: Home, Inbox, Workflows and Runs. Each person has them.
-- `APPS_PAGE` opens `/` and comes first in the main group when `console.links` of `GET /v1/me` has a link. Without a link, `/` redirects to `/home`, so the item does not show. The router marks the item only on `/`. Its fuzzy match needs a second `/` after the first, and no console path starts with `//`.
-- `CONNECTIONS_PAGE` joins the main group when `GET /v1/browser-connections` lists a connection. An owner of a browser connection can be a member, so the page is not in the admin group. The list holds the connections of the owner, or each connection for `zelkova:adapters`. An application with no browser module answers `404`, and the item does not show. The layout reads the list once and does not poll it.
-- `ADMIN_PAGES` lists the admin group with the permission of each page. The group shows only the pages whose permission is in `GET /v1/me`. The permission `null` marks a page of any administrator: Data contexts and System show to each person with a `zelkova:` permission. Without one, the group does not show. A new admin page adds one entry to `ADMIN_PAGES` and no layout change.
-- The sidebar is one `nav` with the name "Main". The admin group is a `role="group"` with the name "Administration".
+- `NAV_GROUPS` lists each group with its pages, and the permission of each page. A page without a permission shows to each person. The permission `zelkova:` marks a page of any administrator: Data contexts and System show to each person with a `zelkova:` permission. A group with no page hides. A new page adds one entry to `NAV_GROUPS` and no layout change.
+- The group Start also shows each link of `console.links` of `GET /v1/me`, after Home and Inbox. `AppLink` in `components.tsx` is a plain `a`, and the Apps page uses it too. The sidebar has no item for the Apps page at `/`. The name of the console in the header opens it.
+- The Connections page shows to each person, because each person can revoke a client there. The layout does not read the browser connections.
+- The sidebar is one `nav` with the name "Main". Each group with a title is a `role="group"` with that name.
 - The router puts `aria-current="page"` and `data-status="active"` on the link of the open page. The sidebar marks that link with a background.
 - Below the `md` width (48rem), the sidebar hides. Below the `sm` width (40rem), the email hides. The menu button "Open the menu" in the header opens the same navigation in the shared `Dialog`. Escape, the close button or a link closes it. When the window becomes wide, the menu closes, because a modal dialog makes the page inert.
 - On a narrow screen, the name of the console gives its room first and truncates, so that the account area stays.
@@ -140,7 +143,7 @@ The console takes the log view, the log kinds and `zelkova:logs` from the core c
 
 ### The People page
 
-The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova:accounts`. People comes first in the admin group. A member who opens `/admin/people` gets a `403`, and the page names `zelkova:accounts`. The page reads `GET /v1/admin/roles` only after the accounts, so the member sees one message.
+The sidebar shows People only when the permissions of `GET /v1/me` hold `zelkova:accounts`. It is in the group Access. A member who opens `/admin/people` gets a `403`, and the page names `zelkova:accounts`. The page reads `GET /v1/admin/roles` only after the accounts, so the member sees one message.
 
 ```
  People
@@ -187,15 +190,20 @@ The console imports the account and role types from the core contracts with `imp
 
 ### The Schedules page
 
-The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules comes after People and before Chat services. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. The page reads the workflows and the accounts only after the schedules, so the member sees one message.
+The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelkova:schedules`. Schedules is in the group Automation. A member who opens `/admin/schedules` gets a `403`, and the page names `zelkova:schedules`. Each of the two pages reads its other lists only after the schedules, so the member sees one message.
+
+The button "New schedule" opens `/admin/schedules/new`, which holds the create form. After a save or Cancel, the console opens the Schedules page. A save that ends after the person left the form does not change the page. The Schedules page shows the form only during a change of a schedule.
 
 ```
- Schedules
- +-- Create a schedule (or: Change <name>)
+ Create a schedule                (/admin/schedules/new)
+ +-- <the schedule form>
+
+ Schedules                        [New schedule]
+ +-- Change <name>                (only after Edit: the schedule form)
  |   Name  Workflow [datalist]  Timetable [Repeat (cron) | Once]
  |   Cron expression  Time zone   or   Time (browser zone)
  |   Run as [Service accounts | People]  Missed firings  If the previous run ...  [x] Enabled
- |   <input form from the schema, or Input (JSON)>   [Create] / [Save] [Cancel]
+ |   <input form from the schema, or Input (JSON)>   [Create] or [Save], [Cancel]
  |   <error next to the form, with [Reload the schedule] for a 409>
  +-- All schedules
  |   Name | Workflow | Timetable          | Runs as | Next due time        | Status  | Actions
@@ -205,6 +213,7 @@ The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelk
 ```
 
 - The workflow field is a text input with a list of the workflows that `GET /v1/admin/schedules/workflows` gives. That route lists each workflow, also a workflow that the administrator may not start. For a workflow in the list, the input is a form from its schema, as on the workflow page. For a name that no workflow has, the input is JSON text, and the server refuses the save.
+- A workflow name in the list links to `/workflows/<name>` only if `GET /v1/workflows` lists that workflow for the person. The workflow page does not open for a different name, so that name is plain text. If the read fails, each name is plain text.
 - The select of `runAs` reads each page of `GET /v1/admin/accounts`, the service accounts first, in two groups. If that read fails, a text input takes the account ID.
 - The page puts the schedule fields outside the input form. The input form of react-jsonschema-form holds the submit button, because a form cannot hold a different form.
 - A save of a change sends `PATCH` with only the changed fields. `changesOf` in `console/src/app/schedules.ts` finds them. A `PATCH` that names `workflow`, `input` or `runAs` fails while a firing has no run. A change of `when` computes the next due time again. The input compares without the order of the keys.
@@ -218,43 +227,9 @@ The sidebar shows Schedules only when the permissions of `GET /v1/me` hold `zelk
 
 The console imports `Schedule`, `ScheduleInput`, `Firing` and the list types from `contracts/schedules.ts` with `import type`. `zelkova:schedules` moved to `contracts/values.ts`, and the scheduler exports it again.
 
-### The Chat services page and the Adapters page
-
-The sidebar shows Chat services and Adapters only when the permissions of `GET /v1/me` hold `zelkova:adapters`. They come after Schedules and before Logs. A member who opens `/admin/chat-services` or `/admin/adapters` gets a `403`, and the page names `zelkova:adapters`. Each page reads one list, so the member sees one message.
-
-```
- Chat services (/admin/chat-services, pages/chat-services.tsx)
- +-- Add a chat service: Name  Provider  Tenant  [Add]
- |   [ ] Link by verified email automatically
- +-- Chat services
-     Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
-     slack-main | slack    | T-main  | Yes           | Active  | Never     | [...] Rotate, Revoke
- +-- Adapters in the instance process (only with an entry in chat.adapters)
-     Chat service | Package                  | State                           | Last error
-     slack-main   | @zelkovajs/adapter-slack | Running on a different instance | —
-
- Adapters (/admin/adapters, pages/adapters.tsx)
- +-- Data and storage connections
- |   Adapter | Kind     | Secret           | Status      | Last error
- |   crm-db  | postgres | connection.crm-db | Available  | None
- |   files   | gdrive   | connection.files | Unavailable | not_found 10:02
- +-- Models
-     The Models page shows each model with its state. Open the Models page
-```
-
-- A registration and a rotation return a credential. A dialog shows the credential once, with a copy button and a warning. The page keeps the credential only in the state of the dialog. The mutation keeps no result in the query cache. When the dialog closes, the credential is not on the page.
-- A revoke opens a confirmation dialog that names the registration and its provider. A revoked registration has no action.
-- The connections of the Adapters page come from access management, through `GET /v1/admin/connections`. The section only shows the state. The Secrets page changes a connection credential.
-- The Models section of the Adapters page shows no models table. With `zelkova:models` in `GET /v1/me`, it links to `/admin/models`. Without that permission, it names `zelkova:models` and shows no link. The route still returns `models`, and the page does not read them.
-- A failed action on the Chat services page shows the message of the error above the page.
-- The section **Adapters in the instance process** reads `inProcess` of the same list (#845). The instance that answers gives the state, so a different instance can show a different state. The [chat session manager](../chat-session-manager/README.md#adapters-in-the-instance-process) states each state.
-- A failed refresh on either page keeps the last list and shows the error above it, as on the Models page. On the Chat services page, the form keeps its values.
-
-The console imports the registration and connection types and `zelkova:adapters` from the core contracts.
-
 ### The Secrets page
 
-The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkova:secrets`. It comes after Adapters. The form depends on the ID of the secret store in `store.id` of the list:
+The sidebar shows Secrets only when the permissions of `GET /v1/me` hold `zelkova:secrets`. It is in the group System. The form depends on the ID of the secret store in `store.id` of the list:
 
 - With a store outside Zelkova, such as `fake`, `env` or `1password`, Zelkova keeps only the reference of each secret. The form has a Reference field, and the page never sends, receives or shows a value.
 - With the `database` store, the form has a Value field of type password, and no Reference field. The page sends each value once, and never receives or shows a value. For a value such as a PEM key, the check box "The value has more than one line" gives a text area.
@@ -280,7 +255,7 @@ The console imports `SecretList`, `SecretReload`, `SecretView` and `SystemInfo` 
 
 ### The Models page
 
-The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova:models`. It comes after Adapters and before Logs. The page reads `GET /v1/admin/models` first. If that read fails, the page shows only its message. So a member sees one `403` message that names `zelkova:models`.
+The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova:models`. It is in the group System. The page reads `GET /v1/admin/models` first. If that read fails, the page shows only its message. So a member sees one `403` message that names `zelkova:models`.
 
 ```
  Models (/admin/models, pages/models.tsx)
@@ -303,13 +278,13 @@ The sidebar shows Models only when the permissions of `GET /v1/me` hold `zelkova
 - The budget form sends `PUT /v1/admin/budgets/<scope>/<target>` with `{ "limitUsd" }`. The target `*` goes as it is. A `404` shows that no account or workflow has the target. Remove sends `DELETE` with no confirmation, because the form can set the budget again.
 - The usage reads `GET /v1/admin/usage?groupBy=<group>&month=<month>`. The month starts at the current month in UTC. A row with the key `null` is chat, with no workflow.
 - `formatUsd` in `format.ts` shows an amount with two to six decimals. The store keeps a cost with six decimals.
-- The Models page is the only list of the models in the console. The Models section of the Adapters page only links to it.
+- The Models page is the only list of the models in the console.
 
 `zelkova:models`, the budget scopes, the highest limit and the usage groups moved to `contracts/values.ts`, so the console imports them. The LLM provider exports them again.
 
 ### The Roles page and the Data contexts page
 
-The sidebar shows Roles only when the permissions of `GET /v1/me` hold `zelkova:roles`. It comes after People. It shows Data contexts to each person with a `zelkova:` permission, after Adapters. Each page reads one route and only shows its answer. A failed refresh keeps the last answer and shows the error above it, as on the Models page.
+The sidebar shows Roles only when the permissions of `GET /v1/me` hold `zelkova:roles`. It is in the group Access. It shows Data contexts to each person with a `zelkova:` permission, in the group System. Each page reads one route and only shows its answer. A failed refresh keeps the last answer and shows the error above it, as on the Models page.
 
 ```
  Roles (/admin/roles, pages/roles.tsx)
@@ -334,7 +309,7 @@ The sidebar shows Roles only when the permissions of `GET /v1/me` hold `zelkova:
 
 ### The System page
 
-The sidebar shows System to each person with a `zelkova:` permission, after Logs. The page reads `GET /v1/admin/system` every 15 seconds and only shows its answer.
+The sidebar shows System to each person with a `zelkova:` permission, in the group System. The page reads `GET /v1/admin/system` every 15 seconds and only shows its answer.
 
 ```
  System (/admin/system, pages/system.tsx)
@@ -352,7 +327,7 @@ The sidebar shows System to each person with a `zelkova:` permission, after Logs
 
 ### The Administrators page
 
-The sidebar shows Administrators only when the permissions of `GET /v1/me` hold `zelkova:admins`. Only an owner holds it. The entry comes last in the admin group. The page changes the system role of a person after a confirmation.
+The sidebar shows Administrators only when the permissions of `GET /v1/me` hold `zelkova:admins`. Only an owner holds it. It is in the group Access. The page changes the system role of a person after a confirmation.
 
 ```
  Administrators (/owner/admins, pages/admins.tsx)
@@ -383,17 +358,17 @@ The header starts with the name of the console. The default name is `Zelkova`. T
 flowchart LR
     setting["console.title"] --> server["Web server writes it into the title of index.html"]
     server --> page["document.title at startup"]
-    page --> uses["Page title, header, consent page, My account"]
+    page --> uses["Page title, header, consent page, Connections page"]
 ```
 
 - The console reads the name from the page title once, at startup. So the sign-in page shows the name before `GET /v1/me` answers.
-- The consent page and My account put the name in their texts, because the texts name the application that a client gets access to.
+- The consent page and the Connections page put the name in their texts, because the texts name the application that a client gets access to.
 - A message that tells what Zelkova did keeps the name `Zelkova`.
 - The tests of the message catalog run in Node.js without a document. There the name is `Zelkova`.
 
 ### Links of the application on the Apps page
 
-An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is the Apps page, and the sidebar shows the item Apps before Home. The header and the sidebar show no link of the application.
+An application can serve its own pages beside the console. The configuration can add a link to each such page. With one or more links, `/` is the Apps page. The sidebar also shows each link in the group Start.
 
 ```
  /  Apps
@@ -501,23 +476,11 @@ sequenceDiagram
        --> code --> /auth/two-factor/verify-totp
      Make new backup codes (password) --> /auth/two-factor/generate-backup-codes
      Turn off (password) --> /auth/two-factor/disable
-   Chat accounts      <-- GET /v1/me/links
-     Remove --> dialog --> DELETE /v1/me/links/<id> --> read the list again
-     Connect Slack for chat --> POST /v1/me/links --> Slack sign-in
-       --> /account/link-callback --> POST /v1/me/links/callback --> /account
-   Connected clients  <-- GET /v1/me/grants, only the grants with revokedAt null
-     Revoke --> dialog --> DELETE /v1/me/grants/<id> --> read the list again
+   Connected as you   --> /connections#connected-as-you
 ```
 
 - The link My account is in the header next to Sign out, not in the sidebar. Each person has the page.
 - `permissionGroups` in `oauth.ts` groups the permissions by namespace. The consent checklist uses the same function, without `zelkova:`. My account shows each namespace, `zelkova:` too.
-- The list shows the client name, the metadata URL, the scope (all, or the list), the creation time and the last use. The name and the URL are text from the client. React shows them as text. The page loads no logo and shows no link of the client.
-- Revoke opens a dialog that names the client and its metadata URL. The dialog is the shared `Dialog`, not a browser `confirm()`. After a success or an error, the page reads the grants again.
-- The API gives each person only their own grants. The grant routes need a session, so an OAuth client cannot read or revoke a grant.
-- The list of chat accounts shows the display name, the platform user ID, the provider, how identity verified the link, and the time. The display name comes from the chat platform, and React shows it as text.
-- Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that Zelkova does not link the chat account by email again.
-- The section Chat accounts shows one button for each chat service in `console.linkProviders` of `GET /v1/me`, such as "Connect Discord for chat". Without a chat service, the section shows no button.
-- The callback page sends the state and the code one time. After a success, it opens `/account`, which shows the new link. A wrong, used or expired state shows a message and a link back to My account.
 - `pages/account-security.tsx` holds the sections Passkeys and Two-factor sign-in. The QR code is an SVG element from the module matrix of `uqr`, because the CSP refuses a `data:` image. The page shows the backup codes one time, and keeps them only in the React state.
 - The page has no password change. No milestone builds it yet.
 
@@ -632,13 +595,51 @@ The console takes the type of the wait from the core contracts with `import type
 
 ### The Connections page
 
-`pages/connections.tsx` shows the browser connections of the [browser module](../browser-connections/README.md). Milestone 7 adds it.
+`pages/connections.tsx` puts each connection on one page (#942). The first part shows what the application connects to. Only a person with `zelkova:adapters` sees all of it. The owner of a connection of the [browser module](../browser-connections/README.md) sees only the section Website logins. The second part shows to each person.
 
 ```
  Connections (/connections)
- Name    | Adapter     | Allowed origins             | Owner | Status   | Last check | Check setting
- portal  | portal-site | https://portal.example.test | Dana  | Expired  | Never      | None
+ Zelkova connects to                                                <- the name of the console
+ +-- Website logins  #website-logins   <-- GET /v1/browser-connections
+ |   Name    | Adapter     | Allowed origins             | Owner | Status   | Last check | Check setting
+ |   portal  | portal-site | https://portal.example.test | Dana  | Expired  | Never      | None
+ +-- Data sources    #data-sources     <-- GET /v1/admin/connections     <- zelkova:adapters
+ |   Adapter | Kind     | Secret            | Status      | Last error
+ |   crm-db  | postgres | connection.crm-db | Available   | None
+ +-- Chat services   #chat-services    <-- GET /v1/admin/adapters        <- zelkova:adapters
+     Name       | Provider | Tenant  | Link by email | Status  | Last used | Actions
+     slack-main | slack    | T-main  | Yes           | Active  | Never     | [...] Rotate, Revoke
+     Add a chat service: Name  Provider  Tenant  [Add]
+     Adapters in the instance process (only with an entry in chat.adapters)
+ Connected as you    #connected-as-you
+ +-- Connected clients <-- GET /v1/me/grants, only the grants with revokedAt null
+ |   Revoke --> dialog --> DELETE /v1/me/grants/<id> --> read the list again
+ +-- Chat accounts     <-- GET /v1/me/links
+     Remove --> dialog --> DELETE /v1/me/links/<id> --> read the list again
+     Connect Slack for chat --> POST /v1/me/links --> Slack sign-in
+       --> /account/link-callback --> POST /v1/me/links/callback --> /connections#connected-as-you
+```
 
+- The section Website logins shows when the person has `zelkova:adapters`, when the list has a connection, or when the read fails. An application with no browser module answers `404`, and `browserConnectionsQuery` reads that as an empty list.
+- The page sends no `/v1/admin` request for a person without `zelkova:adapters`.
+- The router scrolls to the hash before the lists load. So the page scrolls to the hash again after the first load of each list. A later refresh does not scroll.
+- `pages/adapters.tsx` holds the data sources. They come from access management. The section only shows the state. The Secrets page changes a connection credential.
+- `pages/chat-services.tsx` holds the chat services. A registration and a rotation return a credential. A dialog shows it once, with a copy button and a warning. The mutation keeps no result in the query cache. When the dialog closes, the credential is not on the page.
+- A revoke of a registration opens a confirmation dialog that names the registration and its provider. A revoked registration has no action.
+- The section **Adapters in the instance process** reads `inProcess` of the same list (#845). The instance that answers gives the state, so a different instance can show a different state. The [chat session manager](../chat-session-manager/README.md#adapters-in-the-instance-process) states each state.
+- A failed refresh of a list keeps the last list and shows the error above it. The form of the chat services keeps its values.
+- `pages/connected-as-you.tsx` holds the clients and the chat accounts.
+- The list shows the client name, the metadata URL, the scope (all, or the list), the creation time and the last use. The name and the URL are text from the client. React shows them as text. The section loads no logo and shows no link of the client.
+- Revoke opens a dialog that names the client and its metadata URL. The dialog is the shared `Dialog`, not a browser `confirm()`. After a success or an error, the page reads the grants again.
+- The API gives each person only their own grants. The grant routes need a session, so an OAuth client cannot read or revoke a grant.
+- The list of chat accounts shows the display name, the platform user ID, the provider, how identity verified the link, and the time. The display name comes from the chat platform, and React shows it as text.
+- Remove opens a dialog that names the chat account. For a link with `verifiedVia: 'email-policy'`, the dialog also states that Zelkova does not link the chat account by email again.
+- The section Chat accounts shows one button for each chat service in `console.linkProviders` of `GET /v1/me`, such as "Connect Discord for chat". Without a chat service, the section shows no button.
+- The callback page sends the state and the code one time. After a success, it opens `/connections#connected-as-you`, which shows the new link. A wrong, used or expired state shows a message and a link back to the Connections page.
+
+The page of one browser connection shows its state and the ways to log in:
+
+```
  portal (/connections/portal)
  [The session of portal expired at 10:02. A person must log in again.]
  Status, Adapter, Allowed origins, Login address, Owner, Last check, Check setting, Session
@@ -648,7 +649,6 @@ The console takes the type of the wait from the core contracts with `import type
  Check setting:  [0 7 * * *] [Asia/Seoul]  [Save the check setting] [Remove ...]      <- zelkova:adapters
 ```
 
-- The API answers an empty list to a member who owns no connection. The page then names `zelkova:adapters`.
 - The login section shows two ways side by side, each with its help text (#912). The console has no upload code dialog.
 - "Log in on your computer" creates a one-time public key and a ticket (#887). A dialog shows the command from the reply, with the version of the instance and the ticket. The dialog stays open for the upload. It takes a dropped file or a chosen file, and shows the result of the session check in place. "Upload a session file" on the page takes a file in the same way. The page reads the file in memory and sends it with `PUT .../session-file`. The mutation has `gcTime: 0`. A file that is not JSON sends nothing.
 - "Log out" opens a confirmation that names the connection, then sends `DELETE .../session`.
@@ -687,6 +687,30 @@ sequenceDiagram
 - The viewport is the width of the page, at most 1280, with the shape 16:9.
 - `busy` shows the name of the person who has the view open. A closed view shows its reason and a button that opens the view again.
 - The cleanup of the effect closes the WebSocket, so a person who leaves the page closes the view.
+
+### The diagram on the workflow page
+
+- The page shows the `diagram` of `GET /v1/workflows` below the form. It needs no run.
+- `diagram.tsx` draws the boxes and the arrows for both pages. `section-diagram.tsx` holds the boxes of each page.
+- An arrow shows the condition of its path. A workflow with no section shows no diagram.
+
+### The process on the run page
+
+```
+        Start
+          |
+ [ Load sales          Completed ]
+          |
+ [ Draft report  Completed, 2 times ] <--+
+          | 2x                           |
+ [ Review                 Waiting ] -----+
+```
+
+- The page draws the [sections](../../terms/section/README.md) of the run. Each section name gives one box, in the order of the first start.
+- An arrow to the next box is straight. Each other arrow goes around the boxes at the right side. An arrow shows its count when the run took it more than one time.
+- A box names the last 5 waits, and it counts the earlier ones. Approvals of one tool with one status count as one line.
+- A person who may only answer the wait gets no waits from the server, so the boxes show only names and status.
+- A run with no section shows no process.
 
 ### Steps and cancel on the run page
 
@@ -850,7 +874,7 @@ A different run page test sets the restricted models of a run and opens the page
 
 The service account tests create a service account, see the secret once, and check that no later response holds it. They also get the `conflict` message for a third credential and revoke a credential after the confirmation.
 
-The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member. One test opens the row menu with the keyboard and checks the order of its items. It also checks that Escape and a closed dialog give the focus back to the menu button. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
+The Schedules tests run a scheduler in the instance with a tick of one hour, so no tick fires during a test. They open the new page from the Schedules page. They create a schedule for `0 2 * * *` in `Asia/Seoul` as a service account, and check the next due time. They leave the new page with Cancel and with the Back button, and check that no schedule exists. They get `permission_denied` for an account without the permission of the workflow. They fire a schedule and follow the run link in the firings. They follow a workflow name to its page, and check that a workflow that the owner may not start has no link. They check the names again when `GET /v1/workflows` fails. They pause, resume and delete a schedule, and get the `firing_pending` conflict and the reload. They check the reason of a schedule that a suspension paused, and the message for a member on both pages. One test opens the row menu with the keyboard and checks the order of its items. It also checks that Escape and a closed dialog give the focus back to the menu button. The unit test `test/console/schedules.test.ts` checks the body of a save without a browser.
 
 The instance of the browser tests runs the real LLM provider with two models. `default` opens, and `fast` fails to open. The Models test allows `default`, gets the `404` message for an unknown target, and sets a budget for Bob. It reads the usage of rows that it inserts into `model_calls`, by account and by model, and removes the budget. A second test checks the message for a member.
 
@@ -858,7 +882,7 @@ The instance of the browser tests binds `crm-db` to the secret `connection.crm-d
 
 A second instance of the browser tests uses the `database` secret store. Its Secrets test adds a secret and replaces the CRM password in the Value field. Then an adapter operation of `crm-db` uses the new password, with no restart. Each `PUT` body holds the value once. After each save, the field is empty, and no page and no response holds a value, also after a reload of the page. A second Secrets test saves a value with more than one line from the text area. The `PUT` body keeps each line break, and the text area is empty after the save. No page and no response holds a line of the value.
 
-A different My account test removes a link by email after the confirmation. A People test removes a link of Bob as Alice, and then removes its block with the form. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
+A Connections test removes a link by email after the confirmation. A People test removes a link of Bob as Alice, and then removes its block with the form. A link test opens a link URL without a session and signs in. It confirms, and passes the code to `links.confirmFromChannel`. It also checks that the code is gone after the person leaves. A different link test checks that an expired URL shows the message and sends no confirm call.
 
 ## Conclusion
 

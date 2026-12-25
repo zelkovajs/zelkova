@@ -30,6 +30,7 @@ A run must continue after a restart, and a finished step must not run again. So 
 - [Term index](../README.md) — the list of each term.
 - [Run](../run/README.md) — a related term.
 - [Workflow](../workflow/README.md) — a related term.
+- [Section](../section/README.md) — a related term.
 
 The feature papers that use the term:
 
@@ -60,6 +61,8 @@ The feature papers that use the term:
 - **Sub-step.** A part of a step that saves its own result, such as one tool call of a model.
 
 ### Terms that are easy to confuse
+
+A [section](../section/README.md) gives a name to a part of a workflow for the diagram. It can hold several steps, and it saves no result.
 
 A **startup step** is one numbered step of the startup of an instance. It is not a step of a run.
 
