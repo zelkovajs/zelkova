@@ -11,7 +11,7 @@ import { t } from '../messages.js';
 /**
  * `/account/link-callback`: the sign-in of a chat service returns here with `state`
  * and `code`. The page sends both to `POST /v1/me/links/callback` once. After the link,
- * it opens My account, which shows the new link.
+ * it opens the Connections page, which shows the new link.
  */
 export function LinkCallbackPage({ state, code }: { state?: string; code?: string }) {
   const queryClient = useQueryClient();
@@ -21,7 +21,7 @@ export function LinkCallbackPage({ state, code }: { state?: string; code?: strin
       api.request<LinkedIdentity>(LINK_CALLBACK_API_PATH, { method: 'POST', body }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: linksQuery.queryKey });
-      await navigate({ to: '/account', replace: true });
+      await navigate({ to: '/connections', hash: 'connected-as-you', replace: true });
     },
   });
   const { mutate } = complete;
@@ -58,7 +58,7 @@ export function LinkCallbackPage({ state, code }: { state?: string; code?: strin
       <PageTitle>{t('linkCallback.title')}</PageTitle>
       {body}
       <p>
-        <Link to="/account" className="underline">
+        <Link to="/connections" hash="connected-as-you" className="underline">
           {t('linkCallback.back')}
         </Link>
       </p>

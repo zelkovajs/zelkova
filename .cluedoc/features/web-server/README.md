@@ -115,7 +115,7 @@ sequenceDiagram
 | GET /v1/runs/{id}/sections | the [sections](../../terms/section/README.md) of one run, as `{ items }`. A caller who may only answer the open wait gets no waits in them |
 | POST /v1/runs/{id}/answer | the run service's `runs.answer`, with the body `{ waitId, value }`. It answers with the run view |
 | POST /v1/runs/{id}/cancel | the run service's `runs.cancel`, with the body `{ reason? }`. It answers with the run view |
-| GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the Apps page of the console |
+| GET /v1/me | the account with its name and email, how it arrived, its permissions with their sources, and the links of the application for the sidebar and the Apps page of the console |
 | GET /v1/me/grants | identity's `grants.list` for the caller. It needs a session |
 | DELETE /v1/me/grants/{id} | identity's `grants.revoke`. It needs a session, and it answers 204. A grant of a different account gives 404 |
 | GET /v1/admin/secrets | list the secrets, without their values |

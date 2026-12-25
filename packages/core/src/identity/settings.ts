@@ -14,7 +14,7 @@ export interface IdentitySettingsInput {
   linkChallengeTtl?: Duration;
   /** The lifetimes of the tokens that the OAuth authorization server issues. */
   oauth?: { accessTokenTtl?: Duration; refreshTokenTtl?: Duration };
-  /** `identity.linkProviders`: the chat services that a person can link from My account. */
+  /** `identity.linkProviders`: the chat services that a person can link from the Connections page. */
   linkProviders?: readonly LinkProviderInput[];
   /** `identity.requireMfaForAdmins`: an owner or an administrator needs a passkey or TOTP for a session. */
   requireMfaForAdmins?: boolean;

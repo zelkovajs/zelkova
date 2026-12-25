@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ExternalLinkIcon } from 'lucide-react';
 
 import { meQuery } from '../client.js';
-import { PageTitle } from '../components.js';
+import { AppLink, PageTitle } from '../components.js';
 import { APP_TITLE, t } from '../messages.js';
 import { Card, CardHeader, CardTitle } from '../ui/card.js';
 
@@ -36,16 +35,7 @@ export function LandingPage() {
             <Card className="py-4">
               <CardHeader className="px-4">
                 <CardTitle>
-                  {/* A plain `a`, not the router `Link`: the page of a link is not a console page, so the browser loads it in full. */}
-                  <a href={link.href} className={`inline-flex items-center gap-1 ${ENTRY_LINK}`}>
-                    {link.label}
-                    {link.href.startsWith('https:') && (
-                      <>
-                        <ExternalLinkIcon aria-hidden="true" className="size-4" />
-                        <span className="sr-only">{t('landing.otherSite')}</span>
-                      </>
-                    )}
-                  </a>
+                  <AppLink link={link} className={ENTRY_LINK} />
                 </CardTitle>
               </CardHeader>
             </Card>

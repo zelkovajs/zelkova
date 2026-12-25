@@ -52,7 +52,7 @@ holds it: `https://app.slack.com/client/<team ID>/...`.
 
 ## Register the adapter in Zelkova
 
-An administrator adds the chat service on the page **Chat services** of the console.
+An administrator adds the chat service in the section **Chat services** of the page **Connections**.
 Use the provider `slack` and the team ID as the tenant. The API request
 `POST /v1/admin/adapters` does the same:
 
@@ -91,7 +91,7 @@ After this change of the configuration, an administrator does each step in the c
 1. Create the Slack app from the manifest, as the section above states.
 2. On the page **Secrets**, set the bot token as the secret `chat.slack.bot`.
 3. Set the app-level token as the secret `chat.slack.app`.
-4. On the page **Chat services**, add the registration with the name of the entry.
+4. In the section **Chat services** of the page **Connections**, add the registration with the name of the entry.
 
 The instance tries to start the adapter after each change of one of its secrets. It also
 tries again every 60 seconds. So no step needs a restart or a new revision of the service.
@@ -110,7 +110,7 @@ first, so a reply in progress finishes. These rules also apply:
   The instance finds the loss within 10 seconds, and then it stops the adapter. In that
   time, a different instance can also run the adapter and post a reply a second time.
 - The instance never writes a token to a log line.
-- The page **Chat services** shows the state of the adapter and its last error.
+- The section **Chat services** of the page **Connections** shows the state of the adapter and its last error.
   [The console](../concepts/console.md#adapters-in-the-instance-process) states each state.
 
 The instance gives the adapter a credential of its own, in memory only. A rotation of the
@@ -151,16 +151,16 @@ in your own code. If Slack refuses a token, `run()` rejects with a `CredentialRe
 ## Link a Slack user
 
 Each Slack user needs a link to a Zelkova account. A person can make the link from the
-chat or from My account. At the first message, the bot
+chat or from the console. At the first message, the bot
 replies with a link URL. The person opens the URL, signs in to Zelkova and sends the
 six-digit code to the bot. [Link a chat account](../concepts/identity-and-roles.md#link-a-chat-account)
 states the steps.
 
-### Connect Slack from My account
+### Connect Slack from the console
 
 A person can also start the link in the console. The section **Chat accounts** of
-**My account** then shows the button **Connect Slack for chat**. The button opens
-the "Sign in with Slack" page. After the sign-in, the console returns to My account
+the page **Connections** then shows the button **Connect Slack for chat**. The button opens
+the "Sign in with Slack" page. After the sign-in, the console returns to **Connections**
 and shows the new link. The button shows only when `identity.linkProviders` holds
 Slack.
 

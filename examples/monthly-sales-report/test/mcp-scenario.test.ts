@@ -197,7 +197,7 @@ describe('milestone 3 scenario: from an AI assistant', () => {
   it('a revoked grant gets 401 on /mcp', async () => {
     expect((await mcp(instance.url, aliceToken, 'tools/list', {})).status).toBe(200);
 
-    // Alice revokes the access of the client on My account.
+    // Alice revokes the access of the client on the Connections page.
     const grants = await send(alice, 'GET', '/v1/me/grants');
     const grant = (grants.body.items as Array<{ id: string; clientId: string; revokedAt: string | null }>).find(
       (item) => item.clientId === instance.clientId && item.revokedAt === null,

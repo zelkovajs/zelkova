@@ -378,20 +378,20 @@ stops, and the person must ask the bot for a new URL. Identity stores only a has
 the token and of the code.
 
 A person can also link a chat account from the console. The section **Chat accounts**
-of **My account** shows a button for each chat service of the setting
+of the Connections page shows a button for each chat service of the setting
 `identity.linkProviders`, such as **Connect Slack for chat**. Without the setting, the
 section shows no button.
 
 1. Select the button. The console opens the sign-in page of the chat service.
 2. Sign in to the chat service.
 3. The chat service returns to `<publicUrl>/account/link-callback`. The console then
-   opens My account, which shows the new link.
+   opens the Connections page, which shows the new link.
 
 This link has `verifiedVia: 'oauth'`. The sign-in stays valid for 10 minutes, and the
 console can use it only one time. Only the same Zelkova account can end it.
-[Connect Slack](../guides/slack.md#connect-slack-from-my-account) states the setup.
+[Connect Slack](../guides/slack.md#connect-slack-from-the-console) states the setup.
 
-#### Chat services for the link from My account
+#### Chat services for the link from the console
 
 Each entry of `identity.linkProviders` has the keys `provider`, `issuer`, `clientId`
 and `clientSecret`. `clientSecret` names a stored secret, such as
@@ -440,7 +440,7 @@ email for that chat account. So on a registration with `autoLinkByEmail`, a requ
 with a verified email that matches does not make a new link. The chat account gets
 the reply for a chat account without a link.
 
-The link with the six-digit code and the link from My account still work, because the
+The link with the six-digit code and the link from the console still work, because the
 person starts them. Each one removes the block. An administrator can also remove the block, with
 `DELETE /v1/admin/link-blocks` or on the People page of the console. The People page
 lists each block with `GET /v1/admin/link-blocks`. Application code

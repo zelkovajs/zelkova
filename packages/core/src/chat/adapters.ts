@@ -15,7 +15,7 @@ import type { ChatAdapterEntry } from './settings.js';
 // (#848). After a lost lock, the call fails: the kit posts no item from it and no item after
 // its current item. The new holder posts those items.
 //
-// Each runner keeps the state of its adapter in memory, for the page Chat services (#845). A runner
+// Each runner keeps the state of its adapter in memory, for the section Chat services of the Connections page (#845). A runner
 // without the lock reports `running` with no instance ID: a different instance holds the lock, and
 // the holder releases the lock after each failure. So each instance sees the failures itself.
 

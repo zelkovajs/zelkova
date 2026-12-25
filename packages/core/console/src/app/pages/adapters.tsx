@@ -1,10 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 
-import { MODELS_PERMISSION } from '../api.js';
 import type { ConnectionList } from '../api.js';
-import { LIST_REFRESH_MS, api, browserConnectionsQuery, meQuery } from '../client.js';
-import { ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
+import { LIST_REFRESH_MS, api, browserConnectionsQuery } from '../client.js';
+import { ErrorMessage, Loading } from '../components.js';
 import { formatTime } from '../format.js';
 import { t } from '../messages.js';
 import type { MessageKey } from '../messages.js';
@@ -53,14 +52,10 @@ function BrowserLink({ name }: { name: string | undefined }) {
 }
 
 /**
- * `/admin/adapters`: the state of each data and storage adapter of the application, from
- * `GET /v1/admin/connections`. The Models section only links to the Models page, and
- * shows the link only to a caller with `zelkova:models`. The navigation shows the page
- * only to a caller with `zelkova:adapters`. The API checks the permission, and a `403`
- * names the missing permission.
+ * The data sources of the Connections page: the state of each data and storage adapter of the
+ * application, from `GET /v1/admin/connections`. The route needs `zelkova:adapters`.
  */
-export function AdaptersPage() {
-  const permissions = useQuery(meQuery).data?.access.permissions ?? [];
+export function DataSources() {
   const connections = useQuery({
     queryKey: CONNECTIONS_KEY,
     queryFn: async ({ signal }) => api.request<ConnectionList>('/v1/admin/connections', { signal }),
@@ -71,12 +66,7 @@ export function AdaptersPage() {
   if (connections.isPending) return <Loading />;
   // A failed refresh keeps the last list, and shows the error above it.
   if (connections.data === undefined) {
-    return (
-      <>
-        <PageTitle>{t('adapters.title')}</PageTitle>
-        <ErrorMessage error={connections.error} />
-      </>
-    );
+    return <ErrorMessage error={connections.error} />;
   }
   const { items: adapters } = connections.data;
   const items = adapters.length === 0 ? <p className="text-muted-foreground">{t('adapters.connectionsNone')}</p> : (
@@ -110,25 +100,8 @@ export function AdaptersPage() {
   );
   return (
     <>
-      <PageTitle>{t('adapters.title')}</PageTitle>
       {connections.isError && <ErrorMessage error={connections.error} />}
-      <section aria-labelledby="adapters-connections">
-        <SectionTitle id="adapters-connections">{t('adapters.connections')}</SectionTitle>
-        {items}
-      </section>
-      <section aria-labelledby="adapters-models">
-        <SectionTitle id="adapters-models">{t('adapters.models')}</SectionTitle>
-        {permissions.includes(MODELS_PERMISSION) ? (
-          <p>
-            {t('adapters.modelsMoved')}{' '}
-            <Link to="/admin/models" className="underline">
-              {t('adapters.modelsLink')}
-            </Link>
-          </p>
-        ) : (
-          <p className="text-muted-foreground">{t('adapters.modelsForbidden', { permission: MODELS_PERMISSION })}</p>
-        )}
-      </section>
+      {items}
     </>
   );
 }
