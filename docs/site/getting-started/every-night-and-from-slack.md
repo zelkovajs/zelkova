@@ -71,7 +71,7 @@ To see a run at once, open the row menu of the schedule. Then select **Fire now*
 Do the steps of [Connect Slack](../guides/slack.md):
 
 1. Create the Slack app from its manifest, and install it in your workspace.
-2. Add the chat service on the page **Chat services** of the console.
+2. Add the chat service on the page **Connections** of the console.
 3. Run the adapter in the instance with the setting `chat.adapters`. Put the two Slack
    tokens on the page **Secrets**. A separate adapter service is also possible.
 4. Add the app to a channel, for example `#sales`.

@@ -7,9 +7,7 @@ import { ErrorAlert, ErrorMessage, Loading } from './components.js';
 import { isUnauthenticated } from './errors.js';
 import { t } from './messages.js';
 import { AccountPage } from './pages/account.js';
-import { AdaptersPage } from './pages/adapters.js';
 import { AdminsPage } from './pages/admins.js';
-import { ChatServicesPage } from './pages/chat-services.js';
 import { ConnectionPage, ConnectionsPage } from './pages/connections.js';
 import { ConsentPage } from './pages/consent.js';
 import { ContextsPage } from './pages/contexts.js';
@@ -216,9 +214,23 @@ const schedulesRoute = createRoute({ getParentRoute: () => appRoute, path: '/adm
 
 const newScheduleRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/schedules/new', component: NewSchedulePage });
 
-const chatServicesRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/chat-services', component: ChatServicesPage });
+/** The old address of the chat services. The Connections page shows them since #942. */
+const chatServicesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/admin/chat-services',
+  beforeLoad: () => {
+    throw redirect({ to: '/connections', hash: 'chat-services', replace: true });
+  },
+});
 
-const adaptersRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/adapters', component: AdaptersPage });
+/** The old address of the data and storage adapters. The Connections page shows them since #942. */
+const adaptersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/admin/adapters',
+  beforeLoad: () => {
+    throw redirect({ to: '/connections', hash: 'data-sources', replace: true });
+  },
+});
 
 const secretsRoute = createRoute({ getParentRoute: () => appRoute, path: '/admin/secrets', component: SecretsPage });
 

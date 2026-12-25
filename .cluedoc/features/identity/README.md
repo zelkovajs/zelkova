@@ -72,7 +72,7 @@ The fourth milestone adds the chat service adapter registrations: a chat adapter
 - [Logger](../logger/README.md) — records each account change as an administrative entry.
 - [Access management](../access-management/README.md) — reads the roles of each account through identity, and checks the permissions of each administration call.
 - [Web server](../web-server/README.md) — sends each sign-in path and each OAuth path to identity, and asks identity for the caller of each request. It maps the `/v1/admin/accounts`, `/v1/admin/adapters`, `/v1/me/grants`, `/v1/me/links`, `/v1/me/links/callback` and `/v1/me/link-challenges` routes onto the methods of identity.
-- [Console](../console/README.md) — shows a button such as "Connect Slack for chat" on My account, and serves the callback page of the sign-in.
+- [Console](../console/README.md) — shows a button such as "Connect Slack for chat" on the Connections page, and serves the callback page of the sign-in.
 
 ## Description
 
@@ -409,7 +409,7 @@ sequenceDiagram
     I->>S: exchange the code with the client secret
     S-->>I: ID token: user ID, team ID, nonce
     I-->>C: linked, verified via oauth
-    C-->>P: My account shows the new link
+    C-->>P: The Connections page shows the new link
 ```
 
 - **The state.** The state works one time, for 10 minutes, and only for the account that started it. A wrong, used or expired state gives "not found" and makes no link.
@@ -465,7 +465,7 @@ Identity gives eight retention targets to the retention job of the [system store
 | Service credentials | One year after the revoke, only for a revoked credential | A revoked credential, one year after the revoke |
 | Adapter registrations | One year after the revoke, only for a revoked registration | A revoked registration, one year after the revoke |
 | Link challenges | One day after the expiry | A link challenge, one day after it expires |
-| Link states | One day after the expiry | A state of a sign-in from My account, one day after it expires |
+| Link states | One day after the expiry | A state of a sign-in from the Connections page, one day after it expires |
 
 ```mermaid
 flowchart LR

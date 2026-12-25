@@ -428,7 +428,7 @@ export interface Explanation {
   ignoredRoles: string[];            // assigned roles the roles file no longer defines
 }
 
-/** One link of `console.links`: an entry on the Apps page of the console, after the console. */
+/** One link of `console.links`: an item of the sidebar and an entry on the Apps page of the console. */
 export interface ConsoleLink {
   /** The text of the link. */
   label: string;
@@ -443,7 +443,7 @@ export interface Me {
   access: Explanation;
   /**
    * The settings of the console. `linkProviders` holds the chat services of
-   * `identity.linkProviders`. My account shows a button to link each one.
+   * `identity.linkProviders`. The Connections page shows a button to link each one.
    */
   console: { links: readonly ConsoleLink[]; linkProviders: readonly string[] };
 }

@@ -172,7 +172,7 @@ export const CONFIG_SCHEMA = z.strictObject({
           clientSecret: z.string(),
         }),
       ),
-      'The chat services that a person can link from My account, each with the client of its sign-in. ' +
+      'The chat services that a person can link from the Connections page, each with the client of its sign-in. ' +
         '`oidc` is a generic OpenID Connect provider and needs `issuer`. ' +
         '`clientSecret` names a stored secret, such as `identity.link.slack`. ' +
         'The redirect URL of the client is `<publicUrl>/account/link-callback`.',
@@ -263,12 +263,12 @@ export const CONFIG_SCHEMA = z.strictObject({
     ),
     title: optional(
       z.string(),
-      'The name of the built-in console. The console shows it in the page title, in the header, on the consent page and on My account. ' +
+      'The name of the built-in console. The console shows it in the page title, in the header, on the consent page and on the Connections page. ' +
         'It does not change a custom console.',
     ),
     links: optional(
       z.array(z.strictObject({ label: z.string(), href: z.string() })),
-      'The links of the Apps page of the built-in console at `/`. The console comes first, then each link in its order. ' +
+      'The links of the built-in console. The sidebar shows each link after Home and Inbox. The Apps page at `/` shows the console first, then each link. ' +
         'With no link, `/` redirects to Home at `/home`. Each link holds a `label` and an `href`. ' +
         'The `href` is a path on the origin of the console, such as `/services/`, or an `https` URL. ' +
         'The environment variable holds a JSON array.',

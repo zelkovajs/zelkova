@@ -174,7 +174,7 @@ export interface LinkBlocksTable {
 }
 
 /**
- * A row of `link_states`: one open sign-in to a chat service from My account, from
+ * A row of `link_states`: one open sign-in to a chat service from the Connections page, from
  * `startFromWeb` to `completeFromWeb`. Identity stores only the hash of the `state`.
  */
 export interface LinkStatesTable {

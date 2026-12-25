@@ -1,52 +1,68 @@
 import { useEffect, useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
+import type { LinkProps } from '@tanstack/react-router';
 import { MenuIcon, XIcon } from 'lucide-react';
 
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ADMINS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, ROLES_PERMISSION, SCHEDULES_PERMISSION, SECRETS_PERMISSION, isAdministrator } from '../api.js';
-import { api, browserConnectionsQuery, meQuery } from '../client.js';
+import { ACCOUNTS_PERMISSION, ADMINS_PERMISSION, LOGS_PERMISSION, MODELS_PERMISSION, ROLES_PERMISSION, SCHEDULES_PERMISSION, SECRETS_PERMISSION, isAdministrator } from '../api.js';
+import type { Me } from '../api.js';
+import { api, meQuery } from '../client.js';
+import { AppLink } from '../components.js';
 import { APP_TITLE, t } from '../messages.js';
+import type { MessageKey } from '../messages.js';
 import { Button } from '../ui/button.js';
 import { Dialog } from '../ui/dialog.js';
 // The docs site serves the brand files, and the console build copies this one into its assets (#766).
 import markUrl from '../../../../../../docs/site/public/brand/zelkova-mark-on-primary.svg';
 
-/** The pages of the main group of the sidebar. Each person has them. */
-const MAIN_PAGES = [
-  { to: '/home', label: 'nav.home' },
-  { to: '/inbox', label: 'nav.inbox' },
-  { to: '/workflows', label: 'nav.workflows' },
-  { to: '/runs', label: 'nav.runs' },
-] as const;
-
-/** The Apps page at `/`: the first item of the main group. It exists only when `console.links` has entries. */
-const APPS_PAGE = { to: '/', label: 'nav.apps' } as const;
-
 /**
- * The Connections page belongs to the main group, because an owner of a browser
- * connection can be a member. The group shows it when the person sees a connection.
+ * The groups of the sidebar, in order. A new page adds one entry here. A page without a
+ * `permission` shows to each person, and the permission `zelkova:` shows the page to each
+ * administrator: a person with a `zelkova:` permission. A group without a label has one page.
+ * The group Start also holds the links of `console.links`.
  */
-const CONNECTIONS_PAGE = { to: '/connections', label: 'nav.connections' } as const;
+const NAV_GROUPS = [
+  {
+    label: 'nav.group.start',
+    pages: [
+      { to: '/home', label: 'nav.home' },
+      { to: '/inbox', label: 'nav.inbox' },
+    ],
+  },
+  {
+    label: 'nav.group.automation',
+    pages: [
+      { to: '/workflows', label: 'nav.workflows' },
+      { to: '/runs', label: 'nav.runs' },
+      { to: '/admin/schedules', label: 'nav.schedules', permission: SCHEDULES_PERMISSION },
+    ],
+  },
+  { pages: [{ to: '/connections', label: 'nav.connections' }] },
+  {
+    label: 'nav.group.access',
+    pages: [
+      { to: '/admin/people', label: 'nav.people', permission: ACCOUNTS_PERMISSION },
+      { to: '/admin/roles', label: 'nav.roles', permission: ROLES_PERMISSION },
+      { to: '/owner/admins', label: 'nav.admins', permission: ADMINS_PERMISSION },
+    ],
+  },
+  {
+    label: 'nav.group.system',
+    pages: [
+      { to: '/admin/secrets', label: 'nav.secrets', permission: SECRETS_PERMISSION },
+      { to: '/admin/models', label: 'nav.models', permission: MODELS_PERMISSION },
+      { to: '/admin/contexts', label: 'nav.contexts', permission: 'zelkova:' },
+      { to: '/admin/logs', label: 'nav.logs', permission: LOGS_PERMISSION },
+      { to: '/admin/system', label: 'nav.system', permission: 'zelkova:' },
+    ],
+  },
+] as const satisfies readonly { label?: MessageKey; pages: readonly NavPage[] }[];
 
-/**
- * The pages of the admin group of the sidebar. A new admin page adds one entry here. The
- * permission `null` shows the page to each administrator: a person with a `zelkova:` permission.
- */
-const ADMIN_PAGES = [
-  { to: '/admin/people', label: 'nav.people', permission: ACCOUNTS_PERMISSION },
-  { to: '/admin/roles', label: 'nav.roles', permission: ROLES_PERMISSION },
-  { to: '/admin/schedules', label: 'nav.schedules', permission: SCHEDULES_PERMISSION },
-  { to: '/admin/chat-services', label: 'nav.chatServices', permission: ADAPTERS_PERMISSION },
-  { to: '/admin/adapters', label: 'nav.adapters', permission: ADAPTERS_PERMISSION },
-  { to: '/admin/secrets', label: 'nav.secrets', permission: SECRETS_PERMISSION },
-  { to: '/admin/contexts', label: 'nav.contexts', permission: null },
-  { to: '/admin/models', label: 'nav.models', permission: MODELS_PERMISSION },
-  { to: '/admin/logs', label: 'nav.logs', permission: LOGS_PERMISSION },
-  { to: '/admin/system', label: 'nav.system', permission: null },
-  { to: '/owner/admins', label: 'nav.admins', permission: ADMINS_PERMISSION },
-] as const;
-
-type MainPage = (typeof MAIN_PAGES)[number] | typeof APPS_PAGE | typeof CONNECTIONS_PAGE;
+interface NavPage {
+  to: NonNullable<LinkProps['to']>;
+  label: MessageKey;
+  permission?: string;
+}
 
 /** The width where the sidebar shows beside the page: `md` of Tailwind CSS. */
 const WIDE = '(min-width: 48rem)';
@@ -62,10 +78,7 @@ export function Layout() {
   const me = useQuery(meQuery).data;
   const account = me?.account;
   const permissions = me?.access.permissions ?? [];
-  // The list holds the connections of the owner, or each connection for zelkova:adapters. The layout does not poll it.
-  const connections = useQuery({ ...browserConnectionsQuery, refetchInterval: false }).data ?? [];
-  const hasApps = (me?.console.links.length ?? 0) > 0;
-  const mainPages = [...(hasApps ? [APPS_PAGE] : []), ...MAIN_PAGES, ...(connections.length > 0 ? [CONNECTIONS_PAGE] : [])];
+  const links = me?.console.links ?? [];
   const [menuOpen, setMenuOpen] = useState(false);
 
   // On a wide screen the sidebar shows, so the menu closes. An open modal menu makes the page inert.
@@ -138,7 +151,7 @@ export function Layout() {
       </header>
       <div className="flex flex-1">
         <aside className="hidden w-56 shrink-0 border-r p-2 md:block">
-          <SidebarNav mainPages={mainPages} permissions={permissions} />
+          <SidebarNav links={links} permissions={permissions} />
         </aside>
         <main className="min-w-0 flex-1 p-4">
           <div className="mx-auto max-w-5xl">
@@ -162,51 +175,62 @@ export function Layout() {
           >
             <XIcon aria-hidden="true" />
           </Button>
-          <SidebarNav mainPages={mainPages} permissions={permissions} onNavigate={() => setMenuOpen(false)} />
+          <SidebarNav links={links} permissions={permissions} onNavigate={() => setMenuOpen(false)} />
         </Dialog>
       )}
     </div>
   );
 }
 
+const NAV_ITEM = 'w-full justify-start data-[status=active]:bg-accent data-[status=active]:font-semibold data-[status=active]:text-accent-foreground';
+
 /**
- * The navigation of the sidebar: the main group, and the admin group with only the
- * pages that the person can open. The link of the current page has `aria-current`.
+ * The navigation of the sidebar. Each group shows only the pages that the person can open, and
+ * a group with no page hides. The link of the current page has `aria-current`.
  */
-function SidebarNav({
-  mainPages,
-  permissions,
-  onNavigate,
-}: {
-  mainPages: readonly MainPage[];
-  permissions: readonly string[];
-  onNavigate?: () => void;
-}) {
-  const adminLabel = useId();
+function SidebarNav({ links, permissions, onNavigate }: { links: Me['console']['links']; permissions: readonly string[]; onNavigate?: () => void }) {
+  const id = useId();
   // The API checks each permission. The sidebar only hides the pages that the person cannot use.
-  const administrator = isAdministrator(permissions);
-  const adminPages = ADMIN_PAGES.filter((page) => (page.permission === null ? administrator : permissions.includes(page.permission)));
-  const item = (page: MainPage | (typeof ADMIN_PAGES)[number]) => (
-    <li key={page.to}>
-      <Button asChild variant="ghost" size="sm" className="w-full justify-start data-[status=active]:bg-accent data-[status=active]:font-semibold data-[status=active]:text-accent-foreground">
-        <Link to={page.to} onClick={onNavigate}>
-          {t(page.label)}
-        </Link>
-      </Button>
-    </li>
-  );
+  const visible = ({ permission }: NavPage): boolean =>
+    permission === undefined || (permission === 'zelkova:' ? isAdministrator(permissions) : permissions.includes(permission));
 
   return (
     <nav aria-label={t('nav.label')} className="flex flex-col gap-4">
-      <ul className="flex flex-col gap-1">{mainPages.map(item)}</ul>
-      {adminPages.length > 0 && (
-        <div role="group" aria-labelledby={adminLabel}>
-          <p id={adminLabel} className="px-3 pb-1 text-xs font-medium text-muted-foreground">
-            {t('nav.admin')}
-          </p>
-          <ul className="flex flex-col gap-1">{adminPages.map(item)}</ul>
-        </div>
-      )}
+      {NAV_GROUPS.map((group, index) => {
+        const label = 'label' in group ? group.label : undefined;
+        const pages = (group.pages as readonly NavPage[]).filter(visible);
+        if (pages.length === 0) return null;
+        const list = (
+          <ul className="flex flex-col gap-1">
+            {pages.map((page) => (
+              <li key={page.to}>
+                <Button asChild variant="ghost" size="sm" className={NAV_ITEM}>
+                  <Link to={page.to} onClick={onNavigate}>
+                    {t(page.label)}
+                  </Link>
+                </Button>
+              </li>
+            ))}
+            {label === 'nav.group.start' &&
+              links.map((link, position) => (
+                <li key={`${position}:${link.href}`}>
+                  <Button asChild variant="ghost" size="sm" className={`${NAV_ITEM} has-[>svg]:px-3`}>
+                    <AppLink link={link} />
+                  </Button>
+                </li>
+              ))}
+          </ul>
+        );
+        if (label === undefined) return <div key={index}>{list}</div>;
+        return (
+          <div key={index} role="group" aria-labelledby={`${id}-${index}`}>
+            <p id={`${id}-${index}`} className="px-3 pb-1 text-xs font-medium text-muted-foreground">
+              {t(label)}
+            </p>
+            {list}
+          </div>
+        );
+      })}
     </nav>
   );
 }

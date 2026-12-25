@@ -126,7 +126,7 @@ console.
 
 ## 8. Revoke the access of Claude
 
-Open **My account** in the console as Alice. Click **Revoke** in the row of Claude
+Open **Connections** in the console as Alice. Click **Revoke** in the row of Claude
 Code, and confirm. The next request of Claude Code then gets `401`.
 [The console](../concepts/console.md#revoke-the-access-of-a-client) states the steps.
 
