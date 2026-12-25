@@ -22,7 +22,7 @@ it('starts each later database from the copy, also in createTestingModule', asyn
   await (await newPglite()).close();
   const create = vi.spyOn(PGlite, 'create');
   await (await newPglite()).close();
-  const app = await createTestingModule({ workflows: [] });
+  const app = await createTestingModule({ workflows: [], tools: [] });
   await app.close();
   expect(create.mock.calls).toEqual([[{ loadDataDir: expect.any(Blob) }], [{ loadDataDir: expect.any(Blob) }]]);
   create.mockRestore();
