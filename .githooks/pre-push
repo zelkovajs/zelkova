@@ -1,9 +1,9 @@
 #!/bin/sh
-# Run the checks that the pre-commit hook does not run, such as the build and
-# the typecheck. No remote check repeats these commands, so
+# Run the checks that the pre-commit hook does not run: the build, the typecheck
+# and the full test suite. No remote check repeats these commands, so
 # `git push --no-verify` skips them completely.
 #
-# Replace the command below with the project's own command. Until then, this
+# Replace the two commands below with the project's own commands. Until then, this
 # hook prints a warning, so that a push does not look checked.
 set -e
 
@@ -29,9 +29,11 @@ EOF
 sh .githooks/check-hooks
 
 CHECK_CMD="node scripts/check-licences && pnpm build && pnpm typecheck && pnpm docs:build"
+TEST_CMD="pnpm test"
 
-if [ -z "$CHECK_CMD" ]; then
-  echo "pre-push: WARNING: no check command is set in .githooks/pre-push." >&2
-  exit 0
+if [ -z "$CHECK_CMD" ] || [ -z "$TEST_CMD" ]; then
+  echo "pre-push: WARNING: no check or test command is set in .githooks/pre-push." >&2
 fi
-sh -c "$CHECK_CMD"
+[ -z "$CHECK_CMD" ] || sh -c "$CHECK_CMD"
+# The pre-commit hook runs only the related tests. So run all the tests here.
+[ -z "$TEST_CMD" ] || sh .githooks/run-tests "$TEST_CMD"
