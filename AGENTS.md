@@ -170,7 +170,8 @@ example, use the `prepare` script in `package.json`.
 
 - `pre-commit` refuses a commit on a protected branch. It runs `lint-prose`, checks
   the skill symlinks and runs `.githooks/tests`. Then it runs `LINT_CMD` and its
-  `TEST_CMD`. That command runs only the tests that import a staged file.
+  `TEST_CMD`. That command runs only the tests that import a staged file. A staged
+  `package.json` or `vitest.config.ts` starts all the tests.
 - `pre-push` refuses a bad branch name and an update of a protected branch. If the
   push sends a commit that `origin` does not have, it then runs `CHECK_CMD` and its
   `TEST_CMD`. That command runs all the tests.

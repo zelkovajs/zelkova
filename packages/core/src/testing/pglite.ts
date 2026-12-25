@@ -195,12 +195,6 @@ export async function newPglite(): Promise<PGlite> {
   if (emptyDataDir !== undefined) return PGlite.create({ loadDataDir: await emptyDataDir });
   const first = PGlite.create();
   emptyDataDir = first.then((pg) => pg.dumpDataDir('none'));
-  try {
-    await emptyDataDir;
-  } catch (error) {
-    // The next call tries again.
-    emptyDataDir = undefined;
-    throw error;
-  }
+  await emptyDataDir;
   return first;
 }
