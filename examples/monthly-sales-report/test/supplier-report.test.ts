@@ -11,6 +11,7 @@ import { SUPPLIER_PORTAL } from '../src/supplier.module.js';
 import { tools } from '../src/tools/index.js';
 import { SaveSupplierReport, parseSupplierCsv } from '../src/tools/save-supplier-report.tool.js';
 import { MonthlySalesReport, ReportInput } from '../src/workflows/monthly-sales-report.workflow.js';
+import { expectDiagramPath } from './support/diagram.js';
 import { PORTAL_PORT, SUPPLIER_CSV } from './support/supplier-portal.js';
 
 // The step `supplier-report` of milestone 7, with fake contexts and a scripted model. The
@@ -65,6 +66,7 @@ describe('MonthlySalesReport with the supplier report', () => {
     expect(report).toContain('## Supplier report for 2026-11');
     expect(report).toContain('Total amount: 5600');
     // #endregion fake-context-test
+    expectDiagramPath(run);
     expect(t.stepCalls(run)).toEqual([
       { step: 'load-sales', calls: 1 },
       { step: 'supplier-report', calls: 1 },

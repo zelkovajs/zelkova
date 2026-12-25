@@ -304,11 +304,13 @@ describe('entry points acceptance tests', () => {
     const h = await open();
     const response = await send(h, '/v1/workflows', { cookie: h.alice.cookie });
     expect(response.statusCode).toBe(200);
-    const body = response.json<{ items: { name: string; version: number; inputSchema: object }[]; next?: string }>();
+    const body = response.json<{ items: { name: string; version: number; inputSchema: object; diagram?: object }[]; next?: string }>();
     expect(body.items.map((workflow) => workflow.name)).toEqual(['monthly-sales-report', 'weekly-digest']);
     expect(body.next).toBeUndefined();
     expect(body.items[0]).toMatchObject({ version: 1, description: 'Drafts the sales report.' });
     expect(body.items[0]?.inputSchema).toMatchObject({ type: 'object' });
+    // Only the digest has a section in its code. No run of it exists.
+    expect(body.items.map(({ diagram }) => diagram)).toEqual([undefined, { sections: ['Write'], arrows: [{ from: 0, to: 1 }, { from: 1, to: 2 }] }]);
   });
 
   it('after close, /readyz answers 503 at once, and the request in flight completes', async () => {

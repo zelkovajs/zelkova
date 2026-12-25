@@ -4,50 +4,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 
-import type { RunView, SectionView, StartableWorkflow } from '../api.js';
-import { api, latestRunQuery, runSectionsPath, workflowsQuery } from '../client.js';
-import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle, StatusBadge } from '../components.js';
+import type { RunView } from '../api.js';
+import { api, workflowsQuery } from '../client.js';
+import { ErrorAlert, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
 import { ThemedForm } from '../form-theme.js';
-import { formatTime } from '../format.js';
 import { IDEMPOTENCY_KEY_HEADER, SubmissionKeys, retryStart } from '../idempotency.js';
 import { t } from '../messages.js';
-import { SectionDiagram } from '../section-diagram.js';
+import { WorkflowDiagramView } from '../section-diagram.js';
 import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
 import { formValidator } from '../validator.js';
-import { useRunList } from './run.js';
-
-/** The diagram of one run, with its time, its status, its version and a link to it. A run with no section shows nothing. */
-function LatestRunDiagram({ run, workflow }: { run: RunView; workflow: StartableWorkflow }) {
-  const sections = useRunList<SectionView>('run-sections', runSectionsPath(run.id), run.status);
-  if (sections.isPending || sections.data?.length === 0) return null;
-  return (
-    <section aria-labelledby="workflow-latest-run">
-      <SectionTitle id="workflow-latest-run">{t('workflow.latestRun')}</SectionTitle>
-      <p className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-        <Link to="/runs/$id" params={{ id: run.id }} className="underline underline-offset-4">
-          {t('workflow.latestRun.link', { time: formatTime(run.startedAt ?? run.createdAt) ?? run.id })}
-        </Link>
-        <StatusBadge status={run.status} />
-        <Badge variant="outline">{t('workflows.version', { version: run.workflowVersion })}</Badge>
-      </p>
-      {run.workflowVersion !== workflow.version && (
-        <p className="mb-3 text-sm text-muted-foreground" data-old-version>
-          {t('workflow.latestRun.oldVersion', { version: run.workflowVersion, current: workflow.version })}
-        </p>
-      )}
-      {sections.isError ? <ErrorMessage error={sections.error} /> : <SectionDiagram items={sections.data} status={run.status} />}
-    </section>
-  );
-}
-
-/** The diagram of the latest run of the person, because the section names are known only from a run. */
-function LatestRun({ workflow }: { workflow: StartableWorkflow }) {
-  const latest = useQuery(latestRunQuery(workflow.name));
-  if (latest.isError) return <ErrorMessage error={latest.error} />;
-  if (!latest.data) return null;
-  return <LatestRunDiagram run={latest.data} workflow={workflow} />;
-}
 
 /**
  * `/workflows/<name>`: a form from the input schema of the workflow. A submission
@@ -55,7 +21,7 @@ function LatestRun({ workflow }: { workflow: StartableWorkflow }) {
  * `Idempotency-Key`. A retry of the same submission sends the same key, so the server
  * starts one run. The server answers `202` for a new run and `200` for the run that
  * already holds the key. The page opens the run for both. Below the form, the page shows
- * the diagram of the latest run.
+ * the diagram of the workflow, if its code has sections.
  */
 export function WorkflowPage({ name }: { name: string }) {
   const navigate = useNavigate();
@@ -135,7 +101,12 @@ export function WorkflowPage({ name }: { name: string }) {
         noHtml5Validate
       />
       {start.isError && <ErrorMessage error={start.error} />}
-      <LatestRun workflow={workflow} />
+      {workflow.diagram !== undefined && (
+        <section aria-labelledby="workflow-diagram">
+          <SectionTitle id="workflow-diagram">{t('workflow.diagram')}</SectionTitle>
+          <WorkflowDiagramView diagram={workflow.diagram} />
+        </section>
+      )}
     </>
   );
 }

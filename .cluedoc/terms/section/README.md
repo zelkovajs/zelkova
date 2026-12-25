@@ -2,6 +2,7 @@
 title: Section
 sources:
   - packages/core/src/runtime/sections.ts
+  - packages/core/src/runtime/workflow-diagram.ts
   - packages/core/src/runtime/execution.ts
   - docs/decisions/0013-workflow-nodes.md
 ---
@@ -21,11 +22,11 @@ flowchart LR
 
 ## Abstract
 
-A section is a named part of a run, and the console draws it as one box of the diagram.
+A section is a named part of a workflow. The sections in `run()` define the diagram of the workflow, and a run shows its process with them.
 
 ## Introduction
 
-A step is the unit of durability, and its name helps a developer. A person who reads a run needs larger parts with clear names. The workflow code gives these names, so the diagram needs no separate work.
+A step is the unit of durability, and its name helps a developer. A person who reads a workflow needs larger parts with clear names. The workflow code gives these names, so the diagram needs no separate work.
 
 ## Related Work
 
@@ -44,9 +45,10 @@ The feature papers that use the term:
 
 ### Properties
 
-- **Name.** One line of 1 to 100 characters. A name can come again in the run, for example in a loop.
+- **Place.** Directly in `run()`. The startup refuses each other section that it finds.
+- **Name.** A fixed text of one line with 1 to 100 characters. A name can come again in the run, for example in a loop.
 - **Content.** Steps, waits and model calls. Only one section is open at a time.
-- **Status.** Running, waiting, completed, failed or cancelled.
+- **Status in a run.** Running, waiting, completed, failed or cancelled.
 - **No result.** The engine does not save the value of a section.
 
 ### Terms that are easy to confuse

@@ -62,7 +62,7 @@ The feature papers that use the term:
 
 ### Terms that are easy to confuse
 
-A [section](../section/README.md) gives a name to a part of a run for the diagram. It can hold several steps, and it saves no result.
+A [section](../section/README.md) gives a name to a part of a workflow for the diagram. It can hold several steps, and it saves no result.
 
 A **startup step** is one numbered step of the startup of an instance. It is not a step of a run.
 

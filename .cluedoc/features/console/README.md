@@ -70,9 +70,9 @@ This paper describes the pages of the first milestone and the consent page for a
 | `/home` | Home: the count of the runs that wait for the person, the workflows and the recent runs | `GET /v1/runs?waiting=mine`, `GET /v1/workflows`, `GET /v1/runs` |
 | `/inbox` | the runs that wait for an answer from the person, and the `expired` [browser connections](../../terms/browser-connection/README.md) that the person must log in to | `GET /v1/runs?waiting=mine`, `GET /v1/browser-connections`, `GET /v1/admin/accounts?status=suspended` |
 | `/workflows` | each workflow with its description and version | `GET /v1/workflows` |
-| `/workflows/<name>` | a form from the input schema, and the diagram of the latest run of the person | `POST /v1/workflows/<name>/runs`, `GET /v1/runs?workflow=<name>&limit=1`, `GET /v1/runs/<id>/sections` |
+| `/workflows/<name>` | a form from the input schema, and the diagram of the workflow | `GET /v1/workflows`, `POST /v1/workflows/<name>/runs` |
 | `/runs` | the runs of the person, page by page. For `zelkova:runs-all`, the field "Show" also gives "All runs" and each account, with the columns Account and Trigger (#708) | `GET /v1/runs`, `GET /v1/runs?all=true`, `GET /v1/runs?account=<id>`, `GET /v1/admin/accounts` |
-| `/runs/<id>` | status, times, cancel reason, restricted models, the diagram of the sections, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `GET /v1/runs/<id>/sections`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
+| `/runs/<id>` | status, times, cancel reason, restricted models, the process with its sections, steps, result or error, the open wait with its answer form, the Cancel button, and the logs of the run | `GET /v1/runs/<id>?wait=30&status=<status>`, `GET /v1/runs/<id>/steps`, `GET /v1/runs/<id>/sections`, `POST /v1/runs/<id>/answer`, `POST /v1/runs/<id>/cancel`, `GET /v1/runs/<id>/logs` |
 | `/connections` | Connections: the browser connections that the person owns, or each one for `zelkova:adapters` | `GET /v1/browser-connections` |
 | `/connections/<name>` | one browser connection: the two ways to log in, Log in here and Log in on your computer, then Upload a session file and Log out, and for `zelkova:adapters` the owner and the check setting | `GET` and `PATCH /v1/browser-connections/<name>`, `DELETE .../session`, `POST .../session-file-keys`, `PUT .../session-file`, `GET /v1/admin/accounts?kind=person` |
 | `/connections/<name>/login` | the login view: the screen of the site on the worker, with Cancel | the WebSocket `GET /v1/browser-connections/<name>/login-view` |
@@ -695,7 +695,13 @@ sequenceDiagram
 - `busy` shows the name of the person who has the view open. A closed view shows its reason and a button that opens the view again.
 - The cleanup of the effect closes the WebSocket, so a person who leaves the page closes the view.
 
-### The diagram on the run page
+### The diagram on the workflow page
+
+- The page shows the `diagram` of `GET /v1/workflows` below the form. It needs no run.
+- `diagram.tsx` draws the boxes and the arrows for both pages. `section-diagram.tsx` holds the boxes of each page.
+- An arrow shows the condition of its path. A workflow with no section shows no diagram.
+
+### The process on the run page
 
 ```
         Start
@@ -711,8 +717,7 @@ sequenceDiagram
 - An arrow to the next box is straight. Each other arrow goes around the boxes at the right side. An arrow shows its count when the run took it more than one time.
 - A box names the last 5 waits, and it counts the earlier ones. Approvals of one tool with one status count as one line.
 - A person who may only answer the wait gets no waits from the server, so the boxes show only names and status.
-- A run with no section shows no diagram.
-- The page of a workflow shows the same diagram for the latest run of the person, below the form. It names the version of that run, and it states when the workflow has a different version now.
+- A run with no section shows no process.
 
 ### Steps and cancel on the run page
 

@@ -51,3 +51,19 @@ export function sectionGraph(items: readonly SectionView[], run: RunStatus): { n
   }
   return { nodes, edges };
 }
+
+/**
+ * Puts each arrow that does not go to the next box into a lane at the right side of the
+ * boxes. A shorter arrow gets a lane nearer to the boxes. Two arrows share a lane only if
+ * they have no common box. Otherwise they look like one line.
+ */
+export function arrowLanes<T extends { from: number; to: number }>(arrows: readonly T[]): T[][] {
+  const meet = (a: T, b: T) => Math.min(a.from, a.to) <= Math.max(b.from, b.to) && Math.min(b.from, b.to) <= Math.max(a.from, a.to);
+  const lanes: T[][] = [];
+  for (const arrow of arrows.filter(({ from, to }) => to !== from + 1).sort((a, b) => Math.abs(a.to - a.from) - Math.abs(b.to - b.from))) {
+    const free = lanes.find((lane) => !lane.some((other) => meet(arrow, other)));
+    if (free !== undefined) free.push(arrow);
+    else lanes.push([arrow]);
+  }
+  return lanes;
+}
