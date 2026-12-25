@@ -1692,7 +1692,8 @@ describe('console in the browser', () => {
     const requested: string[] = [];
     page.on('request', (request) => requested.push(new URL(request.url()).pathname));
     for (const path of ['/connections', '/admin/chat-services', '/admin/adapters']) {
-      await page.goto(path);
+      if (path === '/connections') await navLinks(page).getByText('Connections', { exact: true }).click();
+      else await page.goto(path);
       await page.getByRole('region', { name: 'Connected as you' }).waitFor();
       expect(new URL(page.url()).pathname).toBe('/connections');
       await page.waitForLoadState('networkidle');
@@ -1701,6 +1702,41 @@ describe('console in the browser', () => {
     }
     expect(requested.filter((path) => path.startsWith('/v1/admin/'))).toEqual([]);
     expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('connections: a refresh of a list that fails does not scroll back to the section of the address', async () => {
+    const { page } = await signedIn(instance.alice);
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await page.clock.install();
+    let requests = 0;
+    await page.route('**/v1/admin/connections', (route) => {
+      requests += 1;
+      return route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'Failed.' } } });
+    });
+    await page.goto('/connections#chat-services');
+    const scrollY = () => page.evaluate('window.scrollY');
+    await expect.poll(scrollY, PAGE_WAIT).toBeGreaterThan(0);
+    await page.getByRole('region', { name: 'Data sources' }).getByRole('alert').waitFor();
+    await page.evaluate('window.scrollTo(0, 0)');
+    const before = requests;
+    await expect
+      .poll(async () => {
+        await page.clock.fastForward(5_000);
+        return requests;
+      }, PAGE_WAIT)
+      .toBeGreaterThan(before + 1);
+    await page.getByRole('region', { name: 'Data sources' }).getByRole('alert').waitFor();
+    expect(await scrollY()).toBe(0);
+  }, BROWSER_TIMEOUT_MS);
+
+  it('connections: a member sees the error when the browser connections do not load', async () => {
+    const { page } = await signedIn(instance.bob);
+    await page.route('**/v1/browser-connections', (route) =>
+      route.fulfill({ status: 500, json: { error: { code: 'INTERNAL', message: 'Failed.' } } }),
+    );
+    await page.goto('/connections');
+    await page.getByRole('region', { name: 'Website logins' }).getByRole('alert').waitFor();
+    expect(await page.getByRole('region', { name: 'Data sources' }).count()).toBe(0);
   }, BROWSER_TIMEOUT_MS);
 
   it('connections: an application with no browser module shows no error', async () => {

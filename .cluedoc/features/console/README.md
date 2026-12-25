@@ -620,9 +620,9 @@ The console takes the type of the wait from the core contracts with `import type
        --> /account/link-callback --> POST /v1/me/links/callback --> /connections#connected-as-you
 ```
 
-- The section Website logins shows when the person has `zelkova:adapters`, when the list has a connection, or when the read fails. An application with no browser module answers `404`, and the page reads that as an empty list.
+- The section Website logins shows when the person has `zelkova:adapters`, when the list has a connection, or when the read fails. An application with no browser module answers `404`, and `browserConnectionsQuery` reads that as an empty list.
 - The page sends no `/v1/admin` request for a person without `zelkova:adapters`.
-- The router scrolls to the hash before the lists load. So the page scrolls to the hash again after the first load of each list.
+- The router scrolls to the hash before the lists load. So the page scrolls to the hash again after the first load of each list. A later refresh does not scroll.
 - `pages/adapters.tsx` holds the data sources. They come from access management. The section only shows the state. The Secrets page changes a connection credential.
 - `pages/chat-services.tsx` holds the chat services. A registration and a rotation return a credential. A dialog shows it once, with a copy button and a warning. The mutation keeps no result in the query cache. When the dialog closes, the credential is not on the page.
 - A revoke of a registration opens a confirmation dialog that names the registration and its provider. A revoked registration has no action.

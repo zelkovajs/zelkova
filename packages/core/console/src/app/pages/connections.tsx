@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { ChangeEvent, DragEvent, FormEvent, ReactNode } from 'react';
 
 import type { AdminAccount, AdminAccountPage } from '../../../../src/contracts/views.js';
-import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION, ApiError } from '../api.js';
+import { ACCOUNTS_PERMISSION, ADAPTERS_PERMISSION } from '../api.js';
 import type { BrowserConnection, BrowserStatus, IssuedSessionFileKey, Me } from '../api.js';
 import { LIST_REFRESH_MS, accountsPath, api, browserConnectionsPath, browserConnectionsQuery, meQuery } from '../client.js';
 import { CopyField, ErrorMessage, Loading, PageTitle, SectionTitle } from '../components.js';
@@ -150,11 +150,12 @@ function ConnectionsSection({ id, title, intro, children }: { id: string; title:
 
 /**
  * Scrolls to the section of the hash again after the first load of each section. The router
- * scrolls before the lists above the section have their rows.
+ * scrolls before the lists above the section have their rows. A later refresh does not scroll:
+ * a failed query is `pending` again during each refresh, so this hook reads the update counts.
  */
 function useScrollToHash(): void {
   const hash = useLocation({ select: (location) => location.hash });
-  const loaded = useIsFetching({ predicate: (query) => query.state.status === 'pending' }) === 0;
+  const loaded = useIsFetching({ predicate: ({ state }) => state.dataUpdateCount + state.errorUpdateCount === 0 }) === 0;
   useEffect(() => {
     if (loaded && hash !== '') document.getElementById(hash)?.scrollIntoView();
   }, [hash, loaded]);
@@ -171,10 +172,10 @@ export function ConnectionsPage() {
   const administrator = permissions.includes(ADAPTERS_PERMISSION);
   const logins = useQuery(browserConnectionsQuery);
   useScrollToHash();
-  // An application with no browser module answers 404: it has no browser connection.
-  const loginsError = logins.error instanceof ApiError && logins.error.status === 404 ? null : logins.error;
   const items = logins.data ?? [];
-  const showLogins = administrator || items.length > 0 || loginsError !== null;
+  // A new try after a failed first load has no error yet. The section stays during that try.
+  const loginsFailed = logins.isError || (logins.data === undefined && logins.errorUpdateCount > 0);
+  const showLogins = administrator || items.length > 0 || loginsFailed;
   return (
     <>
       <PageTitle>{t('connections.title')}</PageTitle>
@@ -182,7 +183,7 @@ export function ConnectionsPage() {
         <section aria-labelledby="app-connects-to">
           <SectionTitle id="app-connects-to">{t('connections.appConnectsTo', { app: APP_TITLE })}</SectionTitle>
           <ConnectionsSection id="website-logins" title={t('connections.logins')} intro={t('connections.loginsIntro')}>
-            {logins.isPending ? <Loading /> : <WebsiteLogins items={items} permissions={permissions} error={loginsError} />}
+            {logins.isPending ? <Loading /> : <WebsiteLogins items={items} permissions={permissions} error={logins.error} />}
           </ConnectionsSection>
           {administrator && (
             <>
