@@ -59,9 +59,10 @@ These commands run the checks by hand:
    `fix`, `docs`, `refactor`, `test` and `chore`.
 3. Make the smallest change that solves the issue. Put other work in a different
    issue.
-4. Commit the change. The pre-commit hook runs the lint and the tests.
+4. Commit the change. The pre-commit hook runs the lint and the tests that
+   import a changed file.
 5. Push the branch. The pre-push hook checks the branch name. It then runs the build,
-   the typecheck and the documentation build.
+   the typecheck, the documentation build and all the tests.
 6. Open a pull request to `staging`. Use the title `<type>: <summary> (#<issue>)`.
 7. In the body, state what changed, why it changed and how you tested it. Add
    `Closes #<issue>`.

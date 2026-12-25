@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { sql } from 'kysely';
 
 import { METADATA_SETTINGS, StartupError, Zelkova, ZelkovaModule, migrateApplication, moduleContributions } from '../index.js';
@@ -24,7 +24,7 @@ import type { ModelToolSet, ToolDefinition } from '../tools/index.js';
 import { TestClock } from './clock.js';
 import { fakeFileContextOf, isFakeContext } from './fakes.js';
 import type { FakeContext } from './fakes.js';
-import { pgliteConnection } from './pglite.js';
+import { newPglite, pgliteConnection } from './pglite.js';
 
 // The types in this file are the public interface of the testing module.
 // `TestingModule.run` is an addition.
@@ -304,7 +304,7 @@ export async function createTestingModule(options: TestingOptions): Promise<Test
   const AppModule = class TestingAppModule {};
   ZelkovaModule({ ...moduleOptions, roles })(AppModule);
 
-  const pg = await PGlite.create();
+  const pg = await newPglite();
   let app: StartedApplication;
   try {
     const made = createOptions(pg);

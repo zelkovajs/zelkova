@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run a test command under the test lock. The pre-commit and pre-push hooks call it.
+# Usage: run-tests <command> [<argument>...]
+#
+# The tests are heavy. Two suites in parallel overload the machine, and tests then
+# time out. So one lock for all the worktrees of a clone lets only one suite run at
+# a time.
+set -e
+cmd="$1 \"\$@\""
+shift
+lock="$(git rev-parse --git-common-dir)/test.lock"
+if command -v flock >/dev/null 2>&1; then
+  flock -n "$lock" true ||
+    echo "run-tests: a different worktree runs the tests. This hook waits for the lock $lock." >&2
+  flock "$lock" sh -c "$cmd" sh "$@"
+else
+  echo "run-tests: WARNING: flock is not installed, so the tests run without the lock." >&2
+  sh -c "$cmd" sh "$@"
+fi

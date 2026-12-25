@@ -1,5 +1,6 @@
 #!/bin/sh
-# Run lint and the tests before each commit.
+# Run lint and the related tests before each commit. The pre-push hook runs all the
+# tests.
 #
 # This directory is tracked on purpose. `core.hooksPath` resolves against the top
 # level of the working tree, so the hooks are present in every worktree.
@@ -17,24 +18,17 @@ if [ -d .githooks/tests ]; then
 fi
 
 LINT_CMD="pnpm lint"
-TEST_CMD="pnpm test"
+# `vitest related` runs each test that imports a staged file, directly or not.
+TEST_CMD="pnpm exec vitest related --run --passWithNoTests"
 
 if [ -z "$LINT_CMD" ] || [ -z "$TEST_CMD" ]; then
   echo "pre-commit: WARNING: no lint or test command is set in .githooks/pre-commit." >&2
 fi
 [ -n "$LINT_CMD" ] && sh -c "$LINT_CMD"
-# The full test suite is heavy. Two suites in parallel overload the machine, and
-# tests then time out. So one lock for all the worktrees of a clone lets only one
-# suite run at a time.
+# Give each staged file to TEST_CMD. A deleted file has no path to give. If no file
+# remains, no test runs.
 if [ -n "$TEST_CMD" ]; then
-  lock="$(git rev-parse --git-common-dir)/test.lock"
-  if command -v flock >/dev/null 2>&1; then
-    flock -n "$lock" true ||
-      echo "pre-commit: a different worktree runs the tests. This hook waits for the lock $lock." >&2
-    flock "$lock" sh -c "$TEST_CMD"
-  else
-    echo "pre-commit: WARNING: flock is not installed, so the tests run without the lock." >&2
-    sh -c "$TEST_CMD"
-  fi
+  git diff --cached --name-only --no-renames --diff-filter=d -z |
+    xargs -0 -r sh .githooks/run-tests "$TEST_CMD"
 fi
 exit 0

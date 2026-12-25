@@ -169,13 +169,17 @@ If the project has a package manager, put that command in its install step. For
 example, use the `prepare` script in `package.json`.
 
 - `pre-commit` refuses a commit on a protected branch. It runs `lint-prose`, checks
-  the skill symlinks and runs `.githooks/tests`. Then it runs `LINT_CMD` and
-  `TEST_CMD`.
+  the skill symlinks and runs `.githooks/tests`. Then it runs `LINT_CMD` and its
+  `TEST_CMD`. That command runs only the tests that import a staged file.
 - `pre-push` refuses a bad branch name and an update of a protected branch. If the
-  push sends a commit that `origin` does not have, it then runs `CHECK_CMD`.
+  push sends a commit that `origin` does not have, it then runs `CHECK_CMD` and its
+  `TEST_CMD`. That command runs all the tests.
 - `check-hooks` runs first in each hook. It checks that git can run both hooks.
 
-`pre-commit` runs `TEST_CMD` under a lock, `.git/test.lock` in the primary checkout.
+The related tests follow the imports. They do not include a test that reads a staged
+file or starts it as a process. The full suite at the push finds such a failure.
+
+Each hook runs `TEST_CMD` under a lock, `.git/test.lock` in the primary checkout.
 All the worktrees of a clone use that one lock. So only one test suite runs at a time.
 If a different worktree holds the lock, the hook prints one line and waits. If
 the machine has no `flock`, the hook prints a warning and runs the tests without the
@@ -226,8 +230,8 @@ Write the plan in this form:
   applies, state the reason.
 - Use the lowest level that can find the defect. Add a higher level only when a
   lower level cannot find it.
-- Put each test in a suite that a hook runs. `TEST_CMD` runs `pnpm test`, and
-  `pnpm test` runs all the vitest tests. The hooks have no separate slow suite.
+- Put each test in a suite that a hook runs. The pre-push hook runs `pnpm test`,
+  and `pnpm test` runs all the vitest tests. The hooks have no separate slow suite.
 - If the plan changes during the work, edit the `## Tests` part of the issue. State
   the reason in the pull-request body.
 
@@ -328,9 +332,11 @@ list from the last reviewer report. If the change alters no behaviour, write
 
 Follow these steps for each issue.
 
-1. Commit the work on the task branch. The pre-commit hook runs lint and the tests.
+1. Commit the work on the task branch. The pre-commit hook runs lint and the
+   related tests.
 2. Review the change. The Code review section above states the steps.
-3. Push the task branch to `origin`. The pre-push hook runs the slower checks.
+3. Push the task branch to `origin`. The pre-push hook runs the slower checks
+   and all the tests.
 4. Open a pull request that targets `staging`.
 5. Wait for the required checks: `gh pr checks <number> --watch --required`. If
    the command reports no required checks, continue. No check is then required.
@@ -391,9 +397,9 @@ check again. If `mergeable` is `CONFLICTING`, update the branch with these steps
 3. Resolve each conflict. Keep the change from `staging` and the change from your
    branch.
 4. Commit the merge with `git commit --no-edit`. The pre-commit hook runs lint and the
-   tests.
+   related tests.
 5. Review the branch again. The Code review section states the steps.
-6. Push the branch. The pre-push hook runs the slower checks.
+6. Push the branch. The pre-push hook runs the slower checks and all the tests.
 7. Wait for the required checks on the new head. Step 5 of the Pull requests section
    states how. Then merge the pull request.
 
@@ -482,8 +488,9 @@ import into each request.
   create a worktree in `.claude/worktrees/`. The worktree policy forbids that
   directory. Use `EnterWorktree` only with an explicit `path` under `.worktrees/`. Do
   not set `isolation: "worktree"`.
-- The pre-commit hook runs lint and the full test suite, and it can take several
-  minutes. Allow for that time. Do not time the commit out.
+- The pre-push hook runs the full test suite, and it can take several minutes. A
+  commit that changes a core file can also take minutes. Allow for that time. Do not
+  time the commit or the push out.
 - A commit that returns in seconds possibly did not run the hook. Git skips a missing
   or non-executable hook silently, and exits 0.
 - Before you trust a fast commit, check that `.githooks/pre-commit` exists and is

@@ -17,9 +17,10 @@ then gives `main` and `staging` one common history.
    check that GitHub applies it. The text after the list states how.
 4. If the `in-progress` label does not exist, create it:
    `gh label create in-progress --color FBCA04`. `scripts/claim-issue` needs it.
-5. Set `LINT_CMD` and `TEST_CMD` in `.githooks/pre-commit`.
-6. Set `CHECK_CMD` in `.githooks/pre-push`. If the project has integration or e2e
-   suites, put them in `CHECK_CMD` too.
+5. Set `LINT_CMD` and `TEST_CMD` in `.githooks/pre-commit`. This `TEST_CMD` gets the
+   path of each staged file as an argument.
+6. Set `CHECK_CMD` and `TEST_CMD` in `.githooks/pre-push`. This `TEST_CMD` runs all
+   the tests. If the project has integration or e2e suites, put them in `CHECK_CMD`.
 7. Put `git config core.hooksPath .githooks` in the project's install step.
 8. Run `/cluedoc init` after the project has its first code. The command writes the
    first papers to `.cluedoc/`. It also adds a sync block to `AGENTS.md`.
