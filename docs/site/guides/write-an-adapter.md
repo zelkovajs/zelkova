@@ -53,6 +53,16 @@ Each adapter implements `AdapterLifecycle`: `open(credential)` and `close()`.
 - `pendingMigrations()` is optional. It returns the IDs of the migrations that the
   last check found missing in the database. `/readyz` answers `503` while the list is
   not empty.
+- `describe()` is optional. It returns `source`, the names and values that state which
+  system the adapter reaches. It can also return `statements`, the text that each
+  operation sends. Do not connect in `describe`, because Zelkova also calls it before
+  `open`. The console shows each value, so do not return a credential.
+- `grants({ signal })` is optional. It reads from the source what the account of the
+  adapter can access there. Each item has a `name`, a list of `rights` and an optional
+  `note`. Zelkova waits at most 5 seconds for it.
+
+The [page of the data source](../concepts/console.md#the-page-of-a-data-source) in the
+console shows the results of `describe` and `grants`.
 
 The application gives the secret name in the `credentials` field of the configuration.
 Zelkova reads the secret, and gives its value to `open`. The adapter never reads the

@@ -391,6 +391,28 @@ export interface ConnectionView {
   lastErrorAt: Timestamp | null;
 }
 
+/** What an adapter reaches and what Zelkova can run on it. The adapter gives these facts, with no credential. */
+export interface ConnectionDescription {
+  /** `null` when the adapter gives no description, for example because it refuses its configuration. */
+  type: 'database' | 'storage' | null;
+  /** The source as names and values, for example the host. `null` when the adapter does not state it. */
+  source: Array<{ name: string; value: string }> | null;
+  /** `null` for a storage adapter: Zelkova can list, read, write and delete its files. Also `null` when `type` is `null`. */
+  operations: Array<{ name: string; effect: 'read' | 'write'; /** For example the SQL statement. */ statement: string | null }> | null;
+}
+
+/** What the account of an adapter can access in the source, as the source states it. */
+export type ConnectionGrants =
+  | { status: 'read'; items: Array<{ name: string; rights: string[]; note: string | null }>; truncated: boolean }
+  /** The adapter cannot read the grants of its source. */
+  | { status: 'unsupported' }
+  | { status: 'failed'; errorCode: ErrorCode };
+
+/** The body of `GET /v1/admin/connections/<adapter>`. Access management owns it. */
+export interface ConnectionDetails extends ConnectionView, ConnectionDescription {
+  grants: ConnectionGrants;
+}
+
 /** One model and the state of its adapter, in `GET /v1/admin/connections`. The LLM provider owns it. */
 export interface ModelConnectionView {
   name: string;

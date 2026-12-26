@@ -658,6 +658,64 @@ const SCHEMAS: Json = {
       },
     },
   },
+  ConnectionDetails: {
+    type: 'object',
+    required: ['adapter', 'kind', 'secret', 'status', 'lastErrorCode', 'lastErrorAt', 'type', 'source', 'operations', 'grants'],
+    properties: {
+      adapter: { type: 'string' },
+      kind: { type: 'string' },
+      secret: { type: ['string', 'null'], description: 'The name of the connection secret. `null` when the adapter needs no credential.' },
+      status: { type: 'string', enum: ['available', 'unavailable'] },
+      lastErrorCode: { type: ['string', 'null'], enum: [...ERROR_CODES, null] },
+      lastErrorAt: nullableTimestamp,
+      type: { type: ['string', 'null'], enum: ['database', 'storage', null], description: '`null` when the adapter gives no description, for example because it refuses its configuration.' },
+      source: {
+        type: ['array', 'null'],
+        description: 'What the adapter reaches, for example the host and the database. `null` when the adapter does not state it.',
+        items: { type: 'object', required: ['name', 'value'], properties: { name: { type: 'string' }, value: { type: 'string' } } },
+      },
+      operations: {
+        type: ['array', 'null'],
+        description: 'What Zelkova can run. `null` for a storage adapter: Zelkova can list, read, write and delete its files.',
+        items: {
+          type: 'object',
+          required: ['name', 'effect', 'statement'],
+          properties: {
+            name: { type: 'string' },
+            effect: { type: 'string', enum: ['read', 'write'] },
+            statement: { type: ['string', 'null'], description: 'What the operation sends, for example its SQL statement.' },
+          },
+        },
+      },
+      grants: {
+        description: 'What the account of the adapter can access in the source. `unsupported` when the adapter cannot read it.',
+        oneOf: [
+          {
+            type: 'object',
+            required: ['status', 'items', 'truncated'],
+            properties: {
+              status: { type: 'string', enum: ['read'] },
+              items: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['name', 'rights', 'note'],
+                  properties: { name: { type: 'string' }, rights: { type: 'array', items: { type: 'string' } }, note: { type: ['string', 'null'] } },
+                },
+              },
+              truncated: { type: 'boolean', description: 'True when the source has more items than the reply.' },
+            },
+          },
+          { type: 'object', required: ['status'], properties: { status: { type: 'string', enum: ['unsupported'] } } },
+          {
+            type: 'object',
+            required: ['status', 'errorCode'],
+            properties: { status: { type: 'string', enum: ['failed'] }, errorCode: { type: 'string', enum: [...ERROR_CODES] } },
+          },
+        ],
+      },
+    },
+  },
   Schedule: {
     type: 'object',
     required: ['id', 'name', 'workflow', 'input', 'when', 'runAs', 'missed', 'overlap', 'enabled', 'nextDueAt', 'pausedReason', 'lastRunId', 'managedBy'],

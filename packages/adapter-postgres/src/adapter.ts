@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ZelkovaError, parseDuration } from '@zelkovajs/adapter-kit/contracts';
 import type { Duration } from '@zelkovajs/adapter-kit/contracts';
 import { DatabaseAdapter, isZodSchema } from '@zelkovajs/adapter-kit/contracts';
-import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, AdapterDescription, AdapterGrant, AdapterOperation, ConfiguredAdapter, DataAdapter } from '@zelkovajs/adapter-kit/contracts';
 
 import { pgDriver } from './driver.js';
 import type { PostgresClient, PostgresDriver, PostgresPool, PostgresSettings } from './driver.js';
@@ -79,6 +79,33 @@ const MIGRATION_ID = /^\d{12}_[a-z][a-z0-9-]*_[a-z0-9_-]+$/;
 
 /** The SQLSTATE of a table that does not exist. */
 const UNDEFINED_TABLE = '42P01';
+
+/**
+ * Each table and view on which the user of the connection has a right, outside the system
+ * schemas. A right on some columns only counts too, and its text says so.
+ */
+const GRANTS_SQL = `
+select n.nspname || '.' || c.relname as name,
+  array_remove(array[
+    case when has_table_privilege(c.oid, 'select') then 'select'
+         when has_any_column_privilege(c.oid, 'select') then 'select (some columns)' end,
+    case when has_table_privilege(c.oid, 'insert') then 'insert'
+         when has_any_column_privilege(c.oid, 'insert') then 'insert (some columns)' end,
+    case when has_table_privilege(c.oid, 'update') then 'update'
+         when has_any_column_privilege(c.oid, 'update') then 'update (some columns)' end,
+    case when has_table_privilege(c.oid, 'delete') then 'delete' end,
+    case when has_table_privilege(c.oid, 'truncate') then 'truncate' end
+  ], null) as rights,
+  row_security_active(c.oid) as row_security
+from pg_catalog.pg_class c
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+where c.relkind in ('r', 'p', 'v', 'm', 'f')
+  and n.nspname <> 'information_schema'
+  and n.nspname not like 'pg\\_%'
+  and has_schema_privilege(n.oid, 'usage')
+  and (has_table_privilege(c.oid, 'select, insert, update, delete, truncate')
+    or has_any_column_privilege(c.oid, 'select, insert, update'))
+order by n.nspname, c.relname`;
 
 /** The extra time after the statement timeout before the adapter stops a call itself. */
 const CLIENT_GRACE_MS = 1_000;
@@ -239,6 +266,33 @@ export class PostgresAdapter implements DataAdapter {
 
   pendingMigrations(): readonly string[] {
     return this.#pending;
+  }
+
+  describe(): AdapterDescription {
+    const { host, port, database, user, ssl, operations } = this.#config;
+    return {
+      source: [
+        { name: 'Host', value: host },
+        { name: 'Port', value: String(port ?? 5432) },
+        { name: 'Database', value: database },
+        { name: 'User', value: user },
+        { name: 'TLS', value: ssl === undefined || ssl === false ? 'Off' : 'On' },
+      ],
+      statements: Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name, operation.sql.trim()])),
+    };
+  }
+
+  /** Reads the rights of the user on each table and view. The list holds no table of a system schema. */
+  async grants(ctx: Pick<AdapterCallContext, 'signal'>): Promise<readonly AdapterGrant[]> {
+    if (this.#pool === null) throw new ZelkovaError('internal', 'The PostgreSQL adapter is not open.');
+    if (ctx.signal.aborted) throw cancelledError('grants');
+    const compiled: CompiledOperation = { spec: { input: z.object({}), effect: 'read' }, sql: { text: GRANTS_SQL, names: [] } };
+    const { rows } = await this.#run(this.#pool, 'grants', compiled, [], ctx.signal);
+    return rows.map((row) => ({
+      name: row['name'] as string,
+      rights: row['rights'] as string[],
+      ...(row['row_security'] === true ? { note: 'Row-level security limits the rows.' } : {}),
+    }));
   }
 
   async close(): Promise<void> {

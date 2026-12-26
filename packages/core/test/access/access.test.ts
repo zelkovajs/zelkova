@@ -4,7 +4,7 @@ import { ZelkovaError } from '../../src/contracts/index.js';
 import type { Permission } from '../../src/contracts/index.js';
 
 import { accessContribution, defineRoles } from '../../src/access/index.js';
-import type { OperationRef } from '../../src/access/index.js';
+import type { ConnectionBinding, OperationRef } from '../../src/access/index.js';
 import { manualClock } from '../logger/support/clock.js';
 import {
   ALICE,
@@ -671,5 +671,96 @@ describe('access management', () => {
     const error = await f.access.scope(() => rejection(f.access.operation(sessionCaller(BOB), crmFind, async () => 1)));
     expect(error).toBeInstanceOf(ZelkovaError);
     expect(error.code).toBe('internal');
+  });
+});
+
+describe('connectionDetails (#949)', () => {
+  const DESCRIPTION = { type: 'database', source: [{ name: 'Host', value: 'db' }], operations: [] } satisfies ReturnType<NonNullable<ConnectionBinding['describe']>>;
+
+  /** Access management with one adapter, whose instance has the given `grants`. */
+  const start = (grants: unknown, changes: Partial<ConnectionBinding> = {}, clock = manualClock()) => {
+    const binding: ConnectionBinding = {
+      adapter: 'crm-db',
+      kind: 'fake',
+      secret: null,
+      open: async () => ({ grants }),
+      close: async () => {},
+      describe: () => DESCRIPTION,
+      ...changes,
+    };
+    return startAccess({ roles, declared: declaredPermissions, bindings: [binding], clock });
+  };
+
+  it('gives the state, the description and the grants of an open adapter', async () => {
+    const f = await start(async () => [{ name: 'public.a', rights: ['select'] }, { name: 'public.b', rights: ['select'], note: 'Some rows.' }]);
+    expect(await f.access.connectionDetails('crm-db')).toEqual({
+      ...f.access.connections()[0],
+      ...DESCRIPTION,
+      grants: {
+        status: 'read',
+        items: [{ name: 'public.a', rights: ['select'], note: null }, { name: 'public.b', rights: ['select'], note: 'Some rows.' }],
+        truncated: false,
+      },
+    });
+    await f.access.close();
+  });
+
+  it('cuts a long list of grants', async () => {
+    const f = await start(async () => Array.from({ length: 1_001 }, (_, i) => ({ name: `t${i}`, rights: ['select'] })));
+    const { grants } = await f.access.connectionDetails('crm-db');
+    expect(grants).toMatchObject({ status: 'read', truncated: true });
+    expect(grants.status === 'read' && grants.items.length).toBe(1_000);
+    await f.access.close();
+  });
+
+  it('reports an adapter that cannot read grants, and a read that fails', async () => {
+    const without = await start(undefined);
+    expect((await without.access.connectionDetails('crm-db')).grants).toEqual({ status: 'unsupported' });
+    await without.access.close();
+    const failing = await start(async () => {
+      throw new ZelkovaError('source_unavailable', 'The host secret-host refused.');
+    });
+    expect(await failing.access.connectionDetails('crm-db')).toMatchObject({ ...DESCRIPTION, grants: { status: 'failed', errorCode: 'source_unavailable' } });
+    await failing.access.close();
+  });
+
+  it('stops a slow read of the grants after 5 seconds, also when the adapter ignores the signal', async () => {
+    const clock = manualClock();
+    let signal: AbortSignal | undefined;
+    const f = await start((ctx: { signal: AbortSignal }) => {
+      signal = ctx.signal;
+      return new Promise(() => {});
+    }, {}, clock);
+    const pending = f.access.connectionDetails('crm-db');
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    clock.advance(5_000);
+    expect(await pending).toMatchObject({ ...DESCRIPTION, grants: { status: 'failed', errorCode: 'timeout' } });
+    expect(signal?.aborted).toBe(true);
+    await f.access.close();
+  });
+
+  it('describes an unavailable adapter, and survives a description that fails', async () => {
+    const open = async () => {
+      throw new ZelkovaError('source_unavailable', 'No.');
+    };
+    const down = await start(undefined, { open });
+    expect(await down.access.connectionDetails('crm-db')).toMatchObject({
+      ...DESCRIPTION,
+      status: 'unavailable',
+      grants: { status: 'failed', errorCode: 'source_unavailable' },
+    });
+    const broken = await start(undefined, {
+      open,
+      describe: () => {
+        throw new Error('bad configuration');
+      },
+    });
+    expect(await broken.access.connectionDetails('crm-db')).toMatchObject({ type: null, source: null, operations: null });
+  });
+
+  it('refuses a name that no adapter has', async () => {
+    const f = await start(undefined);
+    expect((await rejection(f.access.connectionDetails('other'))).code).toBe('not_found');
+    await f.access.close();
   });
 });

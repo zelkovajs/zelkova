@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AdapterLifecycle } from '@zelkovajs/adapter-kit/contracts';
 
 import { ZelkovaError, isAdministrator, positiveDuration, standardOutput, systemClock, toZelkovaError, writeLine } from '../contracts/index.js';
-import type { AccountId, Caller, Clock, Duration, ErrorCode, OutputLine, Permission, Timestamp } from '../contracts/index.js';
+import type { AccountId, Caller, Clock, ConnectionDescription, ConnectionGrants, Duration, ErrorCode, OutputLine, Permission, Timer, Timestamp } from '../contracts/index.js';
 import type { RoleReader, SystemRole } from '../identity/index.js';
 import type { Logger } from '../logger/index.js';
 import { openCredentialSwap } from '../store/index.js';
@@ -31,6 +31,12 @@ const MISSING_META_MAX = 256;
  * gives no answer holds an open until the connection timeout of the adapter (#690).
  */
 const ADAPTER_OPEN_WAIT_MS = 5_000;
+
+/** The longest time that the page of a data source waits for the grants. */
+const GRANTS_WAIT_MS = 5_000;
+
+/** The most grants in one response. A database can have thousands of tables. */
+const GRANTS_MAX = 1_000;
 
 /** The settings of access management. */
 export interface AccessSettingsInput {
@@ -340,6 +346,55 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
 
   const contribution = accessContribution(bindings);
 
+  const connectionInfo = (state: AdapterState): ConnectionInfo => ({
+    adapter: state.binding.adapter,
+    kind: state.binding.kind,
+    secret: state.binding.secret,
+    status: state.swap?.available === true ? 'available' : 'unavailable',
+    lastErrorCode: state.lastErrorCode,
+    lastErrorAt: state.lastErrorAt,
+  });
+
+  const describeConnection = (state: AdapterState): ConnectionDescription => {
+    try {
+      const described = state.binding.describe?.(state.swap?.current()?.value);
+      if (described !== undefined) return described;
+    } catch {
+      // The constructor refused the configuration. The status and the last error show that problem.
+    }
+    return { type: null, source: null, operations: null };
+  };
+
+  /** Reads the grants on a lease, so a credential change does not close the instance during the read. */
+  const readGrants = async (state: AdapterState): Promise<ConnectionGrants> => {
+    const lease = state.swap?.acquire();
+    if (lease === undefined) return { status: 'failed', errorCode: 'source_unavailable' };
+    const controller = new AbortController();
+    let timer: Timer | undefined;
+    try {
+      const adapter = lease.instance.value as Partial<AdapterLifecycle> | undefined;
+      if (typeof adapter?.grants !== 'function') return { status: 'unsupported' };
+      // The race ends the wait also for an adapter that does not obey the signal.
+      const late = new Promise<never>((_resolve, reject) => {
+        timer = clock.setTimeout(() => {
+          reject(new ZelkovaError('timeout', 'The source did not give the grants in time.'));
+          controller.abort();
+        }, GRANTS_WAIT_MS);
+      });
+      const items = await Promise.race([late, adapter.grants({ signal: controller.signal })]);
+      return {
+        status: 'read',
+        items: items.slice(0, GRANTS_MAX).map(({ name, rights, note }) => ({ name, rights: [...rights], note: note ?? null })),
+        truncated: items.length > GRANTS_MAX,
+      };
+    } catch (error) {
+      return { status: 'failed', errorCode: toZelkovaError(error).code };
+    } finally {
+      timer?.cancel();
+      lease.release();
+    }
+  };
+
   return {
     scope(fn) {
       return storage.run(new Map(), fn);
@@ -436,14 +491,14 @@ export async function createAccess(options: AccessOptions): Promise<RunningAcces
     },
 
     connections(): ConnectionInfo[] {
-      return [...adapters.values()].map((state) => ({
-        adapter: state.binding.adapter,
-        kind: state.binding.kind,
-        secret: state.binding.secret,
-        status: state.swap?.available === true ? 'available' : 'unavailable',
-        lastErrorCode: state.lastErrorCode,
-        lastErrorAt: state.lastErrorAt,
-      }));
+      return [...adapters.values()].map(connectionInfo);
+    },
+
+    async connectionDetails(name) {
+      const state = adapters.get(name);
+      if (state === undefined) throw new ZelkovaError('not_found', `The application has no adapter "${name}".`);
+      const grants = await readGrants(state);
+      return { ...connectionInfo(state), ...describeConnection(state), grants };
     },
 
     store: contribution,

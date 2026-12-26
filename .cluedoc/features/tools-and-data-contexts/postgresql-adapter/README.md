@@ -56,6 +56,10 @@ The configuration names the server, the database, the user, the TLS settings, th
 
 The configuration can also hold `migrations`: an ID and a list of SQL statements for each one (#800). `zelkova migrate` applies them with a separate migration URL, as the [system store](../../system-store/README.md) paper states. The open reads `schema_migrations` with the role of the adapter. If the database lacks a migration, the open fails with `conflict` and the reason `pending_migrations`, so the adapter is unavailable. If the server is not reachable at the open, the first call does the check. Each call then does the check again until it finds each migration. Until then, `pendingMigrations()` gives the missing IDs, and `/readyz` reports them (#837).
 
+### The rights of the user
+
+`grants` reads the rights of the connection user on each table and view, in one read-only transaction (#949). It asks PostgreSQL with functions such as `has_table_privilege`, so inherited roles count. It leaves out the system schemas and each schema that the user cannot use. The console shows this list apart from the operations. The operations limit what Zelkova runs, and the rights limit what the user can do.
+
 ### Startup: the statement compiler
 
 The adapter compiles each statement when the [instance](../../../terms/instance/README.md) starts. A parameter has the form of a colon and a name. The compiler gives each name a number, and it gives two uses of one name the same number.

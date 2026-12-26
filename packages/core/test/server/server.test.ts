@@ -8,13 +8,14 @@ import { z } from 'zod';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
+import { ZelkovaError, createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type {
   AdapterRegistrationId,
   AdminAccount,
   AdminAccountPage,
   Caller,
   Clock,
+  ConnectionDetails,
   ConnectionList,
   ConnectionView,
   GrantId,
@@ -2753,6 +2754,61 @@ describe('GET /v1/admin/connections', () => {
     const response = await send(h, '/v1/admin/connections', { server });
     expect(response.statusCode).toBe(403);
     expect(response.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+  });
+});
+
+describe('GET /v1/admin/connections/:adapter', () => {
+  const DETAILS: ConnectionDetails = {
+    adapter: 'crm-db',
+    kind: 'postgres',
+    secret: 'connection.crm-db',
+    status: 'available',
+    lastErrorCode: null,
+    lastErrorAt: null,
+    type: 'database',
+    source: [{ name: 'Host', value: 'db.internal' }],
+    operations: [{ name: 'find', effect: 'read', statement: 'select 1' }],
+    grants: { status: 'read', items: [{ name: 'public.accounts', rights: ['select'], note: null }], truncated: false },
+  };
+  const url = '/v1/admin/connections/crm-db';
+
+  /** A server whose access management knows one adapter. `asked` holds each name that a route asked for. */
+  const withDetails = (h: ServerHarness, asked: string[] = [], changes: Partial<ServerOptions> = {}): RunningServer =>
+    h.serverWith({
+      access: {
+        ...h.access,
+        connectionDetails: async (name) => {
+          asked.push(name);
+          if (name !== 'crm-db') throw new ZelkovaError('not_found', 'No adapter.');
+          return DETAILS;
+        },
+      },
+      ...changes,
+    });
+
+  it('returns access.connectionDetails() to an owner, 404 for an unknown adapter and 400 for a bad name', async () => {
+    const h = await open();
+    const server = withDetails(h);
+    const response = await send(h, url, { server, cookie: h.alice.cookie });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(DETAILS);
+    expect((await send(h, '/v1/admin/connections/other', { server, cookie: h.alice.cookie })).statusCode).toBe(404);
+    expect((await send(h, '/v1/admin/connections/Not%20a%20name', { server, cookie: h.alice.cookie })).statusCode).toBe(400);
+  });
+
+  it('refuses a member and an OAuth token of an owner, and reads nothing from the source', async () => {
+    const h = await open();
+    const asked: string[] = [];
+    const member = await send(h, url, { server: withDetails(h, asked), cookie: h.bob.cookie });
+    expect(member.statusCode).toBe(403);
+    expect(member.json()).toMatchObject({ error: { code: 'permission_denied', details: { missing: ['zelkova:adapters'] } } });
+
+    const grant: Caller = { accountId: h.alice.id, accountKind: 'person', via: { kind: 'grant', grantId: ids('grant'), clientName: 'Claude' } };
+    const server = withDetails(h, asked, { identity: { ...h.identity, authenticate: { ...h.identity.authenticate, session: async () => grant } } });
+    const token = await send(h, url, { server });
+    expect(token.statusCode).toBe(403);
+    expect(token.json()).toMatchObject({ error: { code: 'permission_denied', details: { reason: 'session_required' } } });
+    expect(asked).toEqual([]);
   });
 });
 

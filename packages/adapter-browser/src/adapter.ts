@@ -1,6 +1,6 @@
 import { DatabaseAdapter, ZelkovaError, filterStorageState, markBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
 import type {
-  AdapterCallContext,
+  AdapterCallContext, AdapterDescription,
   AdapterOperation,
   BrowserAdapterSettings,
   BrowserConnectionAdapter,
@@ -105,6 +105,17 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
 
       operations(): Readonly<Record<string, AdapterOperation>> {
         return operations;
+      }
+
+      describe(): AdapterDescription {
+        const { connection, origins, loginUrl } = this.browser;
+        return {
+          source: [
+            { name: 'Browser connection', value: connection },
+            { name: 'Allowed origins', value: origins.join(', ') },
+            { name: 'Login URL', value: loginUrl },
+          ],
+        };
       }
 
       bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver {

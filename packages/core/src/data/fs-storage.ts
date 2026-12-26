@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { ZelkovaError } from '../contracts/index.js';
 
 import { StorageAdapter } from './adapters.js';
-import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from './adapters.js';
+import type { AdapterCallContext, AdapterDescription, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from './adapters.js';
 import { pathProblem } from '@zelkovajs/adapter-kit/contracts';
 
 // The file system adapter has no third-party dependency, so it is part of
@@ -87,6 +87,10 @@ export class FileSystemAdapter implements FileAdapter {
    */
   async open(credential: string | null): Promise<void> {
     void credential;
+  }
+
+  describe(): AdapterDescription {
+    return { source: [{ name: 'Mount', value: this.#mount }] };
   }
 
   async close(): Promise<void> {}

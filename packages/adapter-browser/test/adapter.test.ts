@@ -230,6 +230,13 @@ describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => 
     expect(isBrowserAdapter(PortalAdapter)).toBe(true);
     expect(made.browser).toEqual({ connection: 'portal', origins: [site.origin], loginUrl: `${site.origin}/login`, maxContexts: 2 });
     expect(Object.keys(made.operations()).sort()).toEqual(['orders', 'report']);
+    expect(made.describe?.()).toEqual({
+      source: [
+        { name: 'Browser connection', value: 'portal' },
+        { name: 'Allowed origins', value: site.origin },
+        { name: 'Login URL', value: `${site.origin}/login` },
+      ],
+    });
     expect(PortalAdapter.configure(config()).adapter).toBe(PortalAdapter);
   });
 

@@ -10,6 +10,7 @@ import {
   DataSource,
   Operation,
   createData,
+  FileSystemAdapter,
   defineAdapters,
   defineContexts,
   fileContext,
@@ -112,6 +113,27 @@ describe('defineAdapters', () => {
       ['cache', 'memory', null],
     ]);
     expect(registry.get('crm-db')).toEqual({ name: 'crm-db', kind: 'database', system: 'memory', secret: 'connection.crm-db' });
+  });
+
+  it('describes an adapter from its open instance, or from a new instance for an unavailable adapter', () => {
+    const binding = defineAdapters({ 'crm-db': memory('crm-db') }).bindings()[0]!;
+    const operations = [{ name: 'find', effect: 'read', statement: null }];
+    const plain = binding.describe?.(undefined);
+    // An adapter without the optional method `describe` gives no source.
+    expect(plain).toMatchObject({ type: 'database', source: null });
+    expect(plain?.operations).toEqual(expect.arrayContaining(operations));
+
+    const open = Object.assign(new MemoryDatabase({ name: 'crm-db' }), {
+      describe: () => ({ source: [{ name: 'Host', value: 'db.internal' }], statements: { find: 'select 1' } }),
+    });
+    const described = binding.describe?.(open);
+    expect(described).toMatchObject({ type: 'database', source: [{ name: 'Host', value: 'db.internal' }] });
+    expect(described?.operations).toEqual(expect.arrayContaining([{ name: 'find', effect: 'read', statement: 'select 1' }]));
+  });
+
+  it('describes a storage adapter with no operations', () => {
+    const binding = defineAdapters({ nas: FileSystemAdapter.configure({ mount: '/mnt/nas' }) }).bindings()[0]!;
+    expect(binding.describe?.(undefined)).toEqual({ type: 'storage', source: [{ name: 'Mount', value: '/mnt/nas' }], operations: null });
   });
 
   it('gives each decorated class a static configure method', () => {

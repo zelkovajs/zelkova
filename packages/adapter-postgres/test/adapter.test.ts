@@ -381,3 +381,75 @@ describe('migrations (#800)', () => {
     expect(make([migrations[0], migrations[0]])).toThrow(/same ID/);
   });
 });
+
+describe('the description and the grants for the page of the data source (#949)', () => {
+  let own: PGlite;
+
+  beforeAll(async () => {
+    own = await newPglite();
+    await own.exec(`
+      create table accounts (id int primary key, name text, salary int);
+      create table invoices (id int primary key);
+      create table notes (id int primary key);
+      create table hidden (id int primary key);
+      create view totals as select count(*) as n from invoices;
+      create schema private;
+      create table private.keys (id int primary key);
+      alter table notes enable row level security;
+      create role limited;
+      grant select (id, name), insert on accounts to limited;
+      grant select, insert, update, delete, truncate on invoices to limited;
+      grant select on notes, totals to limited;
+      grant select on private.keys to limited;
+    `);
+  });
+
+  afterAll(async () => {
+    await own.close();
+  });
+
+  it('describes the source and the SQL of each operation before the open, with no credential', () => {
+    const one = { sql: '\n  select 1 where :a = 1\n', input: z.object({ a: z.number() }), effect: 'read' } as const;
+    const adapter = new PostgresAdapter({ ...baseConfig, ssl: { rejectUnauthorized: true, key: 'private-key' }, operations: { one } });
+    expect(adapter.describe()).toEqual({
+      source: [
+        { name: 'Host', value: 'db.internal' },
+        { name: 'Port', value: '5432' },
+        { name: 'Database', value: 'crm' },
+        { name: 'User', value: 'zelkova' },
+        { name: 'TLS', value: 'On' },
+      ],
+      statements: { one: 'select 1 where :a = 1' },
+    });
+    expect(new PostgresAdapter({ ...baseConfig, port: 6543, ssl: false }).describe().source).toEqual(
+      expect.arrayContaining([{ name: 'Port', value: '6543' }, { name: 'TLS', value: 'Off' }]),
+    );
+  });
+
+  it('reads only the tables and the views that the user can access', async () => {
+    const { driver, log } = pgliteDriver(own);
+    const adapter = new PostgresAdapter({ ...baseConfig, operations: {} }, { driver });
+    await adapter.open(null);
+    await own.exec('set role limited');
+    try {
+      expect(await adapter.grants({ signal: signal() })).toEqual([
+        { name: 'public.accounts', rights: ['select (some columns)', 'insert'] },
+        { name: 'public.invoices', rights: ['select', 'insert', 'update', 'delete', 'truncate'] },
+        { name: 'public.notes', rights: ['select'], note: 'Row-level security limits the rows.' },
+        { name: 'public.totals', rights: ['select'] },
+      ]);
+    } finally {
+      await own.exec('reset role');
+    }
+    expect(log.queries).toContain('BEGIN READ ONLY');
+    await adapter.close();
+  });
+
+  it('refuses the read of the grants before the open and after an abort', async () => {
+    const adapter = new PostgresAdapter({ ...baseConfig, operations: {} }, { driver: pgliteDriver(own).driver });
+    expect(await codeOf(adapter.grants({ signal: signal() }))).toBe('internal');
+    await adapter.open(null);
+    expect(await codeOf(adapter.grants({ signal: AbortSignal.abort() }))).toBe('cancelled');
+    await adapter.close();
+  });
+});
