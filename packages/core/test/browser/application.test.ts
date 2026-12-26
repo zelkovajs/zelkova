@@ -39,10 +39,10 @@ afterEach(async () => {
   await db.close();
 });
 
-/** The problems of step 2 for one connection with this loginUrl. */
-function loginUrlProblems(loginUrl: string): readonly string[] {
+/** The problems of step 2 for one connection with this loginUrl and these origins. */
+function connectionProblems(loginUrl: string, origins = ['https://p.test']): readonly string[] {
   try {
-    defineBrowserConnections({ portal: configureAdapter(FakeBrowser, { connection: 'portal', origins: ['https://p.test'], loginUrl }) });
+    defineBrowserConnections({ portal: configureAdapter(FakeBrowser, { connection: 'portal', origins, loginUrl }) });
     return [];
   } catch (error) {
     return problemsOf(error);
@@ -189,20 +189,27 @@ describe('the browser module in an instance', () => {
     expect(failure).toBeInstanceOf(StartupError);
     const problems = (failure as StartupError).problems.join('\n');
     expect(problems).toContain('The browser adapter "a" has a connection name that does not match ^[a-z][a-z0-9-]{0,62}$');
-    expect(problems).toContain('"https://b.test/path", which is not an http or https origin');
+    expect(problems).toContain('The item origins[0] of the browser connection "two" is not an http or https origin');
     expect(problems).toContain('name the same browser connection "two"');
     expect(problems).toContain('The loginUrl of the browser connection "elsewhere" is not on an allowed origin');
   });
 
   it.each(['someone', ':hunter2', 'someone:hunter2'])('refuses the loginUrl part "%s@", and the problem does not show it (#950)', (userinfo) => {
     // The exact text shows that the problem holds no part of the URL.
-    expect(loginUrlProblems(`https://${userinfo}@p.test/login`)).toEqual([
+    expect(connectionProblems(`https://${userinfo}@p.test/login`)).toEqual([
       'The loginUrl of the browser connection "portal" holds a user or a password. Remove them from the URL.',
     ]);
   });
 
   it('accepts a loginUrl with a query', () => {
-    expect(loginUrlProblems('https://p.test/login?next=a@b:c')).toEqual([]);
+    expect(connectionProblems('https://p.test/login?next=a@b:c')).toEqual([]);
+  });
+
+  // The URL parser accepts the first item and refuses the second one.
+  it.each(['https://someone:hunter2@q.test', 'https://someone:hunter2@q test'])('refuses the origin "%s", and the problem gives only its position (#952)', (origin) => {
+    expect(connectionProblems('https://p.test/login', ['https://p.test', origin])).toEqual([
+      'The item origins[1] of the browser connection "portal" is not an http or https origin. Give only the scheme, the host and the port.',
+    ]);
   });
 
   it('refuses a browser.leaseTtl under 15s at step 2', async () => {
