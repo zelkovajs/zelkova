@@ -78,6 +78,9 @@ export interface BrowserDeclaration {
   maxContexts: number;
 }
 
+/** A PostgreSQL pattern for a URL with a user or a password. The group holds the text before them. As in the URL parser, a backslash equals a slash. */
+const LOGIN_USERINFO = String.raw`^([^:]*:[/\\\s]*)[^/\\?#]*@`;
+
 /** The permission that a browser operation of the connection needs. */
 export function connectionPermission(name: string): Permission {
   return `connections:${name}`;
@@ -993,6 +996,12 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         let stale = tx.updateTable('browser_connections').set({ in_use: false, updated_at: now }).where('in_use', '=', true);
         if (names.length > 0) stale = stale.where('name', 'not in', names);
         await stale.execute();
+        // An older release accepted a user and a password in a loginUrl. The row of an unused connection can still hold them (#953).
+        await tx
+          .updateTable('browser_connections')
+          .set({ login_url: sql<string>`regexp_replace(login_url, ${LOGIN_USERINFO}, '\\1')`, updated_at: now })
+          .where('login_url', '~', LOGIN_USERINFO)
+          .execute();
       });
       await leases.start();
     },
