@@ -277,6 +277,27 @@ describe('the browser module in an instance', () => {
     expect(list[0]?.session).not.toBeNull();
   });
 
+  it('a start removes a user and a password from the stored loginUrl of an unused connection (#953)', async () => {
+    const stored = [
+      ['both', 'https://someone:hunter2@p.test/login?next=a@b:c', 'https://p.test/login?next=a@b:c'],
+      ['user', 'https://someone@p.test', 'https://p.test'],
+      ['password', 'https://:hunter2@p.test:8443/#a@b', 'https://p.test:8443/#a@b'],
+      ['at-sign', 'https://someone:hun@ter2@p.test/', 'https://p.test/'],
+      ['backslash', 'https:\\\\someone:hunter2@p.test/', 'https:\\\\p.test/'],
+      ['no-slash', 'https:someone:hunter2@p.test/', 'https:p.test/'],
+      ['clean', 'https://p.test/@me?next=a@b:c', 'https://p.test/@me?next=a@b:c'],
+    ];
+    for (const [name, loginUrl] of stored) {
+      await db.pg.query(
+        `insert into browser_connections (name, adapter, origins, login_url, status, in_use) values ($1, 'old', '{https://p.test}', $2, 'needs-login', false)`,
+        [name, loginUrl],
+      );
+    }
+    await started(OneConnection);
+    const { rows } = await db.pg.query<{ name: string; login_url: string }>('select name, login_url from browser_connections where not in_use');
+    expect(Object.fromEntries(rows.map((row) => [row.name, row.login_url]))).toEqual(Object.fromEntries(stored.map(([name, , clean]) => [name, clean])));
+  });
+
   it('a run waits for the owner, and the login of the owner ends the wait', async () => {
     const engine: TestEngine = { memory: null, maxRunning: null };
     const app = await started(TwoConnections, engine);
