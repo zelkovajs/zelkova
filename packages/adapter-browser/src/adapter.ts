@@ -108,12 +108,14 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
       }
 
       describe(): AdapterDescription {
-        const { connection, origins, loginUrl } = this.browser;
+        const { connection, origins } = this.browser;
+        // The startup check accepts a user, a password and a query in the login URL. The description leaves them out.
+        const loginUrl = new URL(this.browser.loginUrl);
         return {
           source: [
             { name: 'Browser connection', value: connection },
             { name: 'Allowed origins', value: origins.join(', ') },
-            { name: 'Login URL', value: loginUrl },
+            { name: 'Login URL', value: `${loginUrl.origin}${loginUrl.pathname}` },
           ],
         };
       }

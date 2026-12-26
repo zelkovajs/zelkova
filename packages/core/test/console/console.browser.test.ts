@@ -1547,13 +1547,31 @@ describe('console in the browser', () => {
     await page.getByRole('heading', { name: 'files', level: 1 }).waitFor();
     expect(await page.getByRole('region', { name: 'Source' }).textContent()).toContain('Reports');
     await page.getByText('can list, read, write and delete each file').waitFor();
-    await page.getByText('did not load: source_unavailable').waitFor();
+    await page.getByText('The data source is unavailable, so the page cannot show the rights').waitFor();
 
     // An adapter with no description.
     await page.goto('/data-sources/portal-site');
     await page.getByText('The adapter does not state its source.').waitFor();
     await page.getByText('This adapter cannot read the rights of its account.').waitFor();
+    await page.getByText('cannot read the operations of this adapter').waitFor();
     await page.getByRole('link', { name: 'Open the connection portal' }).waitFor();
+
+    // The other states of the operations and of the rights.
+    const states: [object, string][] = [
+      [{ operations: [] }, 'The adapter lists no operation.'],
+      [{ grants: { status: 'read', items: [], truncated: false } }, 'The account has no right on a table'],
+      [{ grants: { status: 'read', items: [{ name: 'public.a', rights: ['select'], note: null }], truncated: true } }, 'The list shows only the first 1 items.'],
+      [{ grants: { status: 'failed', errorCode: 'timeout' } }, 'The rights of the account did not load: timeout.'],
+    ];
+    for (const [change, text] of states) {
+      await page.route('**/v1/admin/connections/crm-db', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...((await response.json()) as object), ...change } });
+      });
+      await page.goto('/data-sources/crm-db');
+      await page.getByText(text).waitFor();
+      await page.unroute('**/v1/admin/connections/crm-db');
+    }
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 

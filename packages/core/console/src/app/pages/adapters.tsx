@@ -192,7 +192,6 @@ export function DataSourcePage({ name }: { name: string }) {
   const details = useQuery({
     queryKey: [...CONNECTIONS_KEY, name],
     queryFn: ({ signal }) => api.request<ConnectionDetails>(`/v1/admin/connections/${encodeURIComponent(name)}`, { signal }),
-    refetchOnWindowFocus: false,
   });
   const browserConnection = (useQuery(browserConnectionsQuery).data ?? []).find((item) => item.adapter === name)?.name;
   if (details.isPending) return <Loading />;
@@ -238,7 +237,7 @@ export function DataSourcePage({ name }: { name: string }) {
             <Operations type={view.type} operations={view.operations} />
           </DetailSection>
           <DetailSection id="data-source-grants" title={t('dataSource.grants')} intro={t('dataSource.grantsIntro')}>
-            <AccountGrants grants={view.grants} />
+            {view.status === 'available' ? <AccountGrants grants={view.grants} /> : <Note>{t('dataSource.grantsUnavailable')}</Note>}
           </DetailSection>
         </>
       )}

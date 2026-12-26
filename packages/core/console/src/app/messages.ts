@@ -953,6 +953,7 @@ export const en = {
   'dataSource.grantsNone': 'The account has no right on a table or a similar object.',
   'dataSource.grantsUnsupported': 'This adapter cannot read the rights of its account. Look at the account in the source itself.',
   'dataSource.grantsFailed': 'The rights of the account did not load: {code}. Load the page again.',
+  'dataSource.grantsUnavailable': 'The data source is unavailable, so the page cannot show the rights of its account.',
   'dataSource.grantsTruncated': 'The list shows only the first {count} items.',
   'dataSource.column.object': 'Object',
   'dataSource.column.rights': 'Rights',
