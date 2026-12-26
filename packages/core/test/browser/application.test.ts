@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { defineBrowserConnections } from '../../src/browser/browser.js';
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller, RequestId } from '../../src/contracts/index.js';
+import { problemsOf } from '../../src/errors.js';
 import { StartupError, Zelkova, ZelkovaModule, defineRoles } from '../../src/index.js';
 import type { StartedApplication } from '../../src/index.js';
 import { configureAdapter } from '@zelkovajs/adapter-kit/contracts';
@@ -36,6 +38,16 @@ afterEach(async () => {
   await project.remove();
   await db.close();
 });
+
+/** The problems of step 2 for one connection with this loginUrl. */
+function loginUrlProblems(loginUrl: string): readonly string[] {
+  try {
+    defineBrowserConnections({ portal: configureAdapter(FakeBrowser, { connection: 'portal', origins: ['https://p.test'], loginUrl }) });
+    return [];
+  } catch (error) {
+    return problemsOf(error);
+  }
+}
 
 async function started(appModule: object, engine?: TestEngine): Promise<StartedApplication> {
   const app = await Zelkova.create(appModule, testOptions(db, project.dir, WORKER_ENV, engine));
@@ -180,6 +192,17 @@ describe('the browser module in an instance', () => {
     expect(problems).toContain('"https://b.test/path", which is not an http or https origin');
     expect(problems).toContain('name the same browser connection "two"');
     expect(problems).toContain('The loginUrl of the browser connection "elsewhere" is not on an allowed origin');
+  });
+
+  it.each(['someone', ':hunter2', 'someone:hunter2'])('refuses the loginUrl part "%s@", and the problem does not show it (#950)', (userinfo) => {
+    // The exact text shows that the problem holds no part of the URL.
+    expect(loginUrlProblems(`https://${userinfo}@p.test/login`)).toEqual([
+      'The loginUrl of the browser connection "portal" holds a user or a password. Remove them from the URL.',
+    ]);
+  });
+
+  it('accepts a loginUrl with a query', () => {
+    expect(loginUrlProblems('https://p.test/login?next=a@b:c')).toEqual([]);
   });
 
   it('refuses a browser.leaseTtl under 15s at step 2', async () => {

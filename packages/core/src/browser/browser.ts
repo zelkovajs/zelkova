@@ -112,14 +112,18 @@ export function defineBrowserConnections(adapters: Readonly<Record<string, Confi
     if (!Array.isArray(config.origins) || config.origins.length === 0) {
       problems.push(`The browser connection "${name}" has no allowed origin.`);
     }
-    let loginOrigin: string | null;
+    let login: URL | null;
     try {
-      loginOrigin = typeof config.loginUrl === 'string' ? new URL(config.loginUrl).origin : null;
+      login = typeof config.loginUrl === 'string' ? new URL(config.loginUrl) : null;
     } catch {
-      loginOrigin = null;
+      login = null;
     }
-    if (loginOrigin === null || !origins.includes(loginOrigin)) {
+    if (login === null || !origins.includes(login.origin)) {
       problems.push(`The loginUrl of the browser connection "${name}" is not on an allowed origin.`);
+    }
+    // The API and the console show the loginUrl, so the message must not hold it (#950).
+    if (login !== null && (login.username !== '' || login.password !== '')) {
+      problems.push(`The loginUrl of the browser connection "${name}" holds a user or a password. Remove them from the URL.`);
     }
     const maxContexts = config.maxContexts ?? 1;
     if (!Number.isSafeInteger(maxContexts) || maxContexts < 1) {
