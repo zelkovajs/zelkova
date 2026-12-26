@@ -1527,6 +1527,54 @@ describe('console in the browser', () => {
     expect(problems).toEqual([]);
   }, BROWSER_TIMEOUT_MS);
 
+  it('a data source opens its page, with its source, its operations and the access of its account', async () => {
+    const { page, problems } = await signedIn(instance.alice);
+    await page.goto('/connections');
+    await page.locator('[data-connection="crm-db"]').getByRole('link', { name: 'crm-db' }).click();
+    await page.getByRole('heading', { name: 'crm-db', level: 1 }).waitFor();
+    expect(new URL(page.url()).pathname).toBe('/data-sources/crm-db');
+    const source = await page.getByRole('region', { name: 'Source' }).textContent();
+    for (const text of ['db.internal', '5432', 'connection.crm-db', 'Available']) expect(source).toContain(text);
+    const find = page.locator('[data-source-operation="findAccount"]');
+    expect(await find.textContent()).toContain('Readselect id, name, email\nfrom accounts');
+    expect(await page.locator('[data-source-operation="addAccount"]').textContent()).toContain('Write');
+    expect(await page.locator('[data-source-grant="public.accounts"]').textContent()).toContain('select, insert');
+    expect(await page.locator('[data-source-grant="public.notes"]').textContent()).toContain('Row-level security limits the rows.');
+
+    // An unavailable storage adapter still states its source.
+    await page.getByRole('link', { name: 'Back to the connections' }).click();
+    await page.locator('[data-connection="files"]').getByRole('link', { name: 'files' }).click();
+    await page.getByRole('heading', { name: 'files', level: 1 }).waitFor();
+    expect(await page.getByRole('region', { name: 'Source' }).textContent()).toContain('Reports');
+    await page.getByText('can list, read, write and delete each file').waitFor();
+    await page.getByText('The data source is unavailable, so the page cannot show the rights').waitFor();
+
+    // An adapter with no description.
+    await page.goto('/data-sources/portal-site');
+    await page.getByText('The adapter does not state its source.').waitFor();
+    await page.getByText('This adapter cannot read the rights of its account.').waitFor();
+    await page.getByText('cannot read the operations of this adapter').waitFor();
+    await page.getByRole('link', { name: 'Open the connection portal' }).waitFor();
+
+    // The other states of the operations and of the rights.
+    const states: [object, string][] = [
+      [{ operations: [] }, 'The adapter lists no operation.'],
+      [{ grants: { status: 'read', items: [], truncated: false } }, 'The account has no right on a table'],
+      [{ grants: { status: 'read', items: [{ name: 'public.a', rights: ['select'], note: null }], truncated: true } }, 'The list shows only the first 1 items.'],
+      [{ grants: { status: 'failed', errorCode: 'timeout' } }, 'The rights of the account did not load: timeout.'],
+    ];
+    for (const [change, text] of states) {
+      await page.route('**/v1/admin/connections/crm-db', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...((await response.json()) as object), ...change } });
+      });
+      await page.goto('/data-sources/crm-db');
+      await page.getByText(text).waitFor();
+      await page.unroute('**/v1/admin/connections/crm-db');
+    }
+    expect(problems).toEqual([]);
+  }, BROWSER_TIMEOUT_MS);
+
   it('connections: /admin/adapters and /admin/chat-services open their section of the Connections page', async () => {
     const { page, problems } = await signedIn(instance.alice);
     await page.setViewportSize({ width: 1280, height: 400 });

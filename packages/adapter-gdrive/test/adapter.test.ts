@@ -112,6 +112,21 @@ describe('GoogleDriveAdapter', () => {
     await adapter.open(drive.key);
   });
 
+  it('describes the drive and the root folder', () => {
+    expect(adapter.describe()).toEqual({
+      source: [
+        { name: 'Shared drive', value: 'Reports' },
+        { name: 'Root folder', value: '/zelkova/out' },
+      ],
+    });
+    expect(new GoogleDriveAdapter({ myDrive: true, credentials: 'gdrive' }).describe()).toEqual({
+      source: [
+        { name: 'Drive', value: 'My Drive' },
+        { name: 'Root folder', value: '/' },
+      ],
+    });
+  });
+
   it('is a storage adapter that the application module accepts', () => {
     const registry = defineAdapters(adapters);
     expect(registry.get('drive')).toMatchObject({ kind: 'storage', system: 'gdrive', secret: 'connection.gdrive' });

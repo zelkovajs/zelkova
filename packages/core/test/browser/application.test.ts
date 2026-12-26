@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { defineBrowserConnections } from '../../src/browser/browser.js';
 import { createIdGenerator, systemClock } from '../../src/contracts/index.js';
 import type { AccountId, Caller, RequestId } from '../../src/contracts/index.js';
+import { problemsOf } from '../../src/errors.js';
 import { StartupError, Zelkova, ZelkovaModule, defineRoles } from '../../src/index.js';
 import type { StartedApplication } from '../../src/index.js';
 import { configureAdapter } from '@zelkovajs/adapter-kit/contracts';
@@ -36,6 +38,16 @@ afterEach(async () => {
   await project.remove();
   await db.close();
 });
+
+/** The problems of step 2 for one connection with this loginUrl and these origins. */
+function connectionProblems(loginUrl: string, origins = ['https://p.test']): readonly string[] {
+  try {
+    defineBrowserConnections({ portal: configureAdapter(FakeBrowser, { connection: 'portal', origins, loginUrl }) });
+    return [];
+  } catch (error) {
+    return problemsOf(error);
+  }
+}
 
 async function started(appModule: object, engine?: TestEngine): Promise<StartedApplication> {
   const app = await Zelkova.create(appModule, testOptions(db, project.dir, WORKER_ENV, engine));
@@ -177,9 +189,27 @@ describe('the browser module in an instance', () => {
     expect(failure).toBeInstanceOf(StartupError);
     const problems = (failure as StartupError).problems.join('\n');
     expect(problems).toContain('The browser adapter "a" has a connection name that does not match ^[a-z][a-z0-9-]{0,62}$');
-    expect(problems).toContain('"https://b.test/path", which is not an http or https origin');
+    expect(problems).toContain('The item origins[0] of the browser connection "two" is not an http or https origin');
     expect(problems).toContain('name the same browser connection "two"');
     expect(problems).toContain('The loginUrl of the browser connection "elsewhere" is not on an allowed origin');
+  });
+
+  it.each(['someone', ':hunter2', 'someone:hunter2'])('refuses the loginUrl part "%s@", and the problem does not show it (#950)', (userinfo) => {
+    // The exact text shows that the problem holds no part of the URL.
+    expect(connectionProblems(`https://${userinfo}@p.test/login`)).toEqual([
+      'The loginUrl of the browser connection "portal" holds a user or a password. Remove them from the URL.',
+    ]);
+  });
+
+  it('accepts a loginUrl with a query', () => {
+    expect(connectionProblems('https://p.test/login?next=a@b:c')).toEqual([]);
+  });
+
+  // The URL parser accepts the first item and refuses the second one.
+  it.each(['https://someone:hunter2@q.test', 'https://someone:hunter2@q test'])('refuses the origin "%s", and the problem gives only its position (#952)', (origin) => {
+    expect(connectionProblems('https://p.test/login', ['https://p.test', origin])).toEqual([
+      'The item origins[1] of the browser connection "portal" is not an http or https origin. Give only the scheme, the host and the port.',
+    ]);
   });
 
   it('refuses a browser.leaseTtl under 15s at step 2', async () => {
@@ -245,6 +275,27 @@ describe('the browser module in an instance', () => {
     // The session stays until a person logs the connection out.
     expect(list[0]?.status).toBe('active');
     expect(list[0]?.session).not.toBeNull();
+  });
+
+  it('a start removes a user and a password from the stored loginUrl of an unused connection (#953)', async () => {
+    const stored = [
+      ['both', 'https://someone:hunter2@p.test/login?next=a@b:c', 'https://p.test/login?next=a@b:c'],
+      ['user', 'https://someone@p.test', 'https://p.test'],
+      ['password', 'https://:hunter2@p.test:8443/#a@b', 'https://p.test:8443/#a@b'],
+      ['at-sign', 'https://someone:hun@ter2@p.test/', 'https://p.test/'],
+      ['backslash', 'https:\\\\someone:hunter2@p.test/', 'https:\\\\p.test/'],
+      ['no-slash', 'https:someone:hunter2@p.test/', 'https:p.test/'],
+      ['clean', 'https://p.test/@me?next=a@b:c', 'https://p.test/@me?next=a@b:c'],
+    ];
+    for (const [name, loginUrl] of stored) {
+      await db.pg.query(
+        `insert into browser_connections (name, adapter, origins, login_url, status, in_use) values ($1, 'old', '{https://p.test}', $2, 'needs-login', false)`,
+        [name, loginUrl],
+      );
+    }
+    await started(OneConnection);
+    const { rows } = await db.pg.query<{ name: string; login_url: string }>('select name, login_url from browser_connections where not in_use');
+    expect(Object.fromEntries(rows.map((row) => [row.name, row.login_url]))).toEqual(Object.fromEntries(stored.map(([name, , clean]) => [name, clean])));
   });
 
   it('a run waits for the owner, and the login of the owner ends the wait', async () => {

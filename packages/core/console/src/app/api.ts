@@ -22,6 +22,7 @@ export type {
   BudgetScope,
   ClientGrant,
   ClientGrantList,
+  ConnectionDetails,
   ConnectionList,
   ConnectionView,
   ConsoleLink,

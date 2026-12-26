@@ -6,7 +6,7 @@ import type { drive_v3 } from '@googleapis/drive';
 import { JWT, UserRefreshClient } from 'google-auth-library';
 
 import { StorageAdapter, ZelkovaError, pathProblem } from '@zelkovajs/adapter-kit/contracts';
-import type { AdapterCallContext, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, AdapterDescription, ConfiguredAdapter, FileAdapter, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';
 
 import { toDriveError } from './errors.js';
 
@@ -179,6 +179,15 @@ export class GoogleDriveAdapter implements FileAdapter {
       if (!later) throw failure;
     }
     this.#api = api;
+  }
+
+  describe(): AdapterDescription {
+    return {
+      source: [
+        this.#sharedDrive === null ? { name: 'Drive', value: 'My Drive' } : { name: 'Shared drive', value: this.#sharedDrive },
+        { name: 'Root folder', value: `/${this.#root.join('/')}` },
+      ],
+    };
   }
 
   async close(): Promise<void> {

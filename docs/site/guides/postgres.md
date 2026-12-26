@@ -79,7 +79,9 @@ Store the password of `user` as the secret of the connection, for example
 states how. Without `credentials`, the adapter gives no password to the driver.
 
 Give `user` only the access that the operations need. For a `read` operation, the
-user needs only `select`.
+user needs only `select`. The
+[page of the data source](../concepts/console.md#the-page-of-a-data-source) in the
+console shows the rights of `user` on each table and view.
 
 ## What a call does
 

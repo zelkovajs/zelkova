@@ -1,4 +1,4 @@
-import type { AccessCheck, AccountId, Caller, ConnectionView, Explanation, Permission } from '../contracts/index.js';
+import type { AccessCheck, AccountId, Caller, ConnectionDescription, ConnectionDetails, ConnectionView, Explanation, Permission } from '../contracts/index.js';
 import type { StoreContribution } from '../store/index.js';
 
 // The types in this file are the public interface of access management.
@@ -22,6 +22,8 @@ export interface ConnectionBinding {
   secret: string | null;             // e.g. 'connection.crm-db'; null when the system needs no credential
   open(credential: string | null): Promise<unknown>;
   close(instance: unknown): Promise<void>;
+  /** What the adapter reaches and runs. It gets the open instance, or `undefined` for an unavailable adapter. */
+  describe?(instance: unknown): ConnectionDescription;
 }
 
 export interface OperationRef {
@@ -75,6 +77,11 @@ export interface AccessManagement extends AccessCheck {
   roles(): ReadonlyMap<string, RoleDefinition>;
   /** For the data sources of the console's Connections page: each data and storage adapter and whether it is reachable. */
   connections(): ConnectionInfo[];
+  /**
+   * For the page of one data source in the console. It also reads the grants from the source, for a limited time.
+   * @throws {ZelkovaError} with the code `not_found` for a name that no adapter has.
+   */
+  connectionDetails(adapter: string): Promise<ConnectionDetails>;
   store: StoreContribution;
 }
 

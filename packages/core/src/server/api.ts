@@ -16,6 +16,7 @@ import type {
   BrowserConnectionList,
   BudgetList,
   Caller,
+  ConnectionDetails,
   ConnectionList,
   ClientGrantList,
   Clock,
@@ -84,6 +85,7 @@ import {
   accountRoleParams,
   ackBody,
   adapterParams,
+  connectionParams,
   answerBody,
   browserConnectionParams,
   loginViewInput,
@@ -225,6 +227,7 @@ export interface ApiResponses {
   'POST /admin/adapters/:id/rotate': RotatedAdapterCredential;
   'DELETE /admin/adapters/:id': null;
   'GET /admin/connections': ConnectionList;
+  'GET /admin/connections/:adapter': ConnectionDetails;
   'GET /admin/schedules': ScheduleList;
   'GET /admin/schedules/workflows': StartableWorkflowList;
   'POST /admin/schedules': Schedule;
@@ -843,6 +846,14 @@ export function registerApi(api: FastifyInstance, options: ApiOptions): void {
         lastErrorAt,
       })),
     };
+  });
+
+  route('GET /admin/connections/:adapter', async ({ request, caller }) => {
+    requireSession(caller);
+    const { adapter } = parse(connectionParams, request.params, 'path');
+    // access.connectionDetails() checks no permission, so the server checks zelkova:adapters.
+    await access.require(caller, [ADAPTERS_PERMISSION], { attempt: 'admin:connections' });
+    return access.connectionDetails(adapter);
   });
 
   // The schedule routes need a session. The admin methods of the scheduler check zelkova:schedules.

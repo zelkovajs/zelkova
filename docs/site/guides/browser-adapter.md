@@ -103,7 +103,7 @@ the connection `supplier-portal` to the parts of its application module:
 | --- | --- |
 | `connection` | The name of the browser connection. It matches `^[a-z][a-z0-9-]{0,62}$` |
 | `origins` | The allowed origins, for example `https://portal.supplier.example`. The browser reaches no other origin |
-| `loginUrl` | The page where a person logs in. It is on an allowed origin |
+| `loginUrl` | The page where a person logs in. It is on an allowed origin. The console shows it, so it holds no user and no password |
 | `maxContexts` | Optional. The limit of live browser contexts of the connection across all instances. The default is `1` |
 
 The code declares the allowed origins, so a change to them goes through a review and

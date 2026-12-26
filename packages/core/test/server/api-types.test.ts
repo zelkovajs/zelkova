@@ -14,6 +14,7 @@ import type {
   BudgetList,
   ClientGrant,
   ClientGrantList,
+  ConnectionDetails,
   ConnectionList,
   ConnectionView,
   ConsoleLink,
@@ -130,6 +131,7 @@ const ROUTES: { readonly [R in keyof ApiResponses]: true } = {
   'POST /admin/adapters/:id/rotate': true,
   'DELETE /admin/adapters/:id': true,
   'GET /admin/connections': true,
+  'GET /admin/connections/:adapter': true,
   'GET /admin/schedules': true,
   'GET /admin/schedules/workflows': true,
   'POST /admin/schedules': true,
@@ -187,6 +189,7 @@ describe('the response types of the /v1 routes', () => {
     expectTypeOf<ApiResponses['POST /admin/adapters']>().toEqualTypeOf<RegisteredAdapter>();
     expectTypeOf<ApiResponses['POST /admin/adapters/:id/rotate']>().toEqualTypeOf<RotatedAdapterCredential>();
     expectTypeOf<ApiResponses['GET /admin/connections']>().toEqualTypeOf<ConnectionList>();
+    expectTypeOf<ApiResponses['GET /admin/connections/:adapter']>().toEqualTypeOf<ConnectionDetails>();
     expectTypeOf<ApiResponses['POST /threads/:thread/messages']>().toEqualTypeOf<Reply>();
     expectTypeOf<ApiResponses['GET /admin/schedules']>().toEqualTypeOf<ScheduleList>();
     expectTypeOf<ApiResponses['GET /admin/schedules/workflows']>().toEqualTypeOf<StartableWorkflowList>();

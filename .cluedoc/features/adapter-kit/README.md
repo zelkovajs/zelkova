@@ -88,6 +88,8 @@ A secret store reads the value of each secret reference for the [system store](.
 
 Each decorator records the kind of a class in a `WeakMap` of the kit. The core reads it with `adapterMetaOf` and `modelAdapterKindOf`. The core also throws and checks the `ZelkovaError` of the kit. So the core and each adapter must share one copy of the kit. Each adapter package therefore lists the kit as a peer dependency, and the core lists it as a dependency.
 
+An adapter can state facts for the page of its data source in the console (#949). `describe` gives the source and the statement of each operation, with no connection and no credential. `grants` reads the rights of the account from the source. Both methods are optional, so an older adapter continues to work.
+
 The core does not export the adapter contracts again. It keeps `ConfiguredAdapter`, `ConfiguredModel`, `FileInfo` and `FileObject` in `@zelkovajs/core`, because application code uses them. It keeps `ZelkovaError`, `ErrorCode` and the duration parser in both entry points.
 
 ### Incoming events

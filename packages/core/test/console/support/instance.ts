@@ -288,8 +288,41 @@ export async function startInstance(consoleRoot: string, options: { requireMfaFo
   const pg = await newPglite();
   // Two connections for the Adapters page and the Secrets page. The secret of `files` does not exist, so it is unavailable.
   const bindings: ConnectionBinding[] = [
-    { adapter: 'crm-db', kind: 'postgres', secret: 'connection.crm-db', open: async (credential) => ({ credential }), close: async () => {} },
-    { adapter: 'files', kind: 'gdrive', secret: 'connection.files', open: async () => ({}), close: async () => {} },
+    {
+      adapter: 'crm-db',
+      kind: 'postgres',
+      secret: 'connection.crm-db',
+      open: async (credential) => ({
+        credential,
+        grants: async () => [
+          { name: 'public.accounts', rights: ['select', 'insert'] },
+          { name: 'public.notes', rights: ['select'], note: 'Row-level security limits the rows.' },
+        ],
+      }),
+      close: async () => {},
+      describe: () => ({
+        type: 'database',
+        source: [
+          { name: 'Host', value: 'db.internal' },
+          { name: 'Port', value: '5432' },
+          { name: 'Database', value: 'crm' },
+          { name: 'User', value: 'zelkova' },
+          { name: 'TLS', value: 'On' },
+        ],
+        operations: [
+          { name: 'findAccount', effect: 'read', statement: 'select id, name, email\nfrom accounts\nwhere email = :email' },
+          { name: 'addAccount', effect: 'write', statement: 'insert into accounts (name, email)\nvalues (:name, :email)\nreturning id' },
+        ],
+      }),
+    },
+    {
+      adapter: 'files',
+      kind: 'gdrive',
+      secret: 'connection.files',
+      open: async () => ({}),
+      close: async () => {},
+      describe: () => ({ type: 'storage', source: [{ name: 'Shared drive', value: 'Reports' }, { name: 'Root folder', value: '/zelkova' }], operations: null }),
+    },
     // A browser adapter, so that the Adapters page links it to its connection.
     { adapter: 'portal-site', kind: 'browser', secret: null, open: async () => ({}), close: async () => {} },
   ];

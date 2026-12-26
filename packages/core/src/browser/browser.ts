@@ -78,6 +78,9 @@ export interface BrowserDeclaration {
   maxContexts: number;
 }
 
+/** A PostgreSQL pattern for a URL with a user or a password. The group holds the text before them. As in the URL parser, a backslash equals a slash. */
+const LOGIN_USERINFO = String.raw`^([^:]*:[/\\\s]*)[^/\\?#]*@`;
+
 /** The permission that a browser operation of the connection needs. */
 export function connectionPermission(name: string): Permission {
   return `connections:${name}`;
@@ -104,22 +107,27 @@ export function defineBrowserConnections(adapters: Readonly<Record<string, Confi
       continue;
     }
     const origins: string[] = [];
-    for (const item of Array.isArray(config.origins) ? config.origins : []) {
+    for (const [index, item] of (Array.isArray(config.origins) ? config.origins : []).entries()) {
       const origin = originOf(item);
-      if (origin === null) problems.push(`The browser connection "${name}" has the origin "${String(item)}", which is not an http or https origin.`);
+      // The item can hold a password, so the message gives only its position (#952).
+      if (origin === null) problems.push(`The item origins[${index}] of the browser connection "${name}" is not an http or https origin. Give only the scheme, the host and the port.`);
       else origins.push(origin);
     }
     if (!Array.isArray(config.origins) || config.origins.length === 0) {
       problems.push(`The browser connection "${name}" has no allowed origin.`);
     }
-    let loginOrigin: string | null;
+    let login: URL | null;
     try {
-      loginOrigin = typeof config.loginUrl === 'string' ? new URL(config.loginUrl).origin : null;
+      login = typeof config.loginUrl === 'string' ? new URL(config.loginUrl) : null;
     } catch {
-      loginOrigin = null;
+      login = null;
     }
-    if (loginOrigin === null || !origins.includes(loginOrigin)) {
+    if (login === null || !origins.includes(login.origin)) {
       problems.push(`The loginUrl of the browser connection "${name}" is not on an allowed origin.`);
+    }
+    // The API and the console show the loginUrl, so the message must not hold it (#950).
+    if (login !== null && (login.username !== '' || login.password !== '')) {
+      problems.push(`The loginUrl of the browser connection "${name}" holds a user or a password. Remove them from the URL.`);
     }
     const maxContexts = config.maxContexts ?? 1;
     if (!Number.isSafeInteger(maxContexts) || maxContexts < 1) {
@@ -988,6 +996,12 @@ export function createBrowser(options: BrowserOptions): RunningBrowser {
         let stale = tx.updateTable('browser_connections').set({ in_use: false, updated_at: now }).where('in_use', '=', true);
         if (names.length > 0) stale = stale.where('name', 'not in', names);
         await stale.execute();
+        // An older release accepted a user and a password in a loginUrl. The row of an unused connection can still hold them (#953).
+        await tx
+          .updateTable('browser_connections')
+          .set({ login_url: sql<string>`regexp_replace(login_url, ${LOGIN_USERINFO}, '\\1')`, updated_at: now })
+          .where('login_url', '~', LOGIN_USERINFO)
+          .execute();
       });
       await leases.start();
     },

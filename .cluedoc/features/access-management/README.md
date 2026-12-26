@@ -151,6 +151,8 @@ sequenceDiagram
 
 An operation takes a lease on each declared adapter when it starts, and it releases the leases when it ends. So a running operation finishes on the old adapter. The old adapter closes after its last lease, or after `access.credentialDrainTimeout` (default `30s`). If the new adapter does not open, the old adapter stays in use. Access management then writes an error line and keeps the code in `connections()`.
 
+`connectionDetails` gives the facts of one adapter for the console (#949). The description comes from `describe` of the binding. An unavailable adapter has no open instance, so the binding makes a new instance and does not open it. The grants come from `grants` of the open instance, under a lease and for at most 5 seconds. A failed read gives only an error code, and the other facts stay.
+
 ### Answers to a wait
 
 A wait has an answer rule. The rule tells who may answer the wait. `mayAnswer` checks a caller against the rule and returns true or false. It writes no denial entry, because the part that calls it gives the error.
