@@ -104,9 +104,10 @@ export function defineBrowserConnections(adapters: Readonly<Record<string, Confi
       continue;
     }
     const origins: string[] = [];
-    for (const item of Array.isArray(config.origins) ? config.origins : []) {
+    for (const [index, item] of (Array.isArray(config.origins) ? config.origins : []).entries()) {
       const origin = originOf(item);
-      if (origin === null) problems.push(`The browser connection "${name}" has the origin "${String(item)}", which is not an http or https origin.`);
+      // The item can hold a password, so the message gives only its position (#952).
+      if (origin === null) problems.push(`The item origins[${index}] of the browser connection "${name}" is not an http or https origin. Give only the scheme, the host and the port.`);
       else origins.push(origin);
     }
     if (!Array.isArray(config.origins) || config.origins.length === 0) {
