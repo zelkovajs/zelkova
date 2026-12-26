@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { DatabaseAdapter, ZelkovaError, isZodSchema, parseDuration } from '@zelkovajs/adapter-kit/contracts';
-import type { AdapterCallContext, AdapterOperation, ConfiguredAdapter, DataAdapter, Duration } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, AdapterDescription, AdapterOperation, ConfiguredAdapter, DataAdapter, Duration } from '@zelkovajs/adapter-kit/contracts';
 
 import { toHttpError } from './errors.js';
 import { OAuthTokenSource } from './oauth.js';
@@ -77,6 +77,8 @@ export interface HttpOAuthConfig {
 
 interface CompiledOperation {
   spec: AdapterOperation;
+  /** The request for the console: the method and the path, with no value of a query. */
+  request: string;
   method: HttpMethod;
   path: CompiledPath;
   query: readonly string[];
@@ -163,6 +165,17 @@ export class HttpApiAdapter implements DataAdapter {
 
   operations(): Readonly<Record<string, AdapterOperation>> {
     return this.#operations;
+  }
+
+  /** The description leaves out each fixed query value, because such a value can be a key of the API. */
+  describe(): AdapterDescription {
+    return {
+      source: [
+        { name: 'Base URL', value: this.#base.href },
+        ...(this.#tokenUrl === null ? [] : [{ name: 'Token URL', value: `${this.#tokenUrl.origin}${this.#tokenUrl.pathname}` }]),
+      ],
+      statements: Object.fromEntries([...this.#compiled].map(([name, operation]) => [name, operation.request])),
+    };
   }
 
   /**
@@ -488,6 +501,7 @@ function compileOperation(name: string, operation: unknown): CompiledOperation |
 
   return {
     spec: { input: spec.input, ...(spec.output === undefined ? {} : { output: spec.output }), effect: spec.effect },
+    request: `${spec.method} ${spec.path}`,
     method: spec.method,
     path: path.path,
     query,

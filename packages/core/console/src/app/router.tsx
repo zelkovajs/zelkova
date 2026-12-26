@@ -8,6 +8,7 @@ import { isUnauthenticated } from './errors.js';
 import { t } from './messages.js';
 import { AccountPage } from './pages/account.js';
 import { AdminsPage } from './pages/admins.js';
+import { DataSourcePage } from './pages/adapters.js';
 import { ConnectionPage, ConnectionsPage } from './pages/connections.js';
 import { ConsentPage } from './pages/consent.js';
 import { ContextsPage } from './pages/contexts.js';
@@ -173,6 +174,16 @@ const connectionRoute = createRoute({
   },
 });
 
+/** One data source (#949). It has its own path, because a browser connection can have the name of an adapter. */
+const dataSourceRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/data-sources/$name',
+  component: function DataSource() {
+    const { name } = dataSourceRoute.useParams();
+    return <DataSourcePage key={name} name={name} />;
+  },
+});
+
 /** The login view of a browser connection (#417). */
 const loginViewRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -251,7 +262,7 @@ const routeTree = rootRoute.addChildren([
   enrollRoute,
   inviteRoute,
   consentRoute,
-  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, loginViewRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, newScheduleRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, systemRoute, adminsRoute]),
+  appRoute.addChildren([landingRoute, homeRoute, workflowsRoute, workflowRoute, runsRoute, runRoute, inboxRoute, connectionsRoute, connectionRoute, dataSourceRoute, loginViewRoute, accountRoute, linkCallbackRoute, linkRoute, peopleRoute, rolesRoute, schedulesRoute, newScheduleRoute, chatServicesRoute, adaptersRoute, secretsRoute, contextsRoute, modelsRoute, logsRoute, systemRoute, adminsRoute]),
 ]);
 
 /** Pages that a person sees before sign-in. A `401` on them does not go to sign-in again. */

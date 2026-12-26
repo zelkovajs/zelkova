@@ -109,6 +109,7 @@ export const listLinkBlocksQuery = z.object({
   limit: z.coerce.number().int().min(1).max(API_LIST_LIMIT_MAX).optional(),
 });
 export const adapterParams = z.object({ id: z.string().min(1).max(128) });
+export const connectionParams = z.object({ adapter: z.string().regex(NAME_PATTERN) });
 export const registerAdapterBody = z
   .object({
     name: z.string().regex(NAME_PATTERN),
@@ -247,6 +248,7 @@ export type ResponseSchema =
   | 'RegisteredAdapter'
   | 'RotatedAdapterCredential'
   | 'ConnectionList'
+  | 'ConnectionDetails'
   | 'ChatReply'
   | 'Schedule'
   | 'ScheduleList'
@@ -600,6 +602,14 @@ export const ROUTE_DOCS: { readonly [R in keyof ApiResponses]: RouteDoc } = {
     permissions: [ADAPTERS_PERMISSION],
     status: 200,
     response: 'ConnectionList',
+  },
+  'GET /admin/connections/:adapter': {
+    summary: 'Read one data or storage adapter: its source, its operations, and what its account can access in the source. No reply holds a credential.',
+    session: true,
+    permissions: [ADAPTERS_PERMISSION],
+    params: connectionParams,
+    status: 200,
+    response: 'ConnectionDetails',
   },
   'GET /admin/schedules': { summary: 'List the schedules.', session: true, permissions: [SCHEDULES_PERMISSION], status: 200, response: 'ScheduleList' },
   'GET /admin/schedules/workflows': {

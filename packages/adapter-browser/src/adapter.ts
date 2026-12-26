@@ -1,6 +1,6 @@
 import { DatabaseAdapter, ZelkovaError, filterStorageState, markBrowserAdapter } from '@zelkovajs/adapter-kit/contracts';
 import type {
-  AdapterCallContext,
+  AdapterCallContext, AdapterDescription,
   AdapterOperation,
   BrowserAdapterSettings,
   BrowserConnectionAdapter,
@@ -105,6 +105,19 @@ export function BrowserAdapter(options: { kind: string }): ClassDecorator {
 
       operations(): Readonly<Record<string, AdapterOperation>> {
         return operations;
+      }
+
+      describe(): AdapterDescription {
+        const { connection, origins } = this.browser;
+        // The startup check accepts a user, a password and a query in the login URL. The description leaves them out.
+        const loginUrl = new URL(this.browser.loginUrl);
+        return {
+          source: [
+            { name: 'Browser connection', value: connection },
+            { name: 'Allowed origins', value: origins.join(', ') },
+            { name: 'Login URL', value: `${loginUrl.origin}${loginUrl.pathname}` },
+          ],
+        };
       }
 
       bind(sessions: BrowserSessions, worker: BrowserWorker, settings: BrowserAdapterSettings): BrowserDriver {

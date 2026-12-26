@@ -425,3 +425,17 @@ async function closedPort(): Promise<number> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return port;
 }
+
+describe('the description for the page of the data source (#949)', () => {
+  it('states the URLs and each request, with no fixed query value', () => {
+    const adapter = new HttpApiAdapter(config({ oauth: { tokenUrl: 'https://auth.example.com/token' } }));
+    const description = adapter.describe();
+    expect(description.source).toEqual([
+      { name: 'Base URL', value: `${api.baseUrl}/api` },
+      { name: 'Token URL', value: 'https://auth.example.com/token' },
+    ]);
+    expect(description.statements).toMatchObject({ echo: 'GET /echo/:id/items:search', putItem: 'PUT /items/:id' });
+    expect(JSON.stringify(description)).not.toContain('prj_1');
+    expect(new HttpApiAdapter(config()).describe().source).toHaveLength(1);
+  });
+});

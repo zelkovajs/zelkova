@@ -155,6 +155,21 @@ const SignIn = SignInAdapter as unknown as AdapterType;
 
 const MAX_DOWNLOAD = 1024 * 1024;
 
+it('describes the site for the page of the data source, with no user, password or query of the login URL (#949)', () => {
+  const made = new Portal({
+    connection: 'portal',
+    origins: ['https://portal.example.test', 'https://sso.example.test'],
+    loginUrl: 'https://user:pass@portal.example.test/login?key=k1',
+  });
+  expect(made.describe?.()).toEqual({
+    source: [
+      { name: 'Browser connection', value: 'portal' },
+      { name: 'Allowed origins', value: 'https://portal.example.test, https://sso.example.test' },
+      { name: 'Login URL', value: 'https://portal.example.test/login' },
+    ],
+  });
+});
+
 describe.skipIf(!hasChromium())('the browser adapter, on a local worker', () => {
   let worker: LocalWorker;
   let site: FakeSite;

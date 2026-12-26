@@ -150,6 +150,7 @@ sequenceDiagram
 | POST /v1/admin/adapters/{id}/rotate | identity's `admin.rotateAdapterCredential`. It answers with the new credential. The old credential stops at once |
 | DELETE /v1/admin/adapters/{id} | identity's `admin.revokeAdapter`. It answers 204 |
 | GET /v1/admin/connections | after a check of the session and `zelkova:adapters`: in `items`, access management's `connections()`, each data and [storage adapter](../../terms/adapter/storage-adapter/README.md) with its secret name, its status and its last error. In `models`, the LLM provider's `models()`, each model with its status and its last error. An application without models gives an empty `models` |
+| GET /v1/admin/connections/{adapter} | after the same check: access management's `connectionDetails()`, one adapter with its source, its operations and its grants. An unknown name answers 404 |
 | /v1/admin/schedules | the scheduler's `SchedulerAdmin`: `GET` and `POST` on the collection, `GET /workflows`, `GET`, `PATCH` and `DELETE` on `/{id}`, `POST /{id}/fire` and `GET /{id}/firings`. Each route needs a session |
 | POST /v1/threads/{thread}/messages | the chat session manager's `handle` for a chat service adapter or a session caller, and `handleUnlinked` for a platform user without a link. The thread holds at most 256 characters |
 | GET /v1/adapter/outbox | the chat session manager's `outbox`, with `?after=<cursor>&wait=<seconds>`. The wait is at most 30 seconds, and a shutdown ends it at once. Only a chat service adapter credential without the platform user header passes |

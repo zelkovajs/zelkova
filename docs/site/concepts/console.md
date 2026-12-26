@@ -1033,7 +1033,8 @@ It sends `PATCH /v1/browser-connections/<name>`,
 
 The section **Data sources** shows each data and storage adapter of the application. An
 owner and an administrator have the permission `zelkova:adapters`, so they see the
-section. The old address `/admin/adapters` opens this section.
+section. The old address `/admin/adapters` opens this section. Click the name of an
+adapter to open [its page](#the-page-of-a-data-source).
 
 A row holds the adapter name, its kind and the name of its connection
 secret. It also holds the status, **Available** or **Unavailable**, and the last error
@@ -1045,6 +1046,34 @@ the page of its browser connection.
 The section reads `GET /v1/admin/connections`. That route needs a session and
 `zelkova:adapters`. The list refreshes every 15 seconds. If a refresh fails, the section
 keeps the last list and shows the error above it.
+
+### The page of a data source
+
+The page `/data-sources/<name>` shows one adapter. It has three parts:
+
+| Part | What it shows |
+| --- | --- |
+| **Source** | The system that the adapter reaches. For PostgreSQL, it is the host, the port, the database, the user and TLS. The part also shows the secret name, the status and the last error |
+| **What Zelkova can run** | Each operation of the adapter, its effect, and its SQL statement or its request. The heading holds the title of your console. A storage adapter has no operations: workflows and tools can list, read, write and delete its files |
+| **What the account can access** | The rights that the source itself gives to the account of the adapter |
+
+The last two parts are different limits. A workflow or a tool can run only the listed
+operations. The rights of the account can be wider than the operations. If they are,
+reduce them in the source.
+
+Only the PostgreSQL adapter reads the rights of its account. It lists each table and
+view on which the user has a right. The list shows a right on some columns only, and it
+marks a table with row-level security. It leaves out the system schemas and the functions.
+For each other kind of adapter, look at the account in the source.
+
+The page also opens for an unavailable adapter. It then shows the source and the
+operations, but not the rights. The page shows no password, and it leaves out each
+`fixedQuery` value of an HTTP operation. It shows each SQL statement as the code holds
+it, so do not write a secret into a statement.
+
+The page reads `GET /v1/admin/connections/<name>`. That route needs a session and
+`zelkova:adapters`. Each load of the page reads the rights from the source, for at most
+5 seconds. The page does not refresh itself.
 
 ### Chat services
 

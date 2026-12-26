@@ -18,6 +18,34 @@ export interface AdapterLifecycle {
    * answers 503 while the list is not empty. An adapter without migrations omits it.
    */
   pendingMigrations?(): readonly string[];
+  /**
+   * States which source the adapter reaches, for the page of the data source in the
+   * console. It must not connect, and it also works before `open`. The console shows each
+   * value, so give no credential.
+   */
+  describe?(): AdapterDescription;
+  /**
+   * Reads from the source what the account of the adapter can access there, for the same
+   * page. The adapter is open. Stop the read when the signal aborts.
+   */
+  grants?(ctx: Pick<AdapterCallContext, 'signal'>): Promise<readonly AdapterGrant[]>;
+}
+
+/** What `describe` returns. */
+export interface AdapterDescription {
+  /** The source, as names and values in display order, for example `{ name: 'Host', value: 'db.internal' }`. */
+  source: ReadonlyArray<{ name: string; value: string }>;
+  /** What each operation sends, by operation name, for example its SQL statement. */
+  statements?: Readonly<Record<string, string>>;
+}
+
+/** One object of the source, for example a table, and what the account of the adapter can do with it. */
+export interface AdapterGrant {
+  name: string;
+  /** The rights in the words of the source, for example `select`. */
+  rights: readonly string[];
+  /** A limit that the rights do not show, for example row-level security. */
+  note?: string;
 }
 
 export interface AdapterOperation { input: z.ZodTypeAny; output?: z.ZodTypeAny; effect: 'read' | 'write' }

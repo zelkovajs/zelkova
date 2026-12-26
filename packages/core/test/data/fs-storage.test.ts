@@ -65,6 +65,10 @@ describe('FileSystemAdapter', () => {
     await adapter.open(null);
   });
 
+  it('describes its mount', () => {
+    expect(new FileSystemAdapter({ mount: '/mnt/nas/reports/' }).describe()).toEqual({ source: [{ name: 'Mount', value: '/mnt/nas/reports' }] });
+  });
+
   it('is a storage adapter that the application module accepts', () => {
     const registry = defineAdapters(adapters);
     expect(registry.get('nas')).toMatchObject({ kind: 'storage', system: 'fs', secret: null });

@@ -12,6 +12,7 @@ export { DatabaseAdapter, StorageAdapter, configureAdapter } from '@zelkovajs/ad
 export type {
   AdapterCallContext,
   AdapterClass,
+  AdapterDescription,
   AdapterKind,
   AdapterLifecycle,
   AdapterOperation,
@@ -79,6 +80,23 @@ export function defineAdapters(adapters: Readonly<Record<string, ConfiguredAdapt
       adapter: name,
       kind: meta.system,
       secret,
+      describe(open) {
+        // An unavailable adapter has no open instance. A constructor does not connect, so a new instance can answer.
+        const instance = (open ?? new target(configured.config)) as DataAdapter | FileAdapter;
+        const described = instance.describe?.();
+        return {
+          type: meta.kind,
+          source: described === undefined ? null : [...described.source],
+          operations:
+            meta.kind === 'storage'
+              ? null
+              : Object.entries((instance as DataAdapter).operations()).map(([operation, { effect }]) => ({
+                  name: operation,
+                  effect,
+                  statement: described?.statements?.[operation] ?? null,
+                })),
+        };
+      },
       async open(credential) {
         const instance = new target(configured.config);
         if (meta.kind === 'database') checkOperations(name, instance as DataAdapter);
