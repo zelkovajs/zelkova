@@ -9,7 +9,7 @@ export const PASSWORD = 'correct horse battery';
 /** The MCP protocol version that the instance serves. */
 const MCP_PROTOCOL_VERSION = '2026-07-28';
 
-/** The MCP Tasks extension. The instance refuses a tool call from a client without it. */
+/** The MCP Tasks extension. Only a client that declares it gets a task. */
 const TASKS_EXTENSION = 'io.modelcontextprotocol/tasks';
 
 /** A console session of one person: the session cookie on the instance at `url`. */

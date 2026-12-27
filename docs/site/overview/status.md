@@ -79,7 +79,7 @@ Zelkova makes some trade-offs on purpose, so that it stays small.
 | Tenancy | One deployment serves one organization | The data of each organization stays in a deployment of its own |
 | Execution | One process serves the requests and executes the runs. A long run keeps its place for its full time | You build, deploy and monitor one image |
 | System store | PostgreSQL only | The queue, the saved steps and the stored results need its features |
-| MCP | Only a client that supports the MCP Tasks extension can call a workflow | Zelkova supports only the latest version of the protocol |
+| MCP | A client without the MCP Tasks extension cannot get the result of a long run or answer its question. It gets a link to the console | The protocol forbids a task for such a client |
 | Progress | A client polls for the status of a run. Zelkova does not stream the progress | A poll is easier to build and to operate |
 | Upgrades | A new workflow version cancels the unfinished runs of the old version, also the runs that wait for an approval | A run never continues under code that it did not start with |
 | Steps | A step runs at least once. A tool that must not run twice fails the run, and does not try again | No system can guarantee one execution with an outside system |
