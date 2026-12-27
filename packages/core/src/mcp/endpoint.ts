@@ -12,7 +12,7 @@ import type { ErrorBody } from '../server/errors.js';
 import type { ServerModules } from '../server/types.js';
 
 import type { McpSettings } from './settings.js';
-import { TASKS_EXTENSION, answerOf, consoleLinkOf, detailedTaskOf, errorResultOf, inputOf, successResultOf, taskOf, toolOf } from './tools.js';
+import { TASKS_EXTENSION, answerOf, consoleLinkOf, detailedTaskOf, errorResultOf, inputOf, successResultOf, taskOf, toolOf, unfinishedResultOf } from './tools.js';
 import type { ToolResult } from './tools.js';
 
 /** The path of the MCP endpoint. */
@@ -207,9 +207,9 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
 
   /**
    * `tools/call`: submits the run, waits a short time for its end, and returns the result or a
-   * task. The check of the client capabilities runs before it.
+   * task. A client without the Tasks extension (`tasks` is false) gets a message in place of the task.
    */
-  const callTool = async (context: RequestContext, name: string, args: Record<string, unknown> | undefined): Promise<CallToolResult> => {
+  const callTool = async (context: RequestContext, name: string, args: Record<string, unknown> | undefined, tasks: boolean): Promise<CallToolResult> => {
     const { caller, requestId } = context;
     return access.scope(async () => {
       let run: RunView;
@@ -240,6 +240,7 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
       }
       if (settled.status === 'succeeded') return successResultOf(settled) as CallToolResult;
       if (settled.status === 'failed') return failedRunResult(settled, requestId) as CallToolResult;
+      if (!tasks) return unfinishedResultOf(settled, publicUrl) as CallToolResult;
       // The Tasks extension: a `CreateTaskResult`. The SDK has no type for it, so the cast.
       return { resultType: 'task', ...taskOf(settled, publicUrl) } as unknown as CallToolResult;
     });
@@ -264,17 +265,8 @@ export function registerMcp(scope: FastifyInstance, options: McpEndpointOptions)
       // The SDK lifts the reserved `_meta` keys off the params, and gives them as the envelope.
       const envelope = (ctx.mcpReq.envelope ?? {}) as Record<string, unknown>;
       const capabilities = envelope[CLIENT_CAPABILITIES_META_KEY] as { extensions?: Record<string, unknown> } | undefined;
-      if (capabilities?.extensions?.[TASKS_EXTENSION] === undefined) {
-        const error = new ZelkovaError(
-          'unsupported_client',
-          `This server runs each workflow as an MCP task. Use a client that declares the extension ${TASKS_EXTENSION}.`,
-        );
-        throw new ProtocolError(ProtocolErrorCode.MissingRequiredClientCapability, 'Missing required client capability', {
-          requiredCapabilities: { extensions: { [TASKS_EXTENSION]: {} } },
-          ...errorBody(error, context.requestId),
-        });
-      }
-      return callTool(context, request.params.name, request.params.arguments);
+      const tasks = capabilities?.extensions?.[TASKS_EXTENSION] !== undefined;
+      return callTool(context, request.params.name, request.params.arguments, tasks);
     });
     // The SDK has no Tasks runtime for a server, so Zelkova serves the three methods of the extension.
     // The SDK adds `resultType: "complete"` to each result.
