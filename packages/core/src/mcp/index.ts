@@ -23,5 +23,6 @@ export {
   taskResultOf,
   taskStatusOf,
   toolOf,
+  unfinishedResultOf,
 } from './tools.js';
 export type { DetailedTask, InputRequest, McpTool, TaskBase, TaskError, TaskStatus, ToolResult } from './tools.js';

@@ -1,7 +1,7 @@
 import type { RequestId, RunId, RunStatus, RunView, StartableWorkflow } from '../contracts/index.js';
 import type { ErrorBody } from '../server/errors.js';
 
-/** The name of the MCP Tasks extension. A client must declare it to call a tool. */
+/** The name of the MCP Tasks extension. Only a client that declares it gets a task. */
 export const TASKS_EXTENSION = 'io.modelcontextprotocol/tasks';
 /** The only MCP protocol version that Zelkova serves. */
 export const MCP_PROTOCOL_VERSION = '2026-07-28';
@@ -299,6 +299,22 @@ export function successResultOf(run: RunView): ToolResult {
     ...(isJsonObject(run.result) ? { structuredContent: run.result } : {}),
     isError: false,
   };
+}
+
+/**
+ * The tool result of a run that did not succeed or fail in the quick-run wait, for a
+ * client without the Tasks extension. That client cannot follow a task. So the text
+ * tells its model not to call the tool again, and it gives the console link.
+ */
+export function unfinishedResultOf(run: RunView, publicUrl: string): ToolResult {
+  if (run.status === 'cancelled') return { content: [{ type: 'text', text: statusMessageOf(run, publicUrl) }], isError: true };
+  const link = consoleLinkOf(publicUrl, run.id);
+  const state =
+    run.status === 'waiting'
+      ? `waits for an answer.${run.wait === undefined ? '' : ` The question: ${questionOf(run, run.wait)}`} A person must answer it in the Zelkova console: ${link} The run continues after that answer.`
+      : `is still in progress, and it continues. Its result will show in the Zelkova console: ${link}`;
+  const text = `${nameOf(run)} ${state} Do not call this tool again for the same request, because each call starts a new run. Give the link to the person.`;
+  return { content: [{ type: 'text', text }], isError: false };
 }
 
 /** A tool error with the error body of the core contracts, as text and as structured content. */
