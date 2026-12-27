@@ -63,6 +63,16 @@ describe('the access log of /mcp', () => {
     expect(text).not.toContain('wait_');
   });
 
+  it('gives a message and no task to a client without the Tasks extension, with no quick-run wait', async () => {
+    const params = { name: 'monthly-sales-report', arguments: { month: '1987-06' } };
+    const { headers, body } = rpcRequest('tools/call', params, { token, capabilities: {} });
+    const response = await server.fastify.inject({ method: 'POST', url: '/mcp', headers, payload: body });
+    const { result } = response.json<{ result: { resultType: string; isError: boolean; content: { text: string }[] } }>();
+    expect(result.resultType).not.toBe('task');
+    expect(result.isError).toBe(false);
+    expect(result.content[0]!.text).toContain('Do not call this tool again');
+  });
+
   it('holds the MCP method of a request that has no valid token', async () => {
     const { headers, body } = rpcRequest('tools/list', {}, { token: null });
     const response = await server.fastify.inject({ method: 'POST', url: '/mcp', headers, payload: body });

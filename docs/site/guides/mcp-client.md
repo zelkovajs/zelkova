@@ -24,10 +24,10 @@ service, such as the claude.ai website, cannot reach an address in a private net
 The MCP server speaks only the MCP protocol version `2026-07-28`. It refuses an older
 version with the HTTP status `400` and the JSON-RPC error `-32022`.
 
-The client must also declare the MCP Tasks extension, `io.modelcontextprotocol/tasks`.
-The server refuses a tool call from a client without it. The error is the JSON-RPC
-error `-32021`, and `data.error.code` is `unsupported_client`. The server starts no run
-for such a call.
+The MCP Tasks extension, `io.modelcontextprotocol/tasks`, is optional. A client that
+declares it can follow a long run and answer its questions. A client without it can
+still call each tool. [A client without the Tasks extension](#a-client-without-the-tasks-extension)
+states what such a client gets.
 
 ## The tools
 
@@ -63,6 +63,19 @@ then starts no run.
 
 The MCP server has no idempotency key. If a client sends a call again after a network
 failure, the instance can start a second run.
+
+### A client without the Tasks extension
+
+Such a client gets the same result or tool error if the run ends in the time of
+`mcp.quickRunWait`. It never gets a task. If the run does not end in that time, or if
+it waits for an answer, the client gets a text message.
+
+The message names the run and holds the link to the run in the console. It also holds
+the question of a wait. It tells the model not to call the tool again, because each
+call starts a new run.
+
+The run continues after the message. The client cannot get the result later, so open
+the link to see the result or to answer the question.
 
 ## Follow a task
 
@@ -108,7 +121,7 @@ the console. The server refuses an update that holds an answer to such a questio
 
 | Setting | What it does |
 | --- | --- |
-| `mcp.quickRunWait` | How long a tool call waits for its run. `0s` always returns a task |
+| `mcp.quickRunWait` | How long a tool call waits for its run. With `0s`, the call does not wait: it returns a task, or a message to a client without the Tasks extension |
 | `mcp.toolsListTtl` | How long a client may keep the list of tools |
 
 [The configuration reference](../reference/configuration.md) lists each setting.

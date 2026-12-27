@@ -290,7 +290,7 @@ export const CONFIG_SCHEMA = z.strictObject({
   mcp: z.strictObject({
     quickRunWait: optional(
       duration,
-      'How long an MCP tool call waits for its run. A run that ends in this time returns its result. Each other run returns a task. `0s` always returns a task.',
+      'How long an MCP tool call waits for its run. A run that ends in this time returns its result. For each other run, the client gets a task, or a message if it does not declare the MCP Tasks extension. With `0s`, the call does not wait.',
     ),
     toolsListTtl: optional(duration, 'How long an MCP client may keep the list of tools. `0s` lets it keep no list.'),
   }),

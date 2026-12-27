@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 import { NonRetryableError, Workflow, ZelkovaModule, defineRoles } from '../../src/index.js';
 import type { WorkflowContext } from '../../src/index.js';
-import type { AccountId, Caller } from '../../src/contracts/index.js';
+import type { AccountId, Caller, RunId } from '../../src/contracts/index.js';
 import { MCP_PROTOCOL_VERSION, TASKS_EXTENSION } from '../../src/mcp/index.js';
 import { startTestInstance } from '../../src/testing/index.js';
 import type { TestInstance } from '../../src/testing/index.js';
@@ -44,7 +44,7 @@ class AskMonth {
 @Workflow({ name: 'slow', description: 'Takes about two seconds.', input: z.object({}), version: 1, permissions: [] })
 class Slow {
   async run(_input: unknown, ctx: WorkflowContext): Promise<unknown> {
-    await ctx.step('sleep', () => new Promise((resolve) => setTimeout(resolve, 2_000)));
+    await ctx.step('sleep', () => new Promise((resolve) => setTimeout(() => resolve(null), 2_000)));
     return { done: true };
   }
 }
@@ -224,14 +224,48 @@ describe('the MCP server', () => {
     expect(await runCount()).toBe(before);
   });
 
-  it('refuses a client without the Tasks extension with -32021, and starts no run', async () => {
-    const before = await runCount();
-    const response = await rpc('tools/call', { name: 'greet', arguments: { name: 'Ada' } }, { capabilities: {} });
-    const error = response.body['error'];
-    expect(error.code).toBe(-32021);
-    expect(error.data.requiredCapabilities).toEqual({ extensions: { [TASKS_EXTENSION]: {} } });
-    expect(error.data.error.code).toBe('unsupported_client');
-    expect(await runCount()).toBe(before);
+  describe('for a client without the Tasks extension', () => {
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const response = await rpc('tools/call', { name, arguments: args }, { capabilities: {} });
+      expect(response.status).toBe(200);
+      const result = response.body['result'];
+      expect(result.resultType).not.toBe('task');
+      return result;
+    };
+
+    it('returns the result of a quick run', async () => {
+      const result = await call('greet', { name: 'Ada' });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toEqual({ greeting: 'Hello, Ada.' });
+    });
+
+    it('returns a tool error for a run that failed', async () => {
+      const result = await call('broken');
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent.error.code).toBe('non_retryable');
+    });
+
+    it('returns a message with the console link for a slow run, and the run continues', async () => {
+      const result = await call('slow');
+      expect(result.isError).toBe(false);
+      const text: string = result.content[0].text;
+      expect(text).toContain('is still in progress');
+      expect(text).toContain('Do not call this tool again');
+      const id = /run_[A-Za-z0-9_-]+/.exec(text)![0];
+      expect(text).toContain(`${instance.url}/runs/${id}`);
+      const db = instance.app.modules()!.store.db;
+      await expect
+        .poll(async () => (await db.selectFrom('runs').select('status').where('id', '=', id as RunId).executeTakeFirstOrThrow()).status, { timeout: 15_000 })
+        .toBe('succeeded');
+    });
+
+    it('returns the question and the console link for a run that waits', async () => {
+      const result = await call('ask-month');
+      expect(result.isError).toBe(false);
+      expect(result.content[0].text).toContain('The question: Which month?');
+      expect(result.content[0].text).toContain(`${instance.url}/runs/run_`);
+      expect(result.content[0].text).toContain('Do not call this tool again');
+    });
   });
 
   it('serves the SDK client on 2026-07-28', async () => {

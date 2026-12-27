@@ -3,7 +3,7 @@ import type { Duration } from '../contracts/index.js';
 
 /** The `mcp.*` settings. */
 export interface McpSettingsInput {
-  /** `mcp.quickRunWait`: how long `tools/call` waits for a run before it returns a task. */
+  /** `mcp.quickRunWait`: how long `tools/call` waits for a run before it returns a task or a message. */
   quickRunWait?: Duration;
   /** `mcp.toolsListTtl`: how long a client may keep the result of `tools/list`. */
   toolsListTtl?: Duration;
@@ -22,7 +22,7 @@ export const MCP_SETTING_DEFAULTS = {
 
 /**
  * Applies the defaults and parses the values. A value of `0s` is valid: `tools/call`
- * then returns a task at once, and a client keeps no list of tools.
+ * then returns a task or a message at once, and a client keeps no list of tools.
  * @throws {ZelkovaError} `invalid_input` if a value is not a duration. Startup then stops.
  */
 export function resolveMcpSettings(input: McpSettingsInput = {}): McpSettings {

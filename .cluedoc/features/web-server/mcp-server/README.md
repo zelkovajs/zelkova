@@ -47,7 +47,7 @@ flowchart TB
 
 ## Abstract
 
-The MCP server shows each [workflow](../../../terms/workflow/README.md) that a [caller](../../../terms/caller/README.md) may start as an MCP tool. A tool call starts a [run](../../../terms/run/README.md). A quick run returns its result in the call, and a longer run returns an MCP task. The client follows, answers and cancels the task with the three methods of the Tasks extension.
+The MCP server shows each [workflow](../../../terms/workflow/README.md) that a [caller](../../../terms/caller/README.md) may start as an MCP tool. A tool call starts a [run](../../../terms/run/README.md). A quick run returns its result in the call, and a longer run returns an MCP task. A client without the Tasks extension gets a message with the console link in place of the task. A client with the extension follows, answers and cancels the task with the three methods of the Tasks extension.
 
 ## Introduction
 
@@ -111,16 +111,18 @@ The list follows the permissions of the caller. So the result has `cacheScope: "
 
 ```mermaid
 flowchart TB
-    start["tools/call"] --> caps{"Client declares the Tasks extension?"}
-    caps -->|no| e32021["JSON-RPC -32021, data.error.code unsupported_client, no run"]
-    caps -->|yes| submit["router.submit, trigger mcp"]
+    start["tools/call"] --> submit["router.submit, trigger mcp"]
     submit -->|"error before the run"| toolerr["tool error with the error body"]
     submit --> settle["runs.settle up to mcp.quickRunWait"]
     settle --> status{"Run status"}
     status -->|succeeded| result["result as JSON text, and structuredContent for an object"]
     status -->|failed| failed["tool error: code, message, runId, details.step"]
-    status -->|"queued, running, waiting, cancelled"| task["CreateTaskResult, resultType task"]
+    status -->|"queued, running, waiting, cancelled"| caps{"Client declares the Tasks extension?"}
+    caps -->|yes| task["CreateTaskResult, resultType task"]
+    caps -->|no| message["text message with the console link"]
 ```
+
+The extension forbids a task for a client that does not declare it. So `unfinishedResultOf` gives that client a normal tool result with a text. The text names the run, its state, the question of a wait and the console link. It tells the model not to call the tool again, because each call starts a new run. The run continues. A cancelled run gives a tool error with its status message.
 
 The task has the base fields of the Tasks extension. The task ID is the run ID. `ttlMs` is `null`, because the task lives as long as its run, and `pollIntervalMs` is 2000.
 
@@ -134,7 +136,7 @@ The task has the base fields of the Tasks extension. The task ID is the run ID. 
 
 The manual run of decision 0003 found that the model of Claude Code does not see the forms and the links of the client. So the status message stands alone. It names the run, the workflow and the state, the question of a [wait](../../../terms/wait/README.md), and the console link `<publicUrl>/runs/<id>`.
 
-A shutdown ends the wait of a quick run at once, and the call then returns the task.
+A shutdown ends the wait of a quick run at once, and the call then returns the task or the message.
 
 ### The task methods
 
@@ -173,7 +175,7 @@ The manual run of decision 0003 found that Claude Code answers a URL elicitation
 
 | Setting | Default | Use |
 | --- | --- | --- |
-| `mcp.quickRunWait` | `10s` | how long a call waits for its run; `0s` always returns a task |
+| `mcp.quickRunWait` | `10s` | how long a call waits for its run; `0s` does not wait, so the call returns a task or a message |
 | `mcp.toolsListTtl` | `60s` | the `ttlMs` of `tools/list` |
 
 ## Conclusion
