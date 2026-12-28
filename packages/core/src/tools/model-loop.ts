@@ -255,11 +255,11 @@ function imageParts(images: unknown, model: string): ContentPart[] {
   if (!Array.isArray(images)) throw new ZelkovaError('invalid_input', 'The field images of a model call must be a list.', { model, field: 'images' });
   return (images as unknown[]).map((raw, index) => {
     const image = (typeof raw === 'object' && raw !== null ? raw : {}) as { url?: unknown; mediaType?: unknown; data?: unknown };
-    if (typeof image.url === 'string' && image.data === undefined && URL.canParse(image.url) && new URL(image.url).protocol === 'https:') {
+    if (typeof image.url === 'string' && image.data === undefined && /^https:\/\/\S+$/i.test(image.url) && URL.canParse(image.url)) {
       return { type: 'image', image: { url: image.url } };
     }
     const mediaType = IMAGE_MEDIA_TYPES.find((type) => type === image.mediaType);
-    if (image.url === undefined && mediaType !== undefined && typeof image.data === 'string' && image.data !== '' && /^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
+    if (image.url === undefined && mediaType !== undefined && typeof image.data === 'string' && image.data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
       return { type: 'image', image: { mediaType, data: image.data } };
     }
     throw new ZelkovaError(

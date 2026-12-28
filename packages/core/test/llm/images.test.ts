@@ -30,7 +30,7 @@ afterEach(async () => {
 });
 
 async function testing(llm: ModelAdapter = scriptedLlm([{ text: 'A cat.' }])): Promise<TestingModule> {
-  const made = await createTestingModule({ workflows: [Look, DescribePhoto], llm });
+  const made = await createTestingModule({ workflows: [Look, DescribePhoto], tools: [], llm });
   modules.push(made);
   return made;
 }
@@ -66,10 +66,13 @@ describe('the images of a model call', () => {
     ['an http URL', [{ url: 'http://example.com/secret.jpg' }]],
     ['a data URL', [{ url: 'data:image/png;base64,secret' }]],
     ['no URL', [{ url: 'secret' }]],
+    ['a URL with a line end', [{ url: 'https://example.com/secret.jpg\n' }]],
+    ['a URL without a host', [{ url: 'https://:secret' }]],
     ['a URL and data', [{ url: 'https://example.com/secret.jpg', mediaType: 'image/png', data: 'AAAA' }]],
     ['a wrong media type', [{ mediaType: 'image/tiff', data: 'AAAA' }]],
     ['no media type', [{ data: 'AAAA' }]],
     ['empty data', [{ mediaType: 'image/png', data: '' }]],
+    ['base64 that was cut off', [{ mediaType: 'image/png', data: 'iVBORw0KGgo' }]],
     ['data that is not base64', [{ mediaType: 'image/png', data: 'data:image/png;base64,secret' }]],
   ])('refuses %s before the model call, and does not show the value', async (_name, wrong) => {
     const t = await testing();

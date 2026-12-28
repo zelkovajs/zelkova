@@ -1435,6 +1435,16 @@ describe('chat calls', () => {
     expect(config.calls).toHaveLength(0);
   });
 
+  it('refuses an image for a model without image support, with the reason', async () => {
+    const config = scripted([]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+
+    const request = { instructions: 'Chat.', input: 'x', images: [{ url: 'https://example.com/cat.jpg' }] };
+    const error = await chatError(() => chatClient(provider, sessionCaller(h.alice)).generate(request));
+    expect(error).toEqual({ code: 'invalid_input', details: { model: 'default', reason: 'images_not_supported' } });
+    expect(config.calls).toHaveLength(0);
+  });
+
   it('no prompt or response text of a chat call appears in model_calls or in a log entry', async () => {
     const marker = 'MARKER-15-chat';
     const config = scripted([{ text: `${marker} response` }]);

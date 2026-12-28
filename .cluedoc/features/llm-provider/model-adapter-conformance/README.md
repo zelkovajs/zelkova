@@ -57,7 +57,7 @@ The fake has a key that it accepts. Each other key is a rejected key. The fake a
 | Output limit | A reply that stops at the output limit has the stop reason "max tokens". |
 | Token counts | The input, output and cached input tokens of the vendor reach the response. |
 | Structured output | The adapter sends the schema only if it supports structured output. |
-| Images | An image with a URL and an image with data reach the fake before the text. The suite skips this check for an adapter without images. |
+| Images | An image with a URL and an image with data reach the fake with the text. The suite skips this check for an adapter without images. |
 | Tool round trip | A tool call reply becomes tool call parts with the stop reason "tool calls". The response survives a save as JSON. The next request carries the tool calls and the tool results back to the fake. The suite skips this check for an adapter without tools. |
 | Error map | Rate limit, overload, server error, rejected key and too long request each become their Zelkova error. |
 | Aborted signal | An aborted signal stops the call before it starts. An abort during a call closes the request. |

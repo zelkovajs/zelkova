@@ -341,6 +341,22 @@ describe('the OpenAI-compatible adapter', () => {
     await adapter.close();
   });
 
+  it('sends the images of a user message in their place', () => {
+    const content: Message['content'] = [
+      { type: 'image', image: { url: 'https://example.com/cat.jpg' } },
+      { type: 'image', image: { mediaType: 'image/png', data: 'iVBORw0KGgo=' } },
+      { type: 'text', text: 'What is this?' },
+    ];
+    expect(toBody(MODEL, { ...base, system: '', messages: [{ role: 'user', content }] }, options).messages).toEqual([{
+      role: 'user',
+      content: [
+        { type: 'image_url', image_url: { url: 'https://example.com/cat.jpg' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+        { type: 'text', text: 'What is this?' },
+      ],
+    }]);
+  });
+
   it('drops a vendor part of a different vendor, and refuses a part in the wrong role', () => {
     const messages = toBody(MODEL, {
       ...base,

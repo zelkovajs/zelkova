@@ -223,6 +223,22 @@ describe('the Anthropic adapter', () => {
     await adapter.close();
   });
 
+  it('sends the images of a user message in their place', () => {
+    const content: Parameters<typeof toParams>[1]['messages'][number]['content'] = [
+      { type: 'image', image: { url: 'https://example.com/cat.jpg' } },
+      { type: 'image', image: { mediaType: 'image/png', data: 'iVBORw0KGgo=' } },
+      { type: 'text', text: 'What is this?' },
+    ];
+    expect(toParams(MODEL, { system: '', messages: [{ role: 'user', content }], maxOutputTokens: 10 }, true).messages).toEqual([{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'url', url: 'https://example.com/cat.jpg' } },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+        { type: 'text', text: 'What is this?' },
+      ],
+    }]);
+  });
+
   it('drops a vendor part of a different vendor, and refuses a part in the wrong role', () => {
     const params = toParams(MODEL, {
       system: '',
