@@ -1,5 +1,7 @@
 import type { z } from 'zod';
 
+import type { ModelImage } from '@zelkovajs/adapter-kit/contracts';
+
 import type { Permission } from '../contracts/index.js';
 
 // The types in this file are the public interface of the LLM provider. `LlmProvider`
@@ -10,6 +12,7 @@ export interface GenerateRequest<S extends z.ZodTypeAny | undefined = undefined>
   model?: string;                     // a registered name; default llm.defaultModel
   instructions: string;               // the system prompt
   input: unknown;                     // a string, or JSON-serializable data sent as JSON
+  images?: readonly ModelImage[];     // the model reads them before the input; refused for a model without image support
   tools?: readonly string[];          // registry names offered to the model; refused until milestone 3
   approval?: { from?: { permission: Permission; excludeStarter?: boolean } }; // who may approve an action call; default the run's starter
   output?: S;                         // a zod schema for structured output

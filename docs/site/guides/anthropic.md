@@ -71,6 +71,7 @@ change of the key stops the old retries and opens the adapter with the new key.
 | Feature | Support |
 | --- | --- |
 | Text | Yes |
+| [Images](./model-images.md) | Yes, if the Models API reports the support for the model |
 | Tools | Yes. The adapter sends the offered tools, returns each tool call and sends each tool result back |
 | Structured output | Yes, if the Models API reports the support for the model. Else the adapter does not send the schema |
 | Extended thinking | The adapter keeps each thinking block, and sends it back in the tool loop |

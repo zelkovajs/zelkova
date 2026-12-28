@@ -569,6 +569,7 @@ export interface ModelCapabilities {
   tools: boolean;
   structuredOutput: boolean;
   contextTokens: number;
+  images: boolean;
 }
 
 /**

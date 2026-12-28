@@ -38,7 +38,7 @@ Many runtimes copy the API of OpenAI, but each runtime supports a different part
 
 The adapter sends HTTP requests itself, with the fetch function of the platform. It uses no vendor SDK. Thus the package has no run-time dependency other than the adapter kit.
 
-No runtime reports through this API which features a model supports. So the configuration of each model holds three capabilities: [tool](../../../terms/tool/README.md) support, structured output and the context size. The configuration can also hold a base URL and the name of the field for the output limit.
+No runtime reports through this API which features a model supports. So the configuration of each model holds four capabilities: [tool](../../../terms/tool/README.md) support, structured output, images and the context size. A message without an image goes as a plain string, because some runtimes accept only a string. The configuration can also hold a base URL and the name of the field for the output limit.
 
 ## Related Work
 

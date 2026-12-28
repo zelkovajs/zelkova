@@ -37,8 +37,8 @@ const fakeProxy = {
 
 beforeAll(async () => {
   fake = await startFakeAnthropic([
-    { id: MODEL, maxInputTokens: 1_000_000, structuredOutputs: true },
-    { id: NO_SCHEMA_MODEL, maxInputTokens: 200_000, structuredOutputs: false },
+    { id: MODEL, maxInputTokens: 1_000_000, structuredOutputs: true, imageInput: true },
+    { id: NO_SCHEMA_MODEL, maxInputTokens: 200_000, structuredOutputs: false, imageInput: false },
   ]);
 });
 
@@ -87,9 +87,9 @@ describe('the Anthropic adapter', () => {
 
   it('reads the context size and structured output from the Models API at open', async () => {
     const adapter = new AnthropicModel({ model: MODEL, baseUrl: fake.baseUrl });
-    expect(adapter.capabilities).toEqual({ tools: true, structuredOutput: false, contextTokens: DEFAULT_CONTEXT_TOKENS });
+    expect(adapter.capabilities).toEqual({ tools: true, structuredOutput: false, contextTokens: DEFAULT_CONTEXT_TOKENS, images: false });
     await adapter.open(fake.credential);
-    expect(adapter.capabilities).toEqual({ tools: true, structuredOutput: true, contextTokens: 1_000_000 });
+    expect(adapter.capabilities).toEqual({ tools: true, structuredOutput: true, contextTokens: 1_000_000, images: true });
     await adapter.close();
   });
 
@@ -223,6 +223,22 @@ describe('the Anthropic adapter', () => {
     await adapter.close();
   });
 
+  it('sends the images of a user message in their place', () => {
+    const content: Parameters<typeof toParams>[1]['messages'][number]['content'] = [
+      { type: 'image', image: { url: 'https://example.com/cat.jpg' } },
+      { type: 'image', image: { mediaType: 'image/png', data: 'iVBORw0KGgo=' } },
+      { type: 'text', text: 'What is this?' },
+    ];
+    expect(toParams(MODEL, { system: '', messages: [{ role: 'user', content }], maxOutputTokens: 10 }, true).messages).toEqual([{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'url', url: 'https://example.com/cat.jpg' } },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+        { type: 'text', text: 'What is this?' },
+      ],
+    }]);
+  });
+
   it('drops a vendor part of a different vendor, and refuses a part in the wrong role', () => {
     const params = toParams(MODEL, {
       system: '',
@@ -245,6 +261,7 @@ describe('the Anthropic adapter', () => {
     expect(refused({ role: 'user', content: [{ type: 'tool_call', id: 'c', name: 'n', input: {} }] })).toThrow(invalid);
     expect(refused({ role: 'assistant', content: [{ type: 'tool_result', callId: 'c', content: '{}', isError: false }] })).toThrow(invalid);
     expect(refused({ role: 'tool', content: [{ type: 'text', text: 'x' }] })).toThrow(invalid);
+    expect(refused({ role: 'assistant', content: [{ type: 'image', image: { url: 'https://example.com/a.jpg' } }] })).toThrow(invalid);
     expect(refused({ role: 'user', content: [{ type: 'vendor', vendor: 'anthropic', data: { type: 'thinking', thinking: '', signature: 's' } }] })).toThrow(invalid);
     expect(refused({ role: 'assistant', content: [{ type: 'vendor', vendor: 'anthropic', data: { type: 'unknown' } }] })).toThrow(invalid);
   });

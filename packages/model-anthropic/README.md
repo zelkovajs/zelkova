@@ -72,6 +72,7 @@ answered has no `servedBy`, and its cost does not change.
 | Feature | Support |
 | --- | --- |
 | Text | Yes |
+| Images | Yes, if the model supports them. `open` reads this from the Models API |
 | Structured output | Yes, if the model supports it. `open` reads this from the Models API |
 | Tools | Yes. The adapter sends the offered tools, returns each tool call and sends each tool result back |
 | Extended thinking | The adapter keeps each thinking block in a `vendor` part, and sends it back in the tool loop |

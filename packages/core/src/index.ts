@@ -65,5 +65,5 @@ export type { Effect, OperationTool, Registry, ToolClass, ToolContext, ToolDefin
 export { LlmClient } from './llm/index.js';
 export type { GenerateRequest, GenerateResult, Usage } from './llm/index.js';
 // `@zelkovajs/adapter-kit/contracts` owns the contracts of each adapter. Application code
-// uses these four types of the kit, so this package exports them again.
-export type { ConfiguredAdapter, ConfiguredModel, FileInfo, FileObject } from '@zelkovajs/adapter-kit/contracts';
+// uses these five types of the kit, so this package exports them again.
+export type { ConfiguredAdapter, ConfiguredModel, FileInfo, FileObject, ModelImage } from '@zelkovajs/adapter-kit/contracts';

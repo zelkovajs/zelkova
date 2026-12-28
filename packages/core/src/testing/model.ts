@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ZelkovaError } from '../contracts/index.js';
 import type { ErrorCode } from '../contracts/index.js';
 import { retryDelayMs } from '../llm/index.js';
-import type { AdapterCallContext, ModelAdapter, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
+import type { AdapterCallContext, ModelAdapter, ModelImage, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 
 /** What the fake of the vendor API does at the next call to `complete`. */
 export type FakeModelReply =
@@ -34,6 +34,8 @@ export interface FakeReceivedRequest {
   responseSchema: object | undefined;
   /** The names of the tools that the request offered. A fake of an adapter without tools can omit it. */
   tools?: string[];
+  /** Each image of each message, in order. A fake of an adapter without image support can omit it. */
+  images?: ModelImage[];
   /** Each tool call of each message, in order. A fake of an adapter without tools can omit it. */
   toolCalls?: Array<{ id: string; name: string; input: unknown }>;
   /** Each tool result of each message, in order. A fake of an adapter without tools can omit it. */
@@ -164,6 +166,22 @@ export function modelAdapterConformance(make: () => Promise<ModelAdapter>, fake:
         const [sent] = fake.received();
         if (adapter.capabilities.structuredOutput) expect(sent?.responseSchema).toEqual(schema);
         else expect(sent?.responseSchema).toBeUndefined();
+      } finally {
+        await adapter.close();
+      }
+    });
+
+    it('sends an image with a URL and an image with data', async ({ skip }) => {
+      const adapter = await opened();
+      try {
+        if (adapter.capabilities.images !== true) skip();
+        const images: ModelImage[] = [{ url: 'https://example.com/cat.jpg' }, { mediaType: 'image/png', data: 'iVBORw0KGgo=' }];
+        fake.reply({ kind: 'text', text: 'A cat' });
+        const content = [...images.map((image) => ({ type: 'image' as const, image })), { type: 'text' as const, text: 'What is this?' }];
+        await adapter.complete(request({ messages: [{ role: 'user', content }] }), ctx());
+        const [sent] = fake.received();
+        expect(sent?.images).toEqual(images);
+        expect(sent?.messages).toEqual([{ role: 'user', text: 'What is this?' }]);
       } finally {
         await adapter.close();
       }

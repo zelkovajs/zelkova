@@ -1819,7 +1819,7 @@ describe('the model administration endpoints', () => {
           available: true,
           lastErrorCode: null,
           lastErrorAt: null,
-          capabilities: { tools: false, structuredOutput: true, contextTokens: 1_000 },
+          capabilities: { tools: false, structuredOutput: true, contextTokens: 1_000, images: false },
           price: { inputPerMTok: 1, outputPerMTok: 2 },
         },
       ],
