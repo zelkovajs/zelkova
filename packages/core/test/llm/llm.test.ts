@@ -824,7 +824,7 @@ describe('the allowed setting and the model permission', () => {
         available: true,
         lastErrorCode: null,
         lastErrorAt: null,
-        capabilities: { tools: false, structuredOutput: false, contextTokens: 100_000 },
+        capabilities: { tools: false, structuredOutput: false, contextTokens: 100_000, images: false },
         price,
       },
       {
@@ -1432,6 +1432,16 @@ describe('chat calls', () => {
     const request = { instructions: 'Chat.', input: 'x', tools: ['lookup_customer'] };
     const error = await chatError(() => chatClient(provider, sessionCaller(h.alice)).generate(request));
     expect(error).toMatchObject({ code: 'invalid_input', details: { field: 'tools' } });
+    expect(config.calls).toHaveLength(0);
+  });
+
+  it('refuses an image for a model without image support, with the reason', async () => {
+    const config = scripted([]);
+    const { h, llm: provider } = await start({ models: { default: ScriptedModel.configure(config) } });
+
+    const request = { instructions: 'Chat.', input: 'x', images: [{ url: 'https://example.com/cat.jpg' }] };
+    const error = await chatError(() => chatClient(provider, sessionCaller(h.alice)).generate(request));
+    expect(error).toEqual({ code: 'invalid_input', details: { model: 'default', reason: 'images_not_supported' } });
     expect(config.calls).toHaveLength(0);
   });
 

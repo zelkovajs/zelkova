@@ -205,7 +205,8 @@ The adapter has two more members:
 
 - `capabilities` states whether the model supports tools and structured output, and
   the size of its context in tokens. If `structuredOutput` is `false`, do not send
-  `responseSchema` to the vendor.
+  `responseSchema` to the vendor. The optional field `images` states whether the model
+  reads [images](./model-images.md). Without it, the LLM provider refuses an image.
 - `complete(request, ctx)` sends one request to the model, and returns the reply, the
   stop reason and the token counts.
 
@@ -324,6 +325,7 @@ The suite deletes each file that it wrote.
 `modelAdapterConformance(make, fake)` checks a plain reply, the stop reasons, the
 token counts, the response schema, the tool round trip, the error map, the abort and a
 bad key. If `capabilities.tools` is `false`, the suite skips the tool round trip.
+Without `capabilities.images`, it skips the check of the images.
 
 <<< ../../../examples/custom-adapter/test/adapters.test.ts#model
 
@@ -331,7 +333,7 @@ The second argument is a `ModelAdapterFake`. Write one for your vendor. The suit
 tells the fake what to answer next, and reads the requests that the fake received.
 For the tool round trip, the fake must answer a `tool_call` reply with the tool calls.
 It must also fill `tools`, `toolCalls` and `toolResults` in each request that it
-received.
+received. If the adapter supports images, the fake must fill `images` too.
 The example implements it in
 [`test/support/fake-service.ts`](https://github.com/zelkovajs/zelkova/blob/staging/examples/custom-adapter/test/support/fake-service.ts).
 
@@ -348,7 +350,7 @@ The package of the example has these fields:
 
 - `peerDependencies` holds `@zelkovajs/adapter-kit`. The example is a part of the
   Zelkova repository, so it uses `workspace:^`. In your own package, write a version
-  range, for example `^0.17.0`. Use the version of `@zelkovajs/core` in the application.
+  range, for example `^0.18.0`. Use the version of `@zelkovajs/core` in the application.
 - `devDependencies` holds `@zelkovajs/adapter-kit` for the build. It also holds
   `@zelkovajs/core` and `vitest` for the tests.
 - `dependencies` holds the libraries that the adapter imports, for example `zod`.
