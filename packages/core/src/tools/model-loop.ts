@@ -12,6 +12,7 @@ import type {
   TurnInput,
   Usage,
 } from '../llm/index.js';
+import { IMAGE_MEDIA_TYPES } from '@zelkovajs/adapter-kit/contracts';
 import type { ContentPart, Message, ModelConfig, ModelRequest, ModelResponse } from '@zelkovajs/adapter-kit/contracts';
 import type { RunHooks } from '../runtime/index.js';
 
@@ -161,7 +162,7 @@ async function generate(
     ? `${request.instructions}\n\nReply with only a JSON value that matches this JSON Schema, and no other text:\n${JSON.stringify(jsonSchema)}`
     : request.instructions;
 
-  const messages: Message[] = [...structuredClone(history), { role: 'user', content: [{ type: 'text', text: inputText(request.input) }] }];
+  const messages: Message[] = [...structuredClone(history), { role: 'user', content: [...imageParts(request.images, modelName), { type: 'text', text: inputText(request.input) }] }];
   const usage: Usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costUsd: 0 };
   let corrected = false;
 
@@ -243,6 +244,30 @@ function positive(field: string, value: number): number {
     throw new ZelkovaError('invalid_input', `The field ${field} of a model call must be a whole number of 1 or more.`, { field });
   }
   return value;
+}
+
+/**
+ * The parts of the images of a request. They come before the text, as the vendors recommend.
+ * @throws {ZelkovaError} `invalid_input` for an image that no vendor accepts. The message does not hold the URL or the data.
+ */
+function imageParts(images: unknown, model: string): ContentPart[] {
+  if (images === undefined) return [];
+  if (!Array.isArray(images)) throw new ZelkovaError('invalid_input', 'The field images of a model call must be a list.', { model, field: 'images' });
+  return (images as unknown[]).map((raw, index) => {
+    const image = (typeof raw === 'object' && raw !== null ? raw : {}) as { url?: unknown; mediaType?: unknown; data?: unknown };
+    if (typeof image.url === 'string' && image.data === undefined && URL.canParse(image.url) && new URL(image.url).protocol === 'https:') {
+      return { type: 'image', image: { url: image.url } };
+    }
+    const mediaType = IMAGE_MEDIA_TYPES.find((type) => type === image.mediaType);
+    if (image.url === undefined && mediaType !== undefined && typeof image.data === 'string' && image.data !== '' && /^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
+      return { type: 'image', image: { mediaType, data: image.data } };
+    }
+    throw new ZelkovaError(
+      'invalid_input',
+      `Image ${index + 1} of the model call must have an https "url", or "data" as base64 with a "mediaType" of ${IMAGE_MEDIA_TYPES.join(', ')}.`,
+      { model, field: 'images', index },
+    );
+  });
 }
 
 /** A string goes to the model as it is. Other data goes as JSON. */

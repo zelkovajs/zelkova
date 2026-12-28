@@ -49,9 +49,9 @@ The configuration has the model ID of the vendor, the name of the stored key, an
 The provider opens the adapter with the stored key. The adapter then asks the Models API for the model. This request has two purposes:
 
 - A rejected key or an unknown model fails at open, not at the first turn. The model then becomes unavailable.
-- The reply gives the context size of the model and tells if the model supports structured output.
+- The reply gives the context size of the model and tells if the model supports structured output and images.
 
-Before open, the adapter reports a context size of 200,000 tokens and no structured output. It always reports tool support. If the key is missing, open fails as "source unavailable".
+Before open, the adapter reports a context size of 200,000 tokens, no structured output and no images. It always reports tool support. If there is no key, open fails as "source unavailable".
 
 The open ends within 30 seconds. After that time, it fails as "source unavailable" with the reason `timeout`. The request of each turn keeps the SDK timeout of 10 minutes, because the provider sets its own call timeout.
 
@@ -73,7 +73,7 @@ sequenceDiagram
     end
 ```
 
-The adapter sends the system prompt, the messages, the tools and the output limit. If the model supports structured output and the request has a schema, the adapter also sends the schema. It sends the idempotency key of the turn as a header.
+The adapter sends the system prompt, the messages with their images, the tools and the output limit. If the model supports structured output and the request has a schema, the adapter also sends the schema. It sends the idempotency key of the turn as a header.
 
 The adapter does not send the temperature. The SDK uses API version 2026-10-21, and that version refuses the temperature for each model. The SDK does not retry, because the provider retries in place with its own rules.
 

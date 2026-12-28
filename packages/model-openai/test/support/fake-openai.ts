@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import type { ModelImage } from '@zelkovajs/adapter-kit/contracts';
 import type { FakeModelReply, FakeReceivedRequest, ModelAdapterFake } from '@zelkovajs/core/testing';
 
 /** A raw reply of the fake: a status, a body and headers. A test sends it with `replyRaw`. */
@@ -152,25 +153,37 @@ export async function startFakeOpenAI(models: readonly Record<string, unknown>[]
 
 interface ChatMessage {
   role: string;
-  content?: string | null;
+  content?: string | null | Array<{ type: string; text?: string; image_url?: { url: string } }>;
   tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
   tool_call_id?: string;
 }
 
+const textOf = ({ content }: ChatMessage): string => (Array.isArray(content) ? content.map((part) => part.text ?? '').join('') : (content ?? ''));
+
+function imagesOf({ content }: ChatMessage): ModelImage[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap(({ image_url }) => {
+    if (image_url === undefined) return [];
+    const data = /^data:([^;]+);base64,(.*)$/.exec(image_url.url);
+    return [data === null ? { url: image_url.url } : { mediaType: data[1] as 'image/png', data: data[2]! }];
+  });
+}
+
 function toReceived(body: Record<string, unknown>): FakeReceivedRequest {
   const all = body.messages as ChatMessage[];
-  const system = all[0]?.role === 'system' ? (all[0].content ?? '') : '';
+  const system = all[0]?.role === 'system' ? textOf(all[0]) : '';
   const messages = all.filter((m) => m.role !== 'system');
   const format = body.response_format as { json_schema?: { schema?: object } } | undefined;
   return {
     system,
-    messages: messages.map((m) => ({ role: m.role, text: m.role === 'tool' ? '' : (m.content ?? '') })),
+    messages: messages.map((m) => ({ role: m.role, text: m.role === 'tool' ? '' : textOf(m) })),
+    images: messages.flatMap(imagesOf),
     maxOutputTokens: (body.max_completion_tokens ?? body.max_tokens) as number,
     responseSchema: format?.json_schema?.schema,
     tools: ((body.tools as Array<{ function: { name: string } }> | undefined) ?? []).map((tool) => tool.function.name),
     toolCalls: messages.flatMap((m) => m.tool_calls ?? []).map((call) => ({ id: call.id, name: call.function.name, input: JSON.parse(call.function.arguments) as unknown })),
     // Chat Completions has no error flag, so the fake reads each result as a success.
-    toolResults: messages.filter((m) => m.role === 'tool').map((m) => ({ callId: m.tool_call_id!, content: m.content ?? '', isError: false })),
+    toolResults: messages.filter((m) => m.role === 'tool').map((m) => ({ callId: m.tool_call_id!, content: textOf(m), isError: false })),
   };
 }
 

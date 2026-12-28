@@ -824,7 +824,7 @@ describe('the allowed setting and the model permission', () => {
         available: true,
         lastErrorCode: null,
         lastErrorAt: null,
-        capabilities: { tools: false, structuredOutput: false, contextTokens: 100_000 },
+        capabilities: { tools: false, structuredOutput: false, contextTokens: 100_000, images: false },
         price,
       },
       {

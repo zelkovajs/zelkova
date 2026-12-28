@@ -16,6 +16,7 @@ migration or a key rotation.
 | [Build a custom console](./custom-console.md) | The sign-in flow, the Origin check, a Vite dev proxy, the errors, run polling, the CSP and the deployment |
 | [Write an action tool](./action-tools.md) | Class tools with `@Tool` and `@Context`, the effect check and `repeatSafe` |
 | [Offer tools to a model](./model-tools.md) | The tool loop of `llm.generate`, `maxTurns`, the approval of action tools and `autoApprove` |
+| [Send images to a model](./model-images.md) | The `images` field of `llm.generate`, a URL or base64 data, the limits and the support of a model |
 | [Read an HTTP API](./http-api.md) | The HTTP API adapter: its configuration, the credential, the rules and the errors |
 | [Read a PostgreSQL database](./postgres.md) | The PostgreSQL adapter: its configuration, the operations, the credential, the pool, the timeouts, the errors and the limits |
 | [Migrate an application database](./app-migrations.md) | The migrations of the tables of the application: the targets, the migration credential, the start check and the baseline |

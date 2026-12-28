@@ -15,7 +15,7 @@ export function scriptedLlm(turns: readonly ScriptedTurn[]): ModelAdapter {
   const script = [...turns];
   let calls = 0;
   return {
-    capabilities: { tools: true, structuredOutput: false, contextTokens: 200_000 },
+    capabilities: { tools: true, structuredOutput: false, contextTokens: 200_000, images: true },
     async open() {},
     async close() {},
     async complete(): Promise<ModelResponse> {

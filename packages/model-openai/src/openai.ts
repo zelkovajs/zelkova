@@ -27,6 +27,8 @@ export interface OpenAIConfig extends ModelConfig {
   tools?: boolean;
   /** Whether the model supports `response_format: json_schema`. Default true. */
   structuredOutput?: boolean;
+  /** Whether the model reads images. Default true. */
+  images?: boolean;
   /** The context size in tokens. Default: `max_model_len` of `GET /models`, else 128,000. */
   contextTokens?: number;
   /**
@@ -97,6 +99,7 @@ export class OpenAIModel implements ModelAdapter {
       tools: config.tools ?? true,
       structuredOutput: config.structuredOutput ?? true,
       contextTokens: config.contextTokens ?? DEFAULT_CONTEXT_TOKENS,
+      images: config.images ?? true,
     };
   }
 
@@ -245,12 +248,15 @@ function toMessages(message: Message): ChatMessage[] {
     });
   }
   if (message.role === 'user') {
-    const texts: string[] = [];
+    const parts: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> = [];
     for (const part of message.content) {
-      if (part.type === 'text') texts.push(part.text);
+      if (part.type === 'text') parts.push({ type: 'text', text: part.text });
+      else if (part.type === 'image') parts.push({ type: 'image_url', image_url: { url: 'url' in part.image ? part.image.url : `data:${part.image.mediaType};base64,${part.image.data}` } });
       else if (part.type !== 'vendor') throw wrongPart(message.role, part);
     }
-    return [{ role: 'user', content: texts.join('') }];
+    // Some runtimes accept only a string, so a message without an image stays a string.
+    if (parts.every((part) => part.type === 'text')) return [{ role: 'user', content: parts.map((part) => part.text).join('') }];
+    return [{ role: 'user', content: parts }];
   }
   const out: ChatMessage = { role: 'assistant', content: null };
   const texts: string[] = [];

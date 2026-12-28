@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import type { ModelImage } from '@zelkovajs/adapter-kit/contracts';
 import type { FakeModelReply, FakeReceivedRequest, ModelAdapterFake } from '@zelkovajs/core/testing';
 
 /** The model info of the fake Models API. */
@@ -9,6 +10,7 @@ export interface FakeModelInfo {
   id: string;
   maxInputTokens: number;
   structuredOutputs: boolean;
+  imageInput: boolean;
 }
 
 /**
@@ -66,7 +68,7 @@ export async function startFakeAnthropic(models: readonly FakeModelInfo[], crede
         created_at: '2026-11-01T00:00:00Z',
         max_input_tokens: model.maxInputTokens,
         max_tokens: 128_000,
-        capabilities: { structured_outputs: { supported: model.structuredOutputs } },
+        capabilities: { structured_outputs: { supported: model.structuredOutputs }, image_input: { supported: model.imageInput } },
       });
       return;
     }
@@ -174,6 +176,7 @@ interface Block {
   tool_use_id?: string;
   content?: string;
   is_error?: boolean;
+  source?: { type: string; url: string; media_type: 'image/png'; data: string };
 }
 
 function toReceived(body: Record<string, unknown>): FakeReceivedRequest {
@@ -191,6 +194,7 @@ function toReceived(body: Record<string, unknown>): FakeReceivedRequest {
     maxOutputTokens: body.max_tokens as number,
     responseSchema: format?.schema,
     tools: ((body.tools as Array<{ name: string }> | undefined) ?? []).map((tool) => tool.name),
+    images: all.filter((b) => b.type === 'image').map(({ source }): ModelImage => (source!.type === 'url' ? { url: source!.url } : { mediaType: source!.media_type, data: source!.data })),
     toolCalls: all.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id!, name: b.name!, input: b.input })),
     toolResults: all.filter((b) => b.type === 'tool_result').map((b) => ({ callId: b.tool_use_id!, content: b.content!, isError: b.is_error === true })),
   };

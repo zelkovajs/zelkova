@@ -25,6 +25,7 @@ OpenAI model and one Ollama model:
 | `baseUrl` | Optional. The base URL with the `/v1` part, for example `http://localhost:11434/v1`. The default is `https://api.openai.com/v1` |
 | `tools` | Optional. Set it to `false` for a model without tool calls. The default is `true` |
 | `structuredOutput` | Optional. Set it to `false` for a model without `response_format: json_schema`. The default is `true` |
+| `images` | Optional. Set it to `false` for a model that does not read [images](./model-images.md). The default is `true` |
 | `contextTokens` | Optional. The context size in tokens. The default is `max_model_len` from vLLM, else 128,000 |
 | `tokenField` | Optional. The name of the output limit: `max_completion_tokens` or `max_tokens`. The default depends on `baseUrl`. The next part states it |
 
@@ -60,14 +61,16 @@ instance prints the reason `credential_missing`.
 Ollama ignores a key. vLLM needs a key only with `--api-key`. For such a runtime, leave
 out `credentials`. The adapter then sends no `Authorization` header.
 
-## Tools and structured output
+## Tools, images and structured output
 
 The OpenAI API does not report the support of a model. So the configuration holds it.
 If a runtime or a model does not support a feature, the call fails with
-`invalid_input`. Then set `tools: false` or `structuredOutput: false` for that model.
-The LLM provider then refuses a request with tools before the call.
+`invalid_input`. Then set `tools: false`, `images: false` or `structuredOutput: false`
+for that model. The LLM provider then refuses a request with tools or images before
+the call.
 
 - Ollama supports tools only for a model with the capability `tools`.
+- Ollama reads an image only as base64 data, not from a URL.
 - vLLM supports tools only with `--enable-auto-tool-choice` and a `--tool-call-parser`.
 
 A small model on vLLM can write only whitespace for structured output, until the

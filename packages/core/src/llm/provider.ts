@@ -388,6 +388,11 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
     if (input.request.tools !== undefined && model.swap.current()?.capabilities.tools === false) {
       throw new ZelkovaError('invalid_input', `The model "${input.model}" does not support tools.`, { model: input.model, reason: 'tools_not_supported' });
     }
+    // An adapter from before the images has no `images`, and possibly drops the part without an error.
+    const capabilities = model.swap.current()?.capabilities;
+    if (capabilities !== undefined && capabilities.images !== true && input.request.messages.some(({ content }) => content.some((part) => part.type === 'image'))) {
+      throw new ZelkovaError('invalid_input', `The model "${input.model}" does not support images.`, { model: input.model, reason: 'images_not_supported' });
+    }
     const { run } = input;
     if (run === null) {
       await checkBudgets(model, input.caller.accountId, null);
@@ -509,7 +514,7 @@ export async function createLlm(options: LlmOptions): Promise<RunningLlm> {
           lastErrorAt: lastErrors.get(model.name)?.at ?? null,
           capabilities: capabilities === undefined
             ? null
-            : { tools: capabilities.tools, structuredOutput: capabilities.structuredOutput, contextTokens: capabilities.contextTokens },
+            : { tools: capabilities.tools, structuredOutput: capabilities.structuredOutput, contextTokens: capabilities.contextTokens, images: capabilities.images === true },
           price: model.config.price ?? null,
         };
       });

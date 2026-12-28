@@ -3,8 +3,17 @@ import type { AdapterCallContext, AdapterLifecycle } from './adapters.js';
 // The contracts of a model adapter. `@zelkovajs/core` imports `modelAdapterKindOf` from here, so
 // the core reads the kind that `@ModelAdapterKind` records.
 
+/** The media types of an image that the model vendors accept. */
+export const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
+export type ImageMediaType = (typeof IMAGE_MEDIA_TYPES)[number];
+
+/** One image for a model: the https URL that the vendor reads, or the content as base64 without a `data:` prefix. */
+export type ModelImage = { url: string } | { mediaType: ImageMediaType; data: string };
+
 export type ContentPart =
   | { type: 'text'; text: string }
+  // Only a user message holds an image, and only for an adapter with `capabilities.images`.
+  | { type: 'image'; image: ModelImage }
   | { type: 'tool_call'; id: string; name: string; input: unknown }
   | { type: 'tool_result'; callId: string; content: string; isError: boolean }
   // Only the model adapter of `vendor` reads `data`, a JSON value. The provider and the
@@ -60,7 +69,8 @@ export interface ModelAttempt {
 export interface ModelPrice { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number }
 
 export interface ModelAdapter extends AdapterLifecycle {
-  readonly capabilities: { tools: boolean; structuredOutput: boolean; contextTokens: number };
+  /** Without `images`, the LLM provider sends no image to the adapter (#965). */
+  readonly capabilities: { tools: boolean; structuredOutput: boolean; contextTokens: number; images?: boolean };
   complete(request: ModelRequest, ctx: AdapterCallContext): Promise<ModelResponse>;
 }
 

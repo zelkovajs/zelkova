@@ -122,12 +122,12 @@ describe('the OpenAI-compatible adapter', () => {
 
   it('reads max_model_len at open, and keeps the contextTokens of the configuration', async () => {
     const adapter = new OpenAIModel({ model: VLLM_MODEL, baseUrl: fake.baseUrl });
-    expect(adapter.capabilities).toEqual({ tools: true, structuredOutput: true, contextTokens: DEFAULT_CONTEXT_TOKENS });
+    expect(adapter.capabilities).toEqual({ tools: true, structuredOutput: true, contextTokens: DEFAULT_CONTEXT_TOKENS, images: true });
     await adapter.open(fake.credential);
     expect(adapter.capabilities.contextTokens).toBe(32_768);
-    const set = new OpenAIModel({ model: VLLM_MODEL, baseUrl: fake.baseUrl, contextTokens: 8_192, tools: false });
+    const set = new OpenAIModel({ model: VLLM_MODEL, baseUrl: fake.baseUrl, contextTokens: 8_192, tools: false, images: false });
     await set.open(fake.credential);
-    expect(set.capabilities).toEqual({ tools: false, structuredOutput: true, contextTokens: 8_192 });
+    expect(set.capabilities).toEqual({ tools: false, structuredOutput: true, contextTokens: 8_192, images: false });
     expect(fake.headers().at(-1)?.authorization).toBe(`Bearer ${fake.credential}`);
   });
 
@@ -356,6 +356,7 @@ describe('the OpenAI-compatible adapter', () => {
     expect(refused({ role: 'user', content: [{ type: 'tool_call', id: 'c', name: 'n', input: {} }] })).toThrow(invalid);
     expect(refused({ role: 'assistant', content: [{ type: 'tool_result', callId: 'c', content: '{}', isError: false }] })).toThrow(invalid);
     expect(refused({ role: 'tool', content: [{ type: 'text', text: 'x' }] })).toThrow(invalid);
+    expect(refused({ role: 'assistant', content: [{ type: 'image', image: { url: 'https://example.com/a.jpg' } }] })).toThrow(invalid);
     expect(refused({ role: 'assistant', content: [{ type: 'vendor', vendor: 'openai', data: { field: 'other', text: 'x' } }] })).toThrow(invalid);
   });
 

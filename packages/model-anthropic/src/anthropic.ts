@@ -15,7 +15,7 @@ import type {
   ModelUsage,
 } from '@zelkovajs/adapter-kit/contracts';
 
-// The Anthropic model adapter. It sends text, structured output and tool calls.
+// The Anthropic model adapter. It sends text, images, structured output and tool calls.
 //
 // A thinking block of the vendor goes into a `vendor` part with the vendor `anthropic`.
 // The tool loop sends each such part back in the next request, at the same place.
@@ -83,7 +83,7 @@ export class AnthropicModel implements ModelAdapter {
     if (typeof config?.model !== 'string' || config.model.length === 0) {
       throw new ZelkovaError('invalid_input', 'The Anthropic model has no model ID in its configuration.');
     }
-    this.capabilities = { tools: true, structuredOutput: false, contextTokens: config.contextTokens ?? DEFAULT_CONTEXT_TOKENS };
+    this.capabilities = { tools: true, structuredOutput: false, contextTokens: config.contextTokens ?? DEFAULT_CONTEXT_TOKENS, images: false };
   }
 
   /**
@@ -129,6 +129,7 @@ export class AnthropicModel implements ModelAdapter {
       tools: true,
       structuredOutput: info.capabilities?.structured_outputs?.supported === true,
       contextTokens: info.max_input_tokens ?? this.capabilities.contextTokens,
+      images: info.capabilities?.image_input?.supported === true,
     };
     this.client = client;
   }
@@ -215,6 +216,9 @@ function toBlocks(part: ContentPart, role: Message['role'], beta: boolean): Anth
     case 'text':
       if (role === 'tool') break;
       return [{ type: 'text', text: part.text }];
+    case 'image':
+      if (role !== 'user') break;
+      return [{ type: 'image', source: 'url' in part.image ? { type: 'url', url: part.image.url } : { type: 'base64', media_type: part.image.mediaType, data: part.image.data } }];
     case 'tool_call':
       if (role !== 'assistant') break;
       return [{ type: 'tool_use', id: part.id, name: part.name, input: part.input }];

@@ -63,6 +63,7 @@ const sidebar: DefaultTheme.Sidebar = [
       { text: 'Build a custom console', link: '/guides/custom-console' },
       { text: 'Write an action tool', link: '/guides/action-tools' },
       { text: 'Offer tools to a model', link: '/guides/model-tools' },
+      { text: 'Send images to a model', link: '/guides/model-images' },
       { text: 'Read an HTTP API', link: '/guides/http-api' },
       { text: 'Read a PostgreSQL database', link: '/guides/postgres' },
       { text: 'Migrate an application database', link: '/guides/app-migrations' },
